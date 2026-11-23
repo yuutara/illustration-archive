@@ -171,3 +171,21 @@ test("multi-page and mixed media group by archive position order", async () => {
     assert.match(groups[2].allText(), /第三张无字插画/);
     assert.match(groups[3].allText(), /动图或视频未参与翻译/);
 });
+
+// D3：识别中有三行静态骨架；结果刚到的那一次卡片依次浮现（每张带序号），之后重画信息栏不再播放
+test("while translating a skeleton holds the cards' place, and fresh results arrive in order only once", async () => {
+    let finish;
+    const render = mount(() => new Promise((resolve) => { finish = resolve; }));
+    actionBtn(render()).listeners.get("click")();
+    const waiting = render();
+    const skeleton = waiting.find("div", (n) => n.className === "ai-skeleton");
+    assert.ok(skeleton);
+    assert.equal(skeleton.children.length, 3);
+    finish({ ok: true, status: 200, json: async () => response([], { pages: [{ index: 1, description: "", texts: [{ translation: "你好" }, { translation: "再见" }] }] }) });
+    await new Promise((resolve) => setImmediate(resolve));
+    const arrived = render();
+    const section = arrived.find("section");
+    assert.match(section.className, /\bis-arriving\b/);
+    assert.equal(render().find("section").className, "ai-section", "a later redraw does not replay it");
+    assert.equal(arrived.find("div", (n) => n.className === "ai-skeleton"), undefined);
+});

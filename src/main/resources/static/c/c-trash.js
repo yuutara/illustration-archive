@@ -29,6 +29,58 @@
         requestSeq: 0
     };
 
+    /*
+     * 动效（D2 / D8）：恢复或永久删除后，离开的卡片原地淡出缩小，其余卡片从旧位置滑到新位置；数量换了，新数字从下方轻轻滑上来。
+     * 不支持 Web Animations 或系统要求减少动效时，一切照旧瞬间完成。
+     */
+    const canAnimate = (node) => !!node && typeof node.animate === 'function' && typeof node.getBoundingClientRect === 'function';
+    const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const departing = new WeakSet();
+
+    function setCount(node, text) {
+        if (!node) return;
+        const changed = node.textContent !== text && !!node.textContent && !!text;
+        node.textContent = text;
+        if (changed && canAnimate(node) && !reduceMotion()) {
+            node.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.22, .75, .3, 1)' });
+        }
+    }
+
+    function measureCards(grid) {
+        if (reduceMotion() || !canAnimate(grid)) return null;
+        const rects = new Map();
+        [...grid.children].forEach((card) => {
+            if (departing.has(card)) return;
+            rects.set(card, { r: card.getBoundingClientRect(), left: card.offsetLeft, top: card.offsetTop, width: card.offsetWidth });
+        });
+        return rects;
+    }
+
+    function fadeOutCard(card, at) {
+        departing.add(card);
+        card.classList.add('is-leaving');
+        Object.assign(card.style, { left: at.left + 'px', top: at.top + 'px', width: at.width + 'px' });
+        card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }], { duration: 160, easing: 'ease-out', fill: 'forwards' })
+            .onfinish = () => card.remove();
+    }
+
+    function slideCards(grid, before) {
+        let fresh = 0;
+        [...grid.children].forEach((card) => {
+            if (departing.has(card)) return;
+            const old = before.get(card);
+            if (!old) {
+                card.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }],
+                    { duration: 300, delay: Math.min(fresh++, 8) * 24 + 80, easing: 'cubic-bezier(.22, .75, .3, 1)', fill: 'backwards' });
+                return;
+            }
+            const now = card.getBoundingClientRect();
+            const dx = old.r.left - now.left, dy = old.r.top - now.top;
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22, .75, .3, 1)' });
+        });
+    }
+
     function toast(text) {
         const node = $('toast');
         if (!node) return;
@@ -103,13 +155,13 @@
                 const check = card.querySelector('.trash-check');
                 if (check) {
                     check.setAttribute('aria-pressed', String(selected));
-                    check.textContent = selected ? '✓' : '';
+                    check.textContent = ''; // 对勾画在样式里（app.css），和作品墙、X 收藏同一枚
                 }
             });
         }
         const selectedCount = state.selected.size;
         $('trash-bar').hidden = selectedCount === 0;
-        $('trash-selected').textContent = `已选 ${selectedCount} 件`;
+        setCount($('trash-selected'), `已选 ${selectedCount} 件`);
 
         const selectPage = $('trash-select-page');
         const emptyBtn = $('trash-empty-btn');
@@ -136,61 +188,78 @@
         syncSelection();
     }
 
+    // 还在列表里的卡片原样留下（图片不重新加载），只为新出现的作品建卡片；少了几张时播放离场与补位
     function renderGrid() {
         const grid = $('trash-grid');
-        releaseVideos(grid);
-        grid.replaceChildren();
-        const frag = document.createDocumentFragment();
-        state.items.forEach((item) => {
-            const card = el('article', 'trash-card');
-            card.dataset.id = String(item.id);
-
-            const media = el('div', 'trash-media');
-            const check = el('button', 'trash-check');
-            check.type = 'button';
-            check.setAttribute('aria-label', `选择作品 ${item.title || item.id}`);
-            check.addEventListener('click', (e) => {
-                e.stopPropagation();
-                toggleSelect(item.id);
-            });
-            media.appendChild(check);
-            media.appendChild(mediaNode(item));
-            if (item.assetCount > 1) {
-                media.appendChild(el('span', 'trash-badge', `${item.assetCount} 张`));
-            }
-            media.addEventListener('click', () => toggleSelect(item.id));
-            card.appendChild(media);
-
-            const body = el('div', 'trash-body');
-            body.appendChild(el('h2', 'trash-title', item.title || '无标题'));
-            body.appendChild(el('p', 'trash-author', item.author && item.author.name ? item.author.name : '未填作者'));
-
-            const times = el('div', 'trash-times');
-            times.appendChild(el('span', '', `删除于 ${formatDateTime(item.trashedAt)}`));
-            times.appendChild(el('span', '', `自动清理 ${formatPurgeSummary(item.purgeAt)}`));
-            body.appendChild(times);
-
-            const actions = el('div', 'trash-actions');
-            const restoreBtn = el('button', 'btn', '恢复');
-            restoreBtn.type = 'button';
-            restoreBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                restoreIds([item.id]);
-            });
-            const purgeBtn = el('button', 'btn btn-danger', '永久删除');
-            purgeBtn.type = 'button';
-            purgeBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                openPurgeConfirm({ type: 'selected', ids: [item.id] });
-            });
-            actions.append(restoreBtn, purgeBtn);
-            body.appendChild(actions);
-
-            card.appendChild(body);
-            frag.appendChild(card);
+        const before = measureCards(grid);
+        const kept = new Map();
+        const leavingCards = [];
+        const stillLeaving = [];
+        [...grid.children].forEach((card) => {
+            if (departing.has(card)) { stillLeaving.push(card); return; }
+            const id = Number(card.dataset.id);
+            if (state.items.some((item) => item.id === id)) kept.set(id, card);
+            else leavingCards.push(card);
         });
-        grid.appendChild(frag);
+        leavingCards.forEach((card) => releaseVideos(card));
+        // 整页换掉（翻页、第一次载入）时不做动画，直接替换
+        const animate = !!before && kept.size > 0 && leavingCards.length > 0;
+        const ordered = state.items.map((item) => kept.get(item.id) || buildCard(item));
+        grid.replaceChildren(...ordered, ...stillLeaving, ...(animate ? leavingCards : []));
+        if (animate) {
+            leavingCards.forEach((card) => fadeOutCard(card, before.get(card)));
+            slideCards(grid, before);
+        }
         syncSelection();
+    }
+
+    function buildCard(item) {
+        const card = el('article', 'trash-card');
+        card.dataset.id = String(item.id);
+
+        const media = el('div', 'trash-media');
+        const check = el('button', 'trash-check');
+        check.type = 'button';
+        check.setAttribute('aria-label', `选择作品 ${item.title || item.id}`);
+        check.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleSelect(item.id);
+        });
+        media.appendChild(check);
+        media.appendChild(mediaNode(item));
+        if (item.assetCount > 1) {
+            media.appendChild(el('span', 'trash-badge', `${item.assetCount} 张`));
+        }
+        media.addEventListener('click', () => toggleSelect(item.id));
+        card.appendChild(media);
+
+        const body = el('div', 'trash-body');
+        body.appendChild(el('h2', 'trash-title', item.title || '无标题'));
+        body.appendChild(el('p', 'trash-author', item.author && item.author.name ? item.author.name : '未填作者'));
+
+        const times = el('div', 'trash-times');
+        times.appendChild(el('span', '', `删除于 ${formatDateTime(item.trashedAt)}`));
+        times.appendChild(el('span', '', `自动清理 ${formatPurgeSummary(item.purgeAt)}`));
+        body.appendChild(times);
+
+        const actions = el('div', 'trash-actions');
+        const restoreBtn = el('button', 'btn', '恢复');
+        restoreBtn.type = 'button';
+        restoreBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            restoreIds([item.id]);
+        });
+        const purgeBtn = el('button', 'btn btn-danger-quiet', '永久删除');
+        purgeBtn.type = 'button';
+        purgeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openPurgeConfirm({ type: 'selected', ids: [item.id] });
+        });
+        actions.append(restoreBtn, purgeBtn);
+        body.appendChild(actions);
+
+        card.appendChild(body);
+        return card;
     }
 
     async function readJson(response) {
@@ -230,7 +299,7 @@
             state.totalPages = data.totalPages || 0;
             state.retentionDays = data.retentionDays || 30;
             $('trash-note').textContent = `移入回收站的作品会暂存在这里；${state.retentionDays} 天后自动永久清理，清理前可以随时恢复原样。`;
-            $('trash-count').textContent = state.totalItems > 0 ? `${state.totalItems} 件` : '';
+            setCount($('trash-count'), state.totalItems > 0 ? `${state.totalItems} 件` : '');
 
             if (state.page > 0 && state.items.length === 0 && state.totalPages > 0) {
                 state.page = Math.max(0, state.totalPages - 1);

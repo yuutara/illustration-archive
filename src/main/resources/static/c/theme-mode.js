@@ -105,6 +105,34 @@
         return out;
     }
 
+    /*
+     * 浮动玻璃控件的不透明度下限：图上的编辑 / 页数胶囊（s，悬停时 sh）、批量操作条（bar）、浮层与提示条（panel）、顶栏（mast）、
+     * 看图器工具条（gd）和“更多”菜单（gdp）。它们直接压在作品上，没有纱垫底：最坏是整片黑（浅色）或整片白底作品（深色），
+     * 模糊也救不回来。规则：正文（--ink）≥ 4.6；次要字（--ink-2）和链接（--sheet-accent）≥ 3。
+     * 下限只随浅色 / 深色变，与滑块档位无关；CSS 写成 max(下限, 基础不透明度 × 滑块倍数)，滑块越透越早碰到它。
+     * 颜色与 theme-quiet.css 一致，c-theme.test.js 逐档核对。
+     */
+    const CONTROLS = {
+        light: { wall: [0, 0, 0], ink: [0x1b, 0x1b, 0x1a], quiet: [0x47, 0x47, 0x45], accent: [0x2b, 0x42, 0xbf],
+            layers: { s: [255, 255, 255], sh: [255, 255, 255], bar: [255, 255, 255], panel: [255, 255, 255], mast: [246, 246, 245], gd: [255, 255, 255], gdp: [255, 255, 255] } },
+        dark: { wall: [255, 255, 255], ink: [0xed, 0xed, 0xeb], quiet: [0xc6, 0xc6, 0xc2], accent: [0xa8, 0xb7, 0xff],
+            layers: { s: [38, 38, 38], sh: [52, 52, 52], bar: [34, 34, 34], panel: [34, 34, 34], mast: [17, 17, 17], gd: [38, 38, 38], gdp: [28, 28, 28] } }
+    };
+    const CONTROL_RULES = [['ink', 4.6], ['quiet', 3], ['accent', 3]];
+    const CONTROL_VARS = { s: '--gl-floor-s', sh: '--gl-floor-sh', bar: '--gl-floor-bar', panel: '--gl-floor-panel', mast: '--gl-floor-mast', gd: '--gd-floor', gdp: '--gd-floor-panel' };
+    function controlFloors(mode) {
+        const c = CONTROLS[mode];
+        const out = {};
+        for (const [name, rgb] of Object.entries(c.layers)) {
+            out[name] = 1;
+            for (let i = 0; i <= 100; i++) {
+                const bg = mix(rgb, i / 100, c.wall);
+                if (CONTROL_RULES.every(([text, min]) => contrast(c[text], bg) >= min)) { out[name] = i / 100; break; }
+            }
+        }
+        return out;
+    }
+
     function applyGlass(level) {
         root.style.setProperty('--glass-k', String(glassScale(level)));
         const g = glassLevels(level, current);
@@ -113,6 +141,8 @@
         root.style.setProperty('--glass-panel-a', String(g.panel));
         root.style.setProperty('--glass-sheet-va', String(g.sheetV));
         root.style.setProperty('--glass-sheet-a', String(g.sheet));
+        const floors = controlFloors(current);
+        for (const [name, variable] of Object.entries(CONTROL_VARS)) root.style.setProperty(variable, String(floors[name]));
     }
 
     // startViewTransition 的回调要到下一帧才执行，所以当前模式单独记着：切换后立刻读取也要拿到新值
@@ -123,11 +153,31 @@
 
     window.CTheme = {
         get: () => current,
-        set(mode) {
+        /*
+         * from：切换按钮。有它时新配色从按钮处以一个软边圆形扩散开（约 0.4 秒，motion.css 的 ia-theme-vt）；
+         * 系统要求减少动效时退回 120ms 的普通淡入淡出（ia-theme-fade）。两种都会在过渡期间收起顶栏与导航胶囊的
+         * view-transition-name，整页作为一张快照切换，不和跨页导航的胶囊滑动（D1）互相打架。
+         */
+        set(mode, from) {
             current = mode;
             const switchTo = () => { apply(mode); applyGlass(glass); };
-            if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                document.startViewTransition(switchTo);
+            if (document.startViewTransition) {
+                const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const cls = reduced ? 'ia-theme-fade' : 'ia-theme-vt';
+                const r = !reduced && from && typeof from.getBoundingClientRect === 'function' ? from.getBoundingClientRect() : null;
+                if (r && r.width) {
+                    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+                    const w = window.innerWidth || 0, h = window.innerHeight || 0;
+                    root.style.setProperty('--vt-x', x + 'px');
+                    root.style.setProperty('--vt-y', y + 'px');
+                    root.style.setProperty('--vt-r', Math.ceil(Math.hypot(Math.max(x, w - x), Math.max(y, h - y))) + 'px');
+                }
+                const marked = (reduced || r) && root.classList;
+                if (marked) root.classList.add(cls);
+                const transition = document.startViewTransition(switchTo);
+                const done = () => { if (marked) root.classList.remove(cls); };
+                if (transition && transition.finished) transition.finished.then(done, done);
+                else done();
             } else {
                 switchTo();
             }
@@ -144,6 +194,6 @@
                 try { localStorage.setItem(GLASS_KEY, String(glass)); } catch (e) { /* 同上 */ }
             }
         },
-        _internal: { glassScale, glassLevel, veilOf, glassLevels, contrast, PANELS, MIN_CONTRAST }
+        _internal: { glassScale, glassLevel, veilOf, glassLevels, contrast, PANELS, MIN_CONTRAST, CONTROLS, CONTROL_RULES, CONTROL_VARS, controlFloors }
     };
 })();

@@ -565,22 +565,51 @@
         guard(() => closing === mine, settleClosing);
     }
 
-    function navigate(delta) { navDir = Math.sign(delta); }
+    // 翻页前记下旧图此刻在画面上的样子（只读，不改任何状态），供 pageShown 让它同步离场
+    let leavingPage = null;
+    function snapPage() {
+        const img = api.img;
+        const r = has('viewer') && !reduced() && !opening && !img.hidden && img.getAttribute('src') ? img.getBoundingClientRect() : null;
+        leavingPage = r && r.width ? { src: img.currentSrc || img.src, r } : null;
+    }
+    function navigate(delta) { navDir = Math.sign(delta); snapPage(); }
 
     document.addEventListener('click', (e) => {
         const b = e.target.closest && e.target.closest('#sv-pages button');
         if (!b || !api.state.viewer) return;
         const i = [...b.parentNode.children].indexOf(b);
         navDir = Math.sign(i - api.state.viewer.page);
+        if (navDir) snapPage();
     }, true);
 
-    // 翻页 / 换作品：新图沿方向滑入；连按时上一段直接被替换，不排队
+    /*
+     * 翻页 / 换作品（D5）：新图沿方向滑入的同时，旧图由一张替身朝反方向退 16px 淡出（160ms），中间不再空一帧；
+     * 替身放在画布里、被画布裁切，不接点击；连按时上一段直接收掉，不排队。
+     */
+    let pageGhost = null;
     function pageShown() {
         const dir = navDir;
         navDir = 0;
+        const leaving = leavingPage;
+        leavingPage = null;
+        if (pageGhost) { pageGhost.remove(); pageGhost = null; }
         if (!dir || !has('viewer') || opening) return;
         api.img.getAnimations().forEach((a) => a.cancel());
         if (reduced()) { api.img.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 120 }); return; }
+        if (leaving && leaving.src !== (api.img.currentSrc || api.img.src)) {
+            const c = api.canvas.getBoundingClientRect();
+            const ghost = new Image();
+            ghost.alt = '';
+            ghost.decoding = 'sync';
+            ghost.draggable = false;
+            ghost.src = leaving.src;
+            ghost.setAttribute('aria-hidden', 'true');
+            Object.assign(ghost.style, { left: leaving.r.left - c.left + 'px', top: leaving.r.top - c.top + 'px', width: leaving.r.width + 'px', height: leaving.r.height + 'px', transform: 'none', pointerEvents: 'none' });
+            api.canvas.appendChild(ghost);
+            pageGhost = ghost;
+            ghost.animate([{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: `${-dir * 16}px 0` }], { duration: 160, easing: 'ease-out', fill: 'forwards' })
+                .onfinish = () => { ghost.remove(); if (pageGhost === ghost) pageGhost = null; };
+        }
         api.img.animate([{ opacity: 0, translate: `${dir * 28}px 0` }, { opacity: 1, translate: '0 0' }], { duration: 300, easing: SNAPPY });
     }
 

@@ -43,13 +43,13 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .masthead.is-scrolled { box-shadow: 0 1px 0 var(--line); }
 .wordmark { display: flex; align-items: baseline; gap: 8px; color: var(--ink); font: 600 16px/1 var(--display); letter-spacing: .02em; text-decoration: none; white-space: nowrap; }
 .omnibox { position: relative; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: var(--paper-2); }
-.omnibox:focus-within { border-color: var(--line); background: var(--card); box-shadow: 0 6px 22px rgba(60, 50, 40, .08); }
+.omnibox:focus-within { border-color: var(--line); background: var(--card); box-shadow: 0 6px 22px rgba(0, 0, 0, .08); }
 .omnibox input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); }
 .omnibox input::placeholder { color: var(--faint); }
 .omnibox input::-webkit-search-cancel-button { display: none; }
 .mast-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.suggest { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 18px 44px rgba(60, 50, 40, .14); }
+.suggest { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 18px 44px rgba(0, 0, 0, .14); }
 .sg-group { padding: 4px 0; }
 .sg-group + .sg-group { border-top: 1px solid var(--paper-2); }
 .sg-label { padding: 4px 10px 2px; color: var(--faint); font-size: 12px; }
@@ -59,7 +59,7 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .sg-item .sg-kind { color: var(--faint); font-size: 12px; }
 .sg-item mark { color: inherit; background: none; font-weight: 700; }
 .sg-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 8px; }
-.sg-chip { height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13px; }
+.sg-chip { height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); font-size: 13px; }
 .sg-chip:hover, .sg-chip.is-active { border-color: var(--accent); color: var(--accent); }
 
 /* ---------- 筛选行 ---------- */
@@ -85,7 +85,7 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
 .density { display: flex; padding: 2px; border-radius: 8px; background: var(--paper-2); }
 .density button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--faint); background: none; }
-.density button[aria-pressed="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.density button[aria-pressed="true"] { color: var(--ink); background: var(--card); box-shadow: var(--sh-1, 0 1px 2px rgba(0, 0, 0, .08)); }
 
 /* ---------- 作品墙 ---------- */
 /* 翻牌、牵引时靠边的牌会伸出窗口，不能因此撑出横向滚动条。clip 只裁横向、不产生滚动容器，上下的抬起和阴影照常，页面仍由窗口滚动 */
@@ -100,7 +100,7 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .piece-open img { display: block; width: 100%; height: auto; transition: transform .3s ease, filter .2s; }
 .piece:hover .piece-open img { transform: scale(1.015); }
 .piece-open:focus-visible { outline-offset: 4px; }
-.piece-check { position: absolute; top: 10px; left: 10px; width: 26px; height: 26px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: rgba(36, 33, 29, .28); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); opacity: 0; transition: opacity .15s; }
+.piece-check { position: absolute; top: 10px; left: 10px; width: 26px; height: 26px; padding: 0; border: 2px solid #fff; border-radius: 50%; background: rgba(0, 0, 0, .28); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); opacity: 0; transition: opacity .15s; }
 .piece:hover .piece-check, .piece-check:focus-visible, .is-selecting .piece-check { opacity: 1; }
 .piece.is-selected .piece-check { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M6 11.4 9.4 14.6 16 7.6' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/22px no-repeat; }
 .is-selecting .piece-open { cursor: pointer; }
@@ -136,7 +136,7 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .wall-end { margin: 48px 0 0; color: var(--faint); font-size: 12px; text-align: center; }
 
 /* ---------- 选择弹层 ---------- */
-.pk { position: fixed; z-index: 120; width: 280px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 18px 44px rgba(40, 32, 24, .18); color: var(--ink); }
+.pk { position: fixed; z-index: 120; width: 280px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 18px 44px rgba(0, 0, 0, .18); color: var(--ink); }
 .pk-input { width: 100%; height: 34px; margin-bottom: 6px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; outline: 0; background: var(--paper); }
 .pk-input:focus { border-color: var(--accent); }
 .pk-list { max-height: 280px; margin: 0; padding: 0; overflow: auto; list-style: none; }
@@ -244,8 +244,8 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: 
 .ed-hint { margin-right: auto; color: var(--faint); font-size: 12px; }
 
 /* ---------- 导入与对话框 ---------- */
-.sheet-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; background: rgba(36, 33, 29, .32); }
-.sheet { display: flex; flex-direction: column; width: min(620px, 100%); max-height: calc(100vh - 48px); padding: 24px; overflow: auto; overscroll-behavior: contain; border-radius: 12px; background: var(--paper); box-shadow: 0 30px 80px rgba(36, 33, 29, .25); }
+.sheet-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .32); }
+.sheet { display: flex; flex-direction: column; width: min(620px, 100%); max-height: calc(100vh - 48px); padding: 24px; overflow: auto; overscroll-behavior: contain; border-radius: 12px; background: var(--paper); box-shadow: 0 30px 80px rgba(0, 0, 0, .25); }
 .sheet-small { width: min(420px, 100%); }
 .sheet h2 { margin: 0; font: 600 16px/1.4 var(--display); }
 .sheet-small p { margin: 10px 0 0; color: var(--muted); }
@@ -289,7 +289,7 @@ body.is-selecting .toast { bottom: 92px; }
 
 /* ---------- 多选与批量操作 ---------- */
 .text-btn[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
-.batchbar { position: fixed; left: 50%; bottom: 24px; z-index: 40; display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 18px; border-radius: 12px; color: var(--paper); background: var(--ink); box-shadow: 0 16px 40px rgba(36, 33, 29, .28); transform: translateX(-50%); white-space: nowrap; }
+.batchbar { position: fixed; left: 50%; bottom: 24px; z-index: 40; display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 18px; border-radius: 12px; color: var(--paper); background: var(--ink); box-shadow: 0 16px 40px rgba(0, 0, 0, .28); transform: translateX(-50%); white-space: nowrap; }
 .bb-count { min-width: 116px; margin-right: 6px; font-size: 14px; }
 .bb-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 12px; border: 0; border-radius: 8px; color: inherit; background: none; }
 .bb-btn:hover:not(:disabled), .bb-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .12); }

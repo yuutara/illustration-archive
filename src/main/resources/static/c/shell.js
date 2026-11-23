@@ -13,14 +13,23 @@
 
     if (!desktop) return;
 
+    // 导航上的数量换了：新数字从下方轻轻滑上来（D8）；第一次填写、清空时不动
+    function setBadge(badge, total) {
+        const text = total > 0 ? String(total) : '';
+        const changed = badge.textContent !== text && !!badge.textContent && !!text;
+        badge.textContent = text;
+        if (changed && typeof badge.animate === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            badge.animate([{ transform: 'translateY(5px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.22, .75, .3, 1)' });
+        }
+    }
+
     async function refreshInbox() {
         const badge = document.getElementById('nav-inbox');
         if (!badge) return;
         try {
             const response = await fetch('/api/x-import/inbox?page=0&size=1', { headers: { Accept: 'application/json' } });
             if (!response.ok) return;
-            const total = (await response.json()).totalItems;
-            badge.textContent = total > 0 ? String(total) : '';
+            setBadge(badge, (await response.json()).totalItems);
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }
 
@@ -30,8 +39,7 @@
         try {
             const response = await fetch('/api/trash?page=0&size=1', { headers: { Accept: 'application/json' } });
             if (!response.ok) return;
-            const total = (await response.json()).totalItems;
-            badge.textContent = total > 0 ? String(total) : '';
+            setBadge(badge, (await response.json()).totalItems);
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }
 

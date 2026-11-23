@@ -42,22 +42,28 @@ html[data-look="quiet"] {
     --danger: #c0362c;
     --warn: #8a5a17;
     --r-card: 8px;
-    --masthead-glass: rgba(246, 246, 245, min(1, calc(.76 * var(--glass-k, 1))));
+    --masthead-glass: rgba(246, 246, 245, max(var(--gl-floor-mast, 0), min(1, calc(.76 * var(--glass-k, 1)))));
     --stack-rim: rgba(255, 255, 255, .95);
     --art-edge: 0 0 0 1px rgba(0, 0, 0, .06);
     --art-shadow: var(--art-edge);
     --art-shadow-hover: var(--art-edge), 0 2px 4px rgba(0, 0, 0, .05), 0 18px 32px -18px rgba(0, 0, 0, .34);
-    --gl-bg: rgba(255, 255, 255, min(1, calc(.7 * var(--glass-k, 1))));
-    --gl-bg-hover: rgba(255, 255, 255, min(1, calc(.88 * var(--glass-k, 1))));
-    --gl-bg-panel: rgba(255, 255, 255, min(1, calc(.82 * var(--glass-k, 1))));
-    --gl-bg-bar: rgba(255, 255, 255, min(1, calc(.76 * var(--glass-k, 1))));
+    --gl-bg: rgba(255, 255, 255, max(var(--gl-floor-s, 0), min(1, calc(.7 * var(--glass-k, 1)))));
+    --gl-bg-hover: rgba(255, 255, 255, max(var(--gl-floor-sh, 0), min(1, calc(.88 * var(--glass-k, 1)))));
+    --gl-bg-panel: rgba(255, 255, 255, max(var(--gl-floor-panel, 0), min(1, calc(.82 * var(--glass-k, 1)))));
+    --gl-bg-bar: rgba(255, 255, 255, max(var(--gl-floor-bar, 0), min(1, calc(.76 * var(--glass-k, 1)))));
     --gl-blur-s: blur(12px) saturate(1.08);
     --gl-blur-l: blur(24px) saturate(1.08);
     --gl-line: 0 0 0 1px rgba(0, 0, 0, .07);
     --gl-inset: inset 0 1px 0 rgba(255, 255, 255, .8);
-    --gl-drop: 0 1px 2px rgba(0, 0, 0, .07), 0 8px 22px -10px rgba(0, 0, 0, .26);
+    /* 四档中性阴影（V2）：每档都是“贴地短影 + 柔和远影”两层，纯黑低透明度，不带色偏
+       1 细线 / 分段按钮滑块   2 浮在作品上的小控件   3 浮层、操作条、提示条   4 对话框 */
+    --sh-1: 0 1px 2px rgba(0, 0, 0, .06);
+    --sh-2: 0 1px 2px rgba(0, 0, 0, .07), 0 8px 22px -10px rgba(0, 0, 0, .26);
+    --sh-3: 0 2px 6px rgba(0, 0, 0, .05), 0 26px 52px -20px rgba(0, 0, 0, .3);
+    --sh-4: 0 4px 12px rgba(0, 0, 0, .06), 0 36px 72px -24px rgba(0, 0, 0, .34);
+    --gl-drop: var(--sh-2);
     --gl-drop-hover: 0 2px 4px rgba(0, 0, 0, .07), 0 14px 30px -12px rgba(0, 0, 0, .3);
-    --gl-drop-panel: 0 2px 6px rgba(0, 0, 0, .05), 0 26px 52px -20px rgba(0, 0, 0, .3);
+    --gl-drop-panel: var(--sh-3);
     --gl-press: inset 0 1px 3px rgba(0, 0, 0, .14);
     --gl-rim: linear-gradient(150deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .2) 32%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .35));
     --gl-text-shadow: none;
@@ -79,7 +85,13 @@ html[data-look="quiet"] {
     --sheet-muted: #52524e;
     --sheet-accent: #2b42bf;
     --hover-edge: #84847e;
-    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--gl-drop-panel);
+    /* 按钮的面：悬停是“面略加深、描边轻加深”，不是亮起一圈灰框（D4） */
+    --btn-lift: 0 1px 2px rgba(0, 0, 0, .04);
+    --btn-hover-bg: #f3f3f2;
+    --btn-hover-edge: #d3d3cf;
+    --btn-hover-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 3px 8px -3px rgba(0, 0, 0, .08);
+    --btn-press-bg: #ececea;
+    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--sh-4);
     --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
     --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
     --danger-wash: color-mix(in srgb, var(--danger) 10%, transparent);
@@ -102,20 +114,25 @@ html[data-look="quiet"][data-mode="dark"] {
     --accent-soft: #22263f;
     --danger: #f08072;
     --warn: #d9b26a;
-    --masthead-glass: rgba(17, 17, 17, min(1, calc(.72 * var(--glass-k, 1))));
+    --masthead-glass: rgba(17, 17, 17, max(var(--gl-floor-mast, 0), min(1, calc(.72 * var(--glass-k, 1)))));
     --stack-rim: rgba(0, 0, 0, .55);
     --art-edge: 0 0 0 1px rgba(255, 255, 255, .05);
     --art-shadow: var(--art-edge);
     --art-shadow-hover: var(--art-edge), 0 20px 36px -18px rgba(0, 0, 0, .85);
-    --gl-bg: rgba(38, 38, 38, min(1, calc(.62 * var(--glass-k, 1))));
-    --gl-bg-hover: rgba(52, 52, 52, min(1, calc(.72 * var(--glass-k, 1))));
-    --gl-bg-panel: rgba(34, 34, 34, min(1, calc(.84 * var(--glass-k, 1))));
-    --gl-bg-bar: rgba(34, 34, 34, min(1, calc(.78 * var(--glass-k, 1))));
+    --gl-bg: rgba(38, 38, 38, max(var(--gl-floor-s, 0), min(1, calc(.62 * var(--glass-k, 1)))));
+    --gl-bg-hover: rgba(52, 52, 52, max(var(--gl-floor-sh, 0), min(1, calc(.72 * var(--glass-k, 1)))));
+    --gl-bg-panel: rgba(34, 34, 34, max(var(--gl-floor-panel, 0), min(1, calc(.84 * var(--glass-k, 1)))));
+    --gl-bg-bar: rgba(34, 34, 34, max(var(--gl-floor-bar, 0), min(1, calc(.78 * var(--glass-k, 1)))));
     --gl-line: 0 0 0 1px rgba(0, 0, 0, .5);
     --gl-inset: inset 0 1px 0 rgba(255, 255, 255, .09);
-    --gl-drop: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 22px -10px rgba(0, 0, 0, .7);
+    /* 深色：纯黑、更高透明度，层次才看得见 */
+    --sh-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --sh-2: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 22px -10px rgba(0, 0, 0, .7);
+    --sh-3: 0 2px 6px rgba(0, 0, 0, .35), 0 26px 52px -20px rgba(0, 0, 0, .8);
+    --sh-4: 0 4px 12px rgba(0, 0, 0, .4), 0 36px 72px -24px rgba(0, 0, 0, .85);
+    --gl-drop: var(--sh-2);
     --gl-drop-hover: 0 2px 4px rgba(0, 0, 0, .35), 0 14px 30px -12px rgba(0, 0, 0, .75);
-    --gl-drop-panel: 0 2px 6px rgba(0, 0, 0, .35), 0 26px 52px -20px rgba(0, 0, 0, .8);
+    --gl-drop-panel: var(--sh-3);
     --gl-press: inset 0 1px 3px rgba(0, 0, 0, .4);
     --gl-rim: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .06) 32%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .1));
     --gl-fill-hover: rgba(255, 255, 255, .07);
@@ -136,25 +153,62 @@ html[data-look="quiet"][data-mode="dark"] {
     --sheet-muted: #a8a8a1;
     --sheet-accent: #a8b7ff;
     --hover-edge: #7f7f78;
-    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--gl-drop-panel);
+    /* 深色次按钮顶边一道 4.5% 高光：有厚度，不是平涂色块（V4） */
+    --btn-lift: inset 0 1px 0 rgba(255, 255, 255, .045);
+    --btn-hover-bg: #222222;
+    --btn-hover-edge: #3a3a38;
+    --btn-hover-lift: inset 0 1px 0 rgba(255, 255, 255, .06), 0 2px 6px -2px rgba(0, 0, 0, .5);
+    --btn-press-bg: #282828;
+    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--sh-4);
     --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
     --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
     --danger-wash: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 /* ===================== 骨架 ===================== */
-html[data-look="quiet"] body { background: var(--paper); font-variant-numeric: tabular-nums; }
+html[data-look="quiet"] body { background: var(--paper); }
+/* ===================== 排版（V5） ===================== */
+/* 等宽数字只给“会变的数”：计数、页码、时间、尺寸。正文和标题里的数字用比例字形，字距才匀 */
+html[data-look="quiet"] :is(.bb-count, .result-count, .scopes sup, .mast-nav sup, .mark, .sv-num, .sv-count, .sv-zoom, .x-pager, .x-stage-count,
+    .x-side-meta, .trash-times, .trash-badge, .info-files, .app-head-count, .bt-count, .pk-meta, .sg-meta, .import-list small, .set-progress p, #x-count) { font-variant-numeric: tabular-nums; }
+/* 说明性的小字用 --muted（对比 ≥ 4.5）；--faint 只留给占位文字、快捷键提示和不可用项 */
+html[data-look="quiet"] :is(.sg-label, .sg-meta, .sg-kind, .pk-meta, .pk-hint, .pk-section, .pk-empty, .wall-end, .fjoin, .ed-hint,
+    .ed-picker .handle, .info-files dt, .info-empty, .scopes sup, .st-pending, .batch-note) { color: var(--muted); }
+/* 20px 以上的标题用 Display 光学尺寸，西文和数字更挺 */
+html[data-look="quiet"] :is(.app-head h1, .set-section h2, .x-side-author, .x-connect h2) { font-family: var(--display); }
+/* 导航上的数量：12px 等宽胶囊，比蓝色上标安静 */
+html[data-look="quiet"] .mast-nav sup { display: inline-block; min-width: 18px; height: 18px; margin-left: 5px; padding: 0 5px; border-radius: 999px; color: var(--ink-2); background: var(--well); box-shadow: var(--well-edge); font: 600 12px/18px var(--sans); text-align: center; vertical-align: 1px; }
+html[data-look="quiet"] .mast-nav sup:empty { display: none; }
+html[data-look="quiet"] ::selection { color: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); }
+html[data-look="quiet"] :is(input, textarea) { caret-color: var(--accent); }
+
+/* ===================== 滚动条（V6） ===================== */
+/* 面板、弹层、对话框里的滚动区用细滚动条，不在玻璃上划出一道粗灰条；页面主滚动条保持系统样式 */
+html[data-look="quiet"] { --scroll-thumb: rgba(0, 0, 0, .22); }
+html[data-look="quiet"][data-mode="dark"] { --scroll-thumb: rgba(255, 255, 255, .2); }
+html[data-look="quiet"] :is(.sv-info, .ed-body, .pk-list, .suggest, .sheet, .import-list, .import-problems, .shortcut-columns, .x-side) { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
 html[data-look="quiet"] :focus-visible { outline-color: var(--accent); }
 html[data-look="quiet"] :is(.btn, .text-btn, .density, .fchip) { border-radius: 8px; }
-html[data-look="quiet"] .btn { border-color: var(--line); color: var(--ink); background: var(--card); box-shadow: none; }
-html[data-look="quiet"] .btn:hover:not(:disabled) { border-color: var(--hover-edge); }
+/* 按钮（D4 / V4）：悬停时面略加深、描边只轻轻加深、带一层很浅的抬起影；按下再深一档。
+   墨色、红色按钮只换底色，字始终满不透明（原先整体 86% 透明，看起来像要变成不可点） */
+html[data-look="quiet"] .btn,
+html[data-look="quiet"] .btn:not(.btn-ink):not(.btn-danger) { border-color: var(--line); color: var(--ink); background: var(--card); box-shadow: var(--btn-lift); }
+html[data-look="quiet"] .btn:hover:not(:disabled) { border-color: var(--btn-hover-edge); background: var(--btn-hover-bg); box-shadow: var(--btn-hover-lift); }
+html[data-look="quiet"] .btn:active:not(:disabled) { background: var(--btn-press-bg); box-shadow: none; }
 html[data-look="quiet"] .btn-ink,
 html[data-look="quiet"].fx-press .btn-ink:not(:disabled) { border-color: var(--ink); color: var(--paper); background: var(--ink); background-image: none; box-shadow: none; }
-html[data-look="quiet"] .btn-ink:hover:not(:disabled) { border-color: var(--ink); opacity: .86; }
+html[data-look="quiet"] .btn-ink:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--ink) 86%, var(--paper)); box-shadow: none; }
+html[data-look="quiet"] .btn-ink:active:not(:disabled) { background: color-mix(in srgb, var(--ink) 78%, var(--paper)); }
 html[data-look="quiet"] .btn-ink:disabled { border-color: var(--line); color: var(--faint); background: var(--paper-2); }
-html[data-look="quiet"] .btn-danger { border-color: var(--danger); color: #fff; background: var(--danger); }
+html[data-look="quiet"] .btn-danger { border-color: var(--danger); color: #fff; background: var(--danger); box-shadow: none; }
 html[data-look="quiet"][data-mode="dark"] .btn-danger { color: #111111; }
-html[data-look="quiet"] .btn-danger:hover:not(:disabled) { border-color: var(--danger); filter: brightness(.94); }
+html[data-look="quiet"] .btn-danger:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--danger) 88%, var(--ink)); box-shadow: none; }
+html[data-look="quiet"] .btn-danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 80%, var(--ink)); }
+/* 少用的危险入口（回收站顶部“清空”）：红字安静按钮，实心红只留在确认对话框里 */
+html[data-look="quiet"] .btn-danger-quiet:not(:disabled) { color: var(--danger); }
+html[data-look="quiet"] .btn-danger-quiet:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: var(--danger-wash); box-shadow: none; }
+html[data-look="quiet"] .text-btn:hover:not([aria-pressed="true"]),
+html[data-look="quiet"] .text-btn[aria-expanded="true"] { color: var(--ink); background: var(--gl-fill-hover); }
 html[data-look="quiet"] .text-btn[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
 html[data-look="quiet"] .scopes button { font-size: 14px; }
 html[data-look="quiet"] .scopes button[aria-current="true"] { font-weight: 600; }
@@ -192,6 +246,9 @@ html[data-look="quiet"][data-mode="dark"] .piece.is-selected .piece-check {
 }
 
 /* ===================== 玻璃 ===================== */
+/* 浮动玻璃里的次要字和链接（V1）：换成按下限核对过的颜色——次要字用 --ink-2，链接用 --sheet-accent。
+   层次靠字号和字重，不靠更浅的灰；--faint 只留给占位文字和不可用项 */
+html[data-look="quiet"] :is(.masthead, .batchbar, .toast, .pk, .suggest, .sv-menu, .sv-top) { --muted: var(--ink-2); --accent-text: var(--sheet-accent); }
 html[data-look="quiet"].fx-wall.fx-mat-glass .mark { color: var(--ink); font: 400 12px/22px var(--sans); }
 html[data-look="quiet"].fx-popover.fx-mat-glass :is(.pk, .suggest, .sv-menu) { border-radius: 12px; }
 html[data-look="quiet"].fx-popover.fx-mat-glass .toast { border-radius: 8px; color: var(--ink); background: var(--gl-bg-panel); box-shadow: var(--gl-inset), var(--gl-line), var(--gl-drop-panel); }
@@ -203,8 +260,8 @@ html[data-look="quiet"].fx-popover.fx-mat-glass .toast::before { background: var
 html[data-look="quiet"] :is(.viewer, .ctx-menu) {
     --v-bg: #efefed;
     --amb: 24%;
-    --gd-bg: rgba(255, 255, 255, min(1, calc(.64 * var(--glass-k, 1))));
-    --gd-bg-panel: rgba(255, 255, 255, min(1, calc(.84 * var(--glass-k, 1))));
+    --gd-bg: rgba(255, 255, 255, max(var(--gd-floor, 0), min(1, calc(.64 * var(--glass-k, 1)))));
+    --gd-bg-panel: rgba(255, 255, 255, max(var(--gd-floor-panel, 0), min(1, calc(.84 * var(--glass-k, 1)))));
     --gd-edge: inset 0 1px 0 rgba(255, 255, 255, .8), 0 0 0 1px rgba(0, 0, 0, .07);
     --gd-drop: 0 1px 2px rgba(0, 0, 0, .07), 0 12px 28px -12px rgba(0, 0, 0, .28);
     --gd-blur: blur(20px) saturate(1.08);
@@ -214,8 +271,8 @@ html[data-look="quiet"] :is(.viewer, .ctx-menu) {
 html[data-look="quiet"][data-mode="dark"] :is(.viewer, .ctx-menu) {
     --v-bg: #0c0c0c;
     --amb: 38%;
-    --gd-bg: rgba(38, 38, 38, min(1, calc(.58 * var(--glass-k, 1))));
-    --gd-bg-panel: rgba(28, 28, 28, min(1, calc(.72 * var(--glass-k, 1))));
+    --gd-bg: rgba(38, 38, 38, max(var(--gd-floor, 0), min(1, calc(.58 * var(--glass-k, 1)))));
+    --gd-bg-panel: rgba(28, 28, 28, max(var(--gd-floor-panel, 0), min(1, calc(.72 * var(--glass-k, 1)))));
     --gd-edge: inset 0 1px 0 rgba(255, 255, 255, .09), 0 0 0 1px rgba(0, 0, 0, .5);
     --gd-drop: 0 12px 30px -10px rgba(0, 0, 0, .7);
 }

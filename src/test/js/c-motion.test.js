@@ -20,3 +20,65 @@ test("every spring curve has a cubic-bezier fallback, and linear() only inside @
     }
     assert.doesNotMatch(fallback, /:\s*linear\(/, "an unsupported linear() would void the whole transition");
 });
+
+/* ---------------- 第二批：桌面视觉与动效的约定 ---------------- */
+
+const cDir = (name) => read("c", name);
+const theme = cDir("theme-quiet.css");
+const sheets = ["gallery.css", "fx.css", "c.css", "app.css", "theme-quiet.css", "motion.css"];
+
+test("popovers come in three tiers, all scaling evenly so text is never stretched", () => {
+    assert.match(motion, /:is\(\.pk, \.sv-menu\) \{ transition: opacity \.12s ease-out, scale \.18s var\(--fx-snappy\); \}/);
+    assert.match(motion, /\.suggest \{ transition: opacity \.12s ease-out; \}/, "suggestions follow typing, so they only fade");
+    assert.match(motion, /html\.fx-on:not\(\.fx-pointing\) :is\(\.pk, \.sv-menu\) \{ transition: opacity \.12s ease-out; \}/, "keyboard opening only fades");
+    assert.match(motion, /\.sheet \{ transition: opacity \.16s ease-out, scale \.28s var\(--fx-settle\); \}/);
+    assert.match(motion, /\.toast \{ transition: transform \.45s var\(--fx-bouncy\), scale \.45s var\(--fx-bouncy\)/);
+    assert.doesNotMatch(motion, /scale: \.\d+ \.\d+/, "no uneven start scale is left");
+    assert.doesNotMatch(motion, /var\(--fx-jelly\)\)?;?\s*\}/, "the jelly curve is no longer used by popovers");
+});
+
+test("hovering a button thickens its surface instead of lighting up a grey frame, and ink buttons keep full-strength text", () => {
+    for (const token of ["--btn-lift", "--btn-hover-bg", "--btn-hover-edge", "--btn-hover-lift", "--btn-press-bg"]) {
+        assert.equal(theme.split(`${token}:`).length - 1, 2, `${token} in light and dark`);
+    }
+    assert.match(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--btn-hover-edge\); background: var\(--btn-hover-bg\); box-shadow: var\(--btn-hover-lift\); \}/);
+    assert.doesNotMatch(theme, /\.btn-ink:hover:not\(:disabled\) \{[^}]*opacity/);
+    assert.doesNotMatch(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--hover-edge\); \}/);
+});
+
+test("shadows are neutral: no warm brown leftovers, and four shadow steps in both modes", () => {
+    for (const sheet of sheets) {
+        assert.doesNotMatch(cDir(sheet), /rgba\((?:36, 33, 29|60, 50, 40|40, 32, 24),/, sheet);
+    }
+    for (const step of ["--sh-1", "--sh-2", "--sh-3", "--sh-4"]) assert.equal(theme.split(`${step}:`).length - 1, 2, `${step} in light and dark`);
+});
+
+test("selection dots look the same on the X and trash pages, and the trash draws its check in the stylesheet", () => {
+    const app = cDir("app.css");
+    assert.match(app, /:is\(\.x-check, \.trash-check\) \{[^}]*width: 26px;[^}]*height: 26px;/);
+    assert.match(app, /:is\(\.x-card\.is-selected \.x-check, \.trash-card\.is-selected \.trash-check\) \{[^}]*background-color: var\(--accent\);/);
+    assert.doesNotMatch(cDir("c-trash.js"), /'✓'/);
+});
+
+test("inner scroll areas get thin scrollbars; numbers are tabular only where they count", () => {
+    assert.match(theme, /:is\(\.sv-info, \.ed-body, \.pk-list[^)]*\) \{ scrollbar-width: thin; scrollbar-color: var\(--scroll-thumb\) transparent; \}/);
+    assert.doesNotMatch(theme, /html\[data-look="quiet"\] body \{[^}]*tabular-nums/);
+    assert.match(theme, /:is\(\.bb-count, \.result-count,[^{]*\) \{ font-variant-numeric: tabular-nums; \}/);
+});
+
+test("every page marks its current nav item with the one pill that glides across pages", () => {
+    for (const page of ["index.html", "x.html", "trash.html", "settings.html"]) {
+        const html = cDir(page);
+        assert.equal(html.split('class="nav-pill"').length - 1, 1, page);
+        assert.match(html, /aria-current="page"><span class="nav-pill" aria-hidden="true"><\/span>/, page);
+    }
+});
+
+test("batch bars rise on every page, and the trash page's states all have styles", () => {
+    assert.match(motion, /html:not\(\.fx-bar\) \.batchbar \{ transition:/);
+    const styles = cDir("app.css") + cDir("c.css");
+    for (const cls of ["app-head-title", "app-head-count", "state-empty", "state-loading"]) assert.match(styles, new RegExp(`\\.${cls}\\b[^{]*\\{`), cls);
+    assert.match(cDir("trash.html"), /class="skeleton-grid trash-skeleton"/);
+    assert.match(cDir("x.html"), /class="skeleton-grid x-skeleton"/);
+    assert.match(cDir("trash.html"), /class="btn btn-danger-quiet" id="trash-empty-btn"/, "the rarely used empty-all is a quiet red button");
+});

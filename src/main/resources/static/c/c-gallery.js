@@ -73,7 +73,7 @@
         b.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
     }
     $('theme-toggle').addEventListener('click', () => {
-        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark');
+        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark', $('theme-toggle'));
         syncThemeButton();
     });
     syncThemeButton();
@@ -965,9 +965,23 @@
         setMenu(false);
     });
     document.addEventListener('mousedown', (e) => { if (!$('sv-menu').hidden && !e.target.closest('.sv-more')) setMenu(false); });
+    // 收起时菜单本身立刻隐藏（其余逻辑照旧按 hidden 判断），由一份去掉 id 的替身在原位 120ms 淡出
     function setMenu(open) {
-        $('sv-menu').hidden = !open;
+        const menu = $('sv-menu');
+        const closing = !open && !menu.hidden;
+        menu.hidden = !open;
         $('sv-more').setAttribute('aria-expanded', String(open));
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!closing || reduce || typeof menu.cloneNode !== 'function' || typeof menu.animate !== 'function') return;
+        const ghost = menu.cloneNode(true);
+        ghost.removeAttribute('id');
+        ghost.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.hidden = false;
+        ghost.style.pointerEvents = 'none';
+        menu.after(ghost);
+        ghost.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '.98' }], { duration: 120, easing: 'ease-out', fill: 'forwards' })
+            .onfinish = () => ghost.remove();
     }
     new ResizeObserver(() => {
         if (!state.viewer || !state.viewer.w) return;

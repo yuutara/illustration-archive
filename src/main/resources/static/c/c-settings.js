@@ -560,6 +560,16 @@
         $('ai-key').value = '';
     }
 
+    /*
+     * 保存成功（D6）：按钮原地换成“✓ 已保存”约 1.4 秒再换回。文字由样式画在按钮上（data-saved），
+     * 按钮本身的文字和宽度都不变，不会把旁边的按钮挤动；完整说明仍由提示条给出
+     */
+    function showSaved(button) {
+        clearTimeout(button.savedTimer);
+        button.dataset.saved = '1';
+        button.savedTimer = setTimeout(() => { delete button.dataset.saved; }, 1400);
+    }
+
     async function keyWork(work) {
         if (keyBusy) return;
         keyBusy = true;
@@ -583,6 +593,7 @@
             try {
                 await send('/api/desktop/settings/gemini-key', 'PUT', { apiKey: key });
                 renderKey(true);
+                showSaved($('ai-save'));
                 toast(replacing ? '已替换，新的 Key 保存在本机，尚未验证' : '已保存在本机，尚未验证');
             } catch (e) {
                 const kept = replacing ? '原来的 Key 没有变化。' : '';
@@ -608,6 +619,7 @@
         showError('proxy-error', '');
         try {
             await send('/api/desktop/settings/proxy', 'PUT', { address: $('proxy').value.trim() });
+            showSaved($('proxy-save'));
             toast('已保存');
         } catch (e) {
             showError('proxy-error', '格式应类似 127.0.0.1:7890');
@@ -667,7 +679,7 @@
         b.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
     }
     $('theme-toggle').addEventListener('click', () => {
-        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark');
+        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark', $('theme-toggle'));
         syncTheme();
     });
     syncTheme();

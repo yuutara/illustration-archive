@@ -26,7 +26,7 @@
         <nav class="mast-nav" aria-label="主导航">
             <a href="/c/">图库</a>
             <a href="/c/x.html">X 收藏<sup id="nav-inbox"></sup></a>
-            <a class="desktop-only" href="/c/trash.html" aria-current="page">回收站<sup id="nav-trash"></sup></a>
+            <a class="desktop-only" href="/c/trash.html" aria-current="page"><span class="nav-pill" aria-hidden="true"></span>回收站<sup id="nav-trash"></sup></a>
             <a href="/c/settings.html">设置</a>
         </nav>
     </div>
@@ -45,14 +45,15 @@
         </div>
         <div class="app-head-actions">
             <button class="btn" id="trash-select-page" type="button" hidden>全选本页</button>
-            <button class="btn btn-danger" id="trash-empty-btn" type="button" hidden>清空回收站…</button>
+            <button class="btn btn-danger-quiet" id="trash-empty-btn" type="button" hidden>清空回收站…</button>
         </div>
     </div>
 
     <p class="trash-note" id="trash-note">移入回收站的作品会暂存在这里；30 天后自动永久清理，清理前可以随时恢复原样。</p>
 
-    <div class="state-empty" id="trash-loading" hidden>
-        <p>正在读取回收站…</p>
+    <div class="state-loading" id="trash-loading" hidden>
+        <p class="visually-hidden">正在读取回收站…</p>
+        <div class="skeleton-grid trash-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
     </div>
 
     <div class="state-empty" id="trash-error" hidden>
@@ -60,7 +61,7 @@
         <button class="btn" id="trash-retry" type="button">再试一次</button>
     </div>
 
-    <div class="state-empty" id="trash-empty" hidden>
+    <div class="empty" id="trash-empty" hidden>
         <p class="empty-title" id="trash-empty-title">回收站是空的</p>
         <p id="trash-empty-text">从图库或看图器移入回收站的作品会出现在这里。</p>
         <a class="btn" id="trash-back-link" href="/c/" hidden>回到图库</a>

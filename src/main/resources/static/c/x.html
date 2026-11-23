@@ -28,7 +28,7 @@
         <a class="wordmark" href="/c/">插画档案</a>
         <nav class="mast-nav" aria-label="主导航">
             <a href="/c/">图库</a>
-            <a href="/c/x.html" aria-current="page">X 收藏<sup id="nav-inbox"></sup></a>
+            <a href="/c/x.html" aria-current="page"><span class="nav-pill" aria-hidden="true"></span>X 收藏<sup id="nav-inbox"></sup></a>
             <a class="desktop-only" href="/c/trash.html">回收站<sup id="nav-trash"></sup></a>
             <a href="/c/settings.html">设置</a>
         </nav>
@@ -49,6 +49,7 @@
         </div>
         <div class="app-head-actions">
             <div class="x-views" role="group" aria-label="显示">
+                <span class="x-views-thumb" id="x-views-thumb" aria-hidden="true"></span>
                 <button type="button" id="x-view-pending" aria-pressed="true">待整理</button>
                 <button type="button" id="x-view-skipped" aria-pressed="false">最近跳过</button>
             </div>
@@ -76,6 +77,7 @@
     </section>
 
     <p class="x-loading" id="x-loading">正在载入…</p>
+    <div class="skeleton-grid x-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <div class="empty" id="x-empty" hidden>
         <p class="empty-title" id="x-empty-title">收件箱是空的</p>
         <p id="x-empty-text">同步后，待整理的收藏会出现在这里。</p>

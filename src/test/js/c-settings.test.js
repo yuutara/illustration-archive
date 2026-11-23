@@ -563,3 +563,23 @@ test("paired phone gallery reconnect card shows live url/qr, copies link, refres
     assert.equal(app.element("mobile-gallery").hidden, true);
     assert.equal(app.element("mobile-gallery-copy").disabled, true);
 });
+
+// D6：保存成功后按钮原地变成“✓ 已保存”（data-saved，由样式画出），按钮文字本身不变；失败时不出现
+test("a successful save confirms on the button itself, without changing its text", async () => {
+    const app = await setup({ answer: () => [204] });
+    app.element("ai-key").value = "fake-key";
+    app.element("ai-save").listeners.get("click")({});
+    await settle();
+    assert.equal(app.element("ai-save").dataset.saved, "1");
+    assert.equal(app.element("ai-save").textContent, "替换");
+    app.element("proxy").value = "127.0.0.1:7890";
+    app.element("proxy-save").listeners.get("click")({});
+    await settle();
+    assert.equal(app.element("proxy-save").dataset.saved, "1");
+    assert.doesNotMatch(app.element("proxy-save").textContent, /已保存/, "the confirmation is drawn, not written into the label");
+
+    const failing = await setup({ accept: false });
+    failing.element("proxy-save").listeners.get("click")({});
+    await settle();
+    assert.equal(failing.element("proxy-save").dataset.saved, undefined);
+});

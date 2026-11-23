@@ -36,37 +36,67 @@
 /* 过渡期间点击穿过截图，不吞掉操作 */
 ::view-transition { pointer-events: none; }
 ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .16s; animation-timing-function: ease-out; }
+/* 主导航的当前页胶囊（D1）：跨页时从旧页的位置滑到新页的位置，其余内容照旧淡入淡出 */
+.nav-pill { view-transition-name: nav-pill; }
+::view-transition-group(nav-pill) { animation-duration: .32s; animation-timing-function: var(--fx-snappy); }
+
+/*
+ * 切换浅色 / 深色（D7）：新配色从切换按钮处以软边圆形扩散开，约 0.4 秒（theme-mode.js 给出圆心 --vt-x / --vt-y 和半径 --vt-r）。
+ * 过渡期间收起顶栏和胶囊的 view-transition-name：整页作为一张快照被圆形揭开，不会有一块先变色；
+ * 旧画面不淡出、新画面不叠加（mix-blend-mode: normal），否则揭开处会过曝。系统要求减少动效时只做 120ms 淡入淡出。
+ */
+@property --ia-reveal { syntax: "<length>"; inherits: false; initial-value: 0px; }
+html:is(.ia-theme-vt, .ia-theme-fade) :is(.mast-start, .nav-pill) { view-transition-name: none; }
+html.ia-theme-vt::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+html.ia-theme-vt::view-transition-new(root) {
+    mix-blend-mode: normal;
+    -webkit-mask-image: radial-gradient(circle at var(--vt-x, 100%) var(--vt-y, 0), #000 calc(var(--ia-reveal) - 48px), transparent var(--ia-reveal));
+    mask-image: radial-gradient(circle at var(--vt-x, 100%) var(--vt-y, 0), #000 calc(var(--ia-reveal) - 48px), transparent var(--ia-reveal));
+    animation: ia-theme-reveal .4s cubic-bezier(.4, 0, .2, 1) both;
+}
+@keyframes ia-theme-reveal { from { --ia-reveal: 0px; } to { --ia-reveal: calc(var(--vt-r, 150vmax) + 48px); } }
+html.ia-theme-fade::view-transition-old(root), html.ia-theme-fade::view-transition-new(root) { animation-duration: .12s; }
 
 /* ============ 弹层：进出都有过渡 ============ */
 /* hidden 的 display: none 也能过渡（allow-discrete），所以退场不用改脚本；退场的时长写在 [hidden] 状态上 */
 .sheet-backdrop { transition: opacity .2s ease-out, display .2s allow-discrete; }
 @starting-style { .sheet-backdrop { opacity: 0; } }
 /*
- * 果冻感：菜单、作者 / 标签选择器、对话框、提示条从略小、略扁的样子弹出，先放大过头一点再回到原位。
- * 用独立的 scale 属性，不碰定位用的 transform（提示条靠 transform 居中）；纵向起点更小，回弹时竖向多弹一点，像果冻。
+ * 弹层按“多常用 × 多大”分三档（越常用，动画越不该被察觉；只有“发生了什么”的反馈才值得有性格）：
+ *   高频小浮层  作者 / 标签选择器、排序菜单、看图器“更多”：等比 .96 → 1，180ms snappy，不回弹，一出来就能读、能点；
+ *               收起 120ms（c-filters.js / c-gallery.js）。键盘打开（fx.js 在按键时去掉 fx-pointing）只淡入；
+ *               搜索建议跟着打字出现，也只淡入
+ *   对话框      等比 .97 → 1，280ms settle（回弹约 4%），几乎感觉不到；退场 160ms
+ *   提示条      上移 10px + 等比 .92 → 1，450ms bouncy（回弹约 9%）：它不用读就该被注意到，可以活泼
+ * 一律等比缩放：不等比会把面板上的字拉扁再拉长。用独立的 scale 属性，不碰定位用的 transform（提示条靠 transform 居中）。
  */
-:is(.pk, .suggest, .sv-menu, .sheet) { transition: opacity .12s ease-out, scale .5s var(--fx-jelly); }
-.toast { transition: transform .36s var(--fx-snappy), scale .5s var(--fx-jelly), opacity .12s, bottom .39s var(--fx-snappy), display .2s allow-discrete; }
+:is(.pk, .sv-menu) { transition: opacity .12s ease-out, scale .18s var(--fx-snappy); }
+.suggest { transition: opacity .12s ease-out; }
+html.fx-on:not(.fx-pointing) :is(.pk, .sv-menu) { transition: opacity .12s ease-out; }
+.sheet { transition: opacity .16s ease-out, scale .28s var(--fx-settle); }
+.toast { transition: transform .45s var(--fx-bouncy), scale .45s var(--fx-bouncy), opacity .15s ease-out, bottom .39s var(--fx-snappy), display .2s allow-discrete; }
 @starting-style {
-    :is(.pk, .suggest, .sv-menu) { opacity: 0; scale: .9 .8; }
-    .sheet { opacity: 0; scale: .93 .86; }
-    .toast { opacity: 0; transform: translate(-50%, 10px); scale: .86 .76; }
+    :is(.pk, .sv-menu) { opacity: 0; scale: .96; }
+    .suggest { opacity: 0; }
+    .sheet { opacity: 0; scale: .97; }
+    .toast { opacity: 0; transform: translate(-50%, 10px); scale: .92; }
 }
 
 :is(.sheet-backdrop, .toast)[hidden] { opacity: 0; pointer-events: none; transition-duration: .14s; transition-timing-function: ease-out; }
-.sheet-backdrop[hidden] .sheet { scale: .98; opacity: 0; transition-duration: .14s; transition-timing-function: ease-out; }
+.sheet-backdrop[hidden] .sheet { scale: .98; opacity: 0; transition-duration: .16s; transition-timing-function: ease-out; }
 .toast[hidden] { transform: translate(-50%, 6px); }
 
 /* ============ 载入提示：本地接口通常几十毫秒就回来，慢的时候才出现 ============ */
 @keyframes ia-appear { from { opacity: 0; } }
+@keyframes ia-rise { from { opacity: 0; transform: translateY(6px); } }
 .x-loading, .wall-status.is-loading #wall-status-text { animation: ia-appear .2s ease-out .2s backwards; }
 :is(.set-error, .x-result) { animation: ia-appear .16s ease-out; }
 
 /* ============ 基础反馈：图库由 fx.css 的按压反馈负责，这里给没有动效层的页面 ============ */
 .mast-nav a { transition: color .12s, background-color .12s; }
 .set-field input { transition: border-color .12s, box-shadow .12s; }
-html:not(.fx-on) :is(.btn, .icon-btn, .bb-btn, .x-open, .x-retry) { transition: transform .39s var(--fx-snappy), opacity .15s, background-color .15s, color .15s, border-color .15s, box-shadow .2s; }
-html:not(.fx-on) :is(.btn, .icon-btn, .bb-btn, .x-open, .x-retry):active:not(:disabled) { transform: scale(.97); transition-duration: .08s; transition-timing-function: ease-out; }
+html:not(.fx-on) :is(.btn, .icon-btn, .text-btn, .bb-btn, .x-open, .x-retry) { transition: transform .39s var(--fx-snappy), opacity .15s, background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, box-shadow .16s ease-out; }
+html:not(.fx-on) :is(.btn, .icon-btn, .text-btn, .bb-btn, .x-open, .x-retry):active:not(:disabled) { transform: scale(.97); transition-duration: .08s; transition-timing-function: ease-out; }
 
 /* ============ X 收藏 ============ */
 .x-frame { transition: transform .39s var(--fx-snappy), box-shadow .2s ease; }
@@ -75,16 +105,18 @@ html:not(.fx-on) :is(.btn, .icon-btn, .bb-btn, .x-open, .x-retry):active:not(:di
 .x-card:hover .x-frame { transform: translateY(-2px); box-shadow: var(--art-shadow-hover); }
 .x-card:active .x-frame { transform: translateY(-1px) scale(.99); transition-duration: .08s; transition-timing-function: ease-out; }
 
-/* 整理后补位（c-x.js）：离开的卡片脱离网格、钉在原位淡出；网格是它的定位参照 */
-.x-grid { position: relative; }
-.x-card.is-leaving { position: absolute; z-index: 0; margin: 0; pointer-events: none; }
+/* 整理后补位（c-x.js、c-trash.js）：离开的卡片脱离网格、钉在原位淡出；网格是它的定位参照 */
+:is(.x-grid, .trash-grid) { position: relative; }
+:is(.x-card, .trash-card).is-leaving { position: absolute; z-index: 0; margin: 0; pointer-events: none; }
 /* 预览里刚归档 / 跳过的那张图：摘到页面最上层，在原位置播完去向（归档上抬、跳过左滑、放回右滑）就移除 */
 .x-ghost { position: fixed; z-index: 41; margin: 0; object-fit: contain; pointer-events: none; }
 
-/* 批量条从底部升起 */
-#x-bar { transition: transform .39s var(--fx-snappy), opacity .16s ease-out, display .16s allow-discrete; }
-@starting-style { #x-bar { transform: translate(-50%, 16px); opacity: 0; } }
-#x-bar[hidden] { transform: translate(-50%, 8px); opacity: 0; pointer-events: none; transition-duration: .14s; transition-timing-function: ease-out; }
+/* 批量操作条从底部升起（D2）：没有动效层的页面（X 收藏、回收站）通用；图库的批量条由 fx.css 负责 */
+html:not(.fx-bar) .batchbar { transition: transform .45s var(--fx-bouncy), opacity .16s ease-out, display .16s allow-discrete; }
+@starting-style { html:not(.fx-bar) .batchbar { transform: translate(-50%, 20px) scale(.96); opacity: 0; } }
+html:not(.fx-bar) .batchbar[hidden] { transform: translate(-50%, 8px); opacity: 0; pointer-events: none; transition-duration: .14s; transition-timing-function: ease-out; }
+/* 计数换了数字时从下方滑上来（D8），span 要能接受位移 */
+:is(.bb-count, .app-head-count) { display: inline-block; }
 
 /* 预览：打开时舞台微微放大到位。逐件整理时只淡入新图，A / S 不用等 */
 .x-preview { transition: opacity .16s ease-out, display .16s allow-discrete; }

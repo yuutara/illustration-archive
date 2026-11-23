@@ -57,6 +57,15 @@
         restore: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(40px)' }]
     };
     let ghost = null;
+
+    // 数量换了：新数字从下方 6px 滑上来（D8）。第一次填写、清空时不动
+    function setCount(node, text) {
+        const changed = node.textContent !== text && !!node.textContent && !!text;
+        node.textContent = text;
+        if (changed && typeof node.animate === 'function' && !reduceMotion()) {
+            node.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: cssEase('--fx-snappy', 'ease-out') });
+        }
+    }
     const departing = new WeakSet(); // 正在淡出、还没移除的卡片
 
     // 把舞台上这张图本身摘出来当替身（不重新加载、不闪），钉在原位置播退场
@@ -296,7 +305,7 @@
         const skipped = isSkippedView();
         const rest = state.items.length - count;
         $('x-bar').hidden = count === 0;
-        $('x-selected').textContent = `已选 ${count} 件`;
+        setCount($('x-selected'), `已选 ${count} 件`);
         $('x-skip').hidden = skipped;
         $('x-archive').hidden = skipped;
         // 用户习惯先全选本页、再去掉不要的：这时一步做完；全选了就只是归档
@@ -347,7 +356,7 @@
         if (animate) slideCards(grid, before);
         $('x-loading').hidden = true;
         const skipped = isSkippedView();
-        $('x-count').textContent = !state.total ? '' : skipped ? `${state.total} 件已跳过，最近跳过的在前` : `${state.total} 件待整理`;
+        setCount($('x-count'), !state.total ? '' : skipped ? `${state.total} 件已跳过，最近跳过的在前` : `${state.total} 件待整理`);
         $('x-empty-title').textContent = skipped ? '没有跳过的收藏' : '收件箱是空的';
         $('x-empty-text').textContent = skipped ? '在待整理里跳过的收藏会出现在这里，可以放回。' : state.emptyText;
         $('x-empty').hidden = state.total > 0;
@@ -390,6 +399,7 @@
         } catch (e) {
             if (seq !== loadSeq) return true;
             $('x-loading').hidden = false;
+            $('x-loading').classList.add('is-error');
             $('x-loading').textContent = `${skipped ? '最近跳过' : '收件箱'}载入失败：${e.message}`;
             return false;
         }
@@ -398,10 +408,25 @@
     /* ---------------- 待整理 / 最近跳过 ---------------- */
 
     // 同步、费用和进度提示都只属于待整理
+    // “待整理 / 最近跳过”的滑块（D1）：量出选中项的位置和宽度，切换时滑过去；第一次摆放不动画
+    let thumbPlaced = false;
+    function placeViewThumb() {
+        const thumb = $('x-views-thumb');
+        const on = $(isSkippedView() ? 'x-view-skipped' : 'x-view-pending');
+        if (!thumb || !on.offsetWidth) return;
+        thumb.classList.toggle('no-anim', !thumbPlaced);
+        thumb.style.width = on.offsetWidth + 'px';
+        thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+        thumb.parentNode.classList.add('has-thumb');
+        if (!thumbPlaced) { thumbPlaced = true; requestAnimationFrame(() => thumb.classList.remove('no-anim')); }
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { thumbPlaced = false; placeViewThumb(); });
+
     function renderView() {
         const skipped = isSkippedView();
         $('x-view-pending').setAttribute('aria-pressed', String(!skipped));
         $('x-view-skipped').setAttribute('aria-pressed', String(skipped));
+        placeViewThumb();
         $('x-sync').hidden = skipped || !state.connected;
         $('x-sync-cost').hidden = skipped || !state.connected;
         $('x-sync-cost-text').textContent = M.syncEstimate(state.scanBudget);
@@ -424,6 +449,7 @@
         renderList();
         $('x-empty').hidden = true;
         $('x-loading').hidden = false;
+        $('x-loading').classList.remove('is-error');
         $('x-loading').textContent = '正在载入…';
         load(0).then(() => window.scrollTo(0, 0));
     }
@@ -929,7 +955,7 @@
         button.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
     }
     $('theme-toggle').addEventListener('click', () => {
-        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark');
+        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark', $('theme-toggle'));
         syncTheme();
     });
     syncTheme();

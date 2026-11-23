@@ -12,6 +12,8 @@
 (function () {
     'use strict';
 
+    let lastResultText = ''; // 上一次显示的结果数，换了数字才让它滑一下（D8）
+
     const A = window.Archive;
     const $ = (id) => document.getElementById(id);
     const el = (tag, cls, text) => {
@@ -204,7 +206,14 @@
         if (chips.length) {
             const total = A.total();
             const text = A.lastError() && total == null ? '' : total == null ? '查找中…' : `找到 ${total} 件`;
-            box.appendChild(el('span', 'result-count', text));
+            const count = el('span', 'result-count', text);
+            box.appendChild(count);
+            // 结果数换了（D8）：新数字从下方轻轻滑上来；“查找中…”和第一次出现不动
+            const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            if (/^找到/.test(text) && /^找到/.test(lastResultText) && text !== lastResultText && typeof count.animate === 'function' && !reduce) {
+                count.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.22, .75, .3, 1)' });
+            }
+            if (text) lastResultText = text;
         }
         Object.entries(KINDS).forEach(([, cfg]) => {
             const b = $(cfg.button);
@@ -238,6 +247,15 @@
             .catch(() => { if (mine === countRequest) $('count-untagged').textContent = ''; });
     }
 
+    // 收起弹层：120ms 淡出并略缩（motion.css 弹层三档的“高频小浮层”），期间不接点击；不能播动画或要求减少动效时直接移除
+    function dismiss(root) {
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof root.animate !== 'function' || reduce) { root.remove(); return; }
+        root.style.pointerEvents = 'none';
+        root.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '.98' }], { duration: 120, easing: 'ease-out', fill: 'forwards' })
+            .onfinish = () => root.remove();
+    }
+
     /* ---------------- 排序菜单 ---------------- */
 
     let sortMenu = null;
@@ -247,7 +265,7 @@
         const m = sortMenu;
         sortMenu = null;
         document.removeEventListener('mousedown', m.onOutside, true);
-        m.root.remove();
+        dismiss(m.root);
         m.anchor.setAttribute('aria-expanded', 'false');
         if (restoreFocus) m.anchor.focus();
     }
@@ -324,7 +342,7 @@
         picker = null;
         clearTimeout(p.timer);
         document.removeEventListener('mousedown', p.onOutside, true);
-        p.root.remove();
+        dismiss(p.root);
         p.anchor.setAttribute('aria-expanded', 'false');
         if (restoreFocus) p.anchor.focus();
     }

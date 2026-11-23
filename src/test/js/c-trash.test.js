@@ -207,3 +207,58 @@ test("desktop trash renders dates, restores selected works, and confirms permane
 function cardsNow(env) {
     return env.ids["trash-grid"].children;
 }
+
+// D2：恢复 / 永久删除后，还在的卡片原样留下（图片不重新载入）；能播动画时离开的卡片原地淡出，其余从旧位置滑到新位置
+async function trashWithTwo() {
+    let items = [11, 12, 13].map((id) => ({ id, title: `作品${id}`, author: null, coverAssetId: id, coverMimeType: "image/png", assetCount: 1,
+        trashedAt: "2026-10-01T00:00:00Z", purgeAt: "2026-10-31T00:00:00Z" }));
+    const env = setup({
+        handler: async (req) => {
+            if (req.url.startsWith("/api/trash?")) return { ok: true, status: 200, json: async () => ({ items, totalItems: items.length, totalPages: 1, retentionDays: 30 }) };
+            if (req.url === "/api/trash/restore") {
+                items = items.filter((i) => !req.body.ids.includes(i.id));
+                return { ok: true, status: 200, json: async () => ({ requestedCount: 1, restoredCount: 1, restoredIds: req.body.ids }) };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+        }
+    });
+    await settle();
+    return env;
+}
+
+test("restoring a work keeps the other cards as they are, without rebuilding them", async () => {
+    const env = await trashWithTwo();
+    const [, second, third] = cardsNow(env);
+    cardsNow(env)[0].querySelectorAll("BUTTON").find((b) => b.textContent === "恢复").click();
+    await settle();
+    assert.equal(cardsNow(env).length, 2);
+    assert.equal(cardsNow(env)[0], second, "the same card, so its image is not loaded again");
+    assert.equal(cardsNow(env)[1], third);
+    assert.equal(second.querySelector(".trash-check").textContent, "", "the check mark is drawn by the stylesheet");
+});
+
+test("where animations can play, the restored card fades out in place and the rest slide into the gap", async () => {
+    const animations = [];
+    const proto = Node.prototype;
+    proto.animate = function (frames, options) { const a = { el: this, frames, options, onfinish: null }; animations.push(a); return a; };
+    proto.remove = function () { const grid = this.ownerDocument.getElementById("trash-grid"); grid.children = grid.children.filter((c) => c !== this); };
+    try {
+        const env = await trashWithTwo();
+        const grid = env.ids["trash-grid"];
+        proto.getBoundingClientRect = function () { const i = grid.children.indexOf(this); return { left: 10 + Math.max(i, 0) * 220, top: 0, width: 200, height: 300 }; };
+        const [first, second, third] = cardsNow(env);
+        first.querySelectorAll("BUTTON").find((b) => b.textContent === "恢复").click();
+        await settle();
+        assert.deepEqual(cardsNow(env), [second, third, first], "the leaving card no longer holds a place in the order");
+        const fade = animations.find((a) => a.el === first);
+        assert.equal(fade.frames[1].opacity, 0);
+        assert.deepEqual(animations.filter((a) => /translate\(/.test(String(a.frames[0].transform))).map((a) => a.el), [second, third]);
+        assert.ok(animations.some((a) => a.el === env.ids["trash-count"]), "the count ticks to its new number");
+        fade.onfinish();
+        assert.deepEqual(cardsNow(env), [second, third]);
+    } finally {
+        delete proto.animate;
+        delete proto.remove;
+        delete proto.getBoundingClientRect;
+    }
+});

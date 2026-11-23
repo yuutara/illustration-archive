@@ -38,6 +38,7 @@
             } else {
                 session.status = 'ready';
                 session.result = body;
+                session.fresh = true; // 结果刚到：这一次渲染时卡片依次浮现（之后重画信息栏不再播放）
             }
         } catch (e) {
             session.status = 'error';
@@ -80,6 +81,7 @@
 
     function renderResult(box, result) {
         const { items, trailingSkippedCount } = buildGroups(result);
+        let order = 0;
         const multiPage = items.length > 1;
         items.forEach((item) => {
             const group = el('div', 'ai-group');
@@ -90,7 +92,10 @@
                 const texts = Array.isArray(item.page.texts) ? item.page.texts : [];
                 if (texts.length) {
                     const cards = el('div', 'ai-cards');
-                    texts.forEach((t) => cards.appendChild(renderCard(t)));
+                    texts.forEach((t) => {
+                        const card = cards.appendChild(renderCard(t));
+                        if (card.style && card.style.setProperty) card.style.setProperty('--i', String(Math.min(order++, 8)));
+                    });
                     group.appendChild(cards);
                 } else {
                     group.appendChild(el('p', 'ai-empty', '未发现可翻译文字'));
@@ -129,6 +134,10 @@
             section.appendChild(start('翻译画面文字'));
         } else if (session.status === 'loading') {
             section.appendChild(el('p', 'ai-note', '正在识别并翻译画面文字，请稍候…'));
+            // 三行长短不一的静态骨架先占住卡片的位置（慢的时候才出现，不闪烁、不扫光）
+            const skeleton = section.appendChild(el('div', 'ai-skeleton'));
+            skeleton.setAttribute('aria-hidden', 'true');
+            for (let i = 0; i < 3; i++) skeleton.appendChild(el('span'));
         } else if (session.status === 'error') {
             if (session.needsKey) {
                 section.appendChild(el('p', 'ai-note', '还没有填写 Gemini API Key。'));
@@ -139,6 +148,7 @@
                 if (session.checkKey) section.appendChild(settingsLink('打开设置'));
             }
         } else {
+            if (session.fresh) { section.className += ' is-arriving'; session.fresh = false; }
             renderResult(section, session.result);
             section.appendChild(el('p', 'ai-note', 'AI 的结果可能有误，尤其是看不清的文字。关闭应用后不保留。'));
         }
