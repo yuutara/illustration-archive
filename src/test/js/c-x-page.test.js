@@ -113,7 +113,7 @@ function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabi
             querySelectorAll: () => [],
             addEventListener(type, fn) { if (type === "keydown") keys.push(fn); },
             activeElement: new Node(),
-            body: { classList: { add() { }, remove() { } } }
+            body: new Node("body")
         }
     };
     vm.createContext(context);
@@ -866,4 +866,100 @@ test("switching lists drops the old cards at once, and a failed load shows no ca
     assert.deepEqual(app.cards(), []);
     assert.match(app.element("x-loading").textContent, /^收件箱载入失败/);
     assert.equal(app.element("x-loading").hidden, false);
+});
+
+/*
+ * 整理动效：给假节点补上 animate / getBoundingClientRect，模拟能播动画的浏览器。
+ * 不能播时（上面所有用例）一切照旧瞬间完成；能播时，去向和补位按下面的约定发生，且不改变“处理的是哪一件”。
+ */
+async function withMotion(run) {
+    const animations = [];
+    const proto = Node.prototype;
+    proto.animate = function (frames, options) {
+        const animation = { el: this, frames, options, onfinish: null, cancel() { } };
+        animations.push(animation);
+        return animation;
+    };
+    // 位置跟着在父节点里的序号走：卡片换了格子，量出来的位置就不同
+    proto.getBoundingClientRect = function () {
+        const index = this.parent ? this.parent.children.indexOf(this) : 0;
+        return { left: 10 + index * 210, top: 20, width: 200, height: 260 };
+    };
+    try {
+        await run(animations);
+    } finally {
+        delete proto.animate;
+        delete proto.getBoundingClientRect;
+    }
+}
+
+test("in the preview, an archived image lifts away and a skipped one slides left, while the next item shows at once", async () => {
+    await withMotion(async (animations) => {
+        const app = inbox([post(1), post(2), post(3)]);
+        await settle();
+        app.open("1");
+        const first = app.element("x-stage").querySelectorAll("img")[0];
+        app.key("a");
+        await settle();
+        assert.equal(app.shown(), "@author2", "the next item does not wait for the send-off");
+        assert.equal(first.className, "x-ghost");
+        assert.equal(first.parent.id, "body", "the old image leaves from above the stage");
+        const lift = animations.find((a) => a.el === first);
+        assert.match(lift.frames[1].transform, /translateY\(-/);
+        assert.equal(lift.frames[1].opacity, 0);
+        lift.onfinish();
+        assert.equal(first.parent, null, "the stand-in is removed once it has gone");
+
+        const second = app.element("x-stage").querySelectorAll("img")[0];
+        app.key("s");
+        await settle();
+        assert.deepEqual(app.acted(), [1, 2]);
+        const slide = animations.find((a) => a.el === second);
+        assert.match(slide.frames[1].transform, /translateX\(-/);
+        assert.equal(app.shown(), "@author3");
+    });
+});
+
+test("an item that could not be archived stays on the stage without a send-off", async () => {
+    await withMotion(async (animations) => {
+        const app = inbox([post(1), post(2)], () => ({ status: "FAILED", reason: "DOWNLOAD_FAILED" }));
+        await settle();
+        app.open("1");
+        const first = app.element("x-stage").querySelectorAll("img")[0];
+        app.key("a");
+        await settle();
+        assert.equal(app.shown(), "@author1");
+        assert.equal(animations.some((a) => a.el === first), false);
+    });
+});
+
+test("archiving from the list fades the card out in place and slides the rest into the gap", async () => {
+    await withMotion(async (animations) => {
+        const app = inbox([post(1), post(2), post(3)]);
+        await settle();
+        app.select("1");
+        app.click("x-archive");
+        await settle();
+        const gone = app.card("1");
+        assert.ok(gone, "the card stays until its fade has played");
+        assert.deepEqual(app.cards(), ["2", "3", "1"], "it no longer holds a place in the order");
+        const fade = animations.find((a) => a.el === gone);
+        assert.equal(fade.frames[1].opacity, 0);
+        const slides = animations.filter((a) => a.el !== gone && /translate\(/.test(String(a.frames[0].transform)));
+        assert.deepEqual(slides.map((a) => String(a.el.dataset.id)), ["2", "3"]);
+        fade.onfinish();
+        assert.deepEqual(app.cards(), ["2", "3"]);
+    });
+});
+
+test("switching views replaces the whole list at once, without fading or sliding", async () => {
+    await withMotion(async (animations) => {
+        const app = inbox([post(1), post(2)]);
+        app.skipped = [post(7)];
+        await settle();
+        app.click("x-view-skipped");
+        await settle();
+        assert.deepEqual(app.cards(), ["7"]);
+        assert.equal(animations.length, 0);
+    });
 });

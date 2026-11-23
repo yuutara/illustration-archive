@@ -40,7 +40,12 @@
                 figure.appendChild(video);
             } else {
                 const img = document.createElement('img');
+                // 整张到了再淡入（app.css）；读不到也要撤掉占位，露出替代文字。仍是裸 <img>，长按拿原图
+                const shown = () => img.classList.add('is-loaded');
+                img.addEventListener('load', shown);
+                img.addEventListener('error', shown);
                 img.src = url;
+                if (img.complete) shown();
                 img.loading = index === 0 ? 'eager' : 'lazy';
                 img.decoding = 'async';
                 img.alt = (detail.title || '作品') + (assets.length > 1 ? '，第 ' + (index + 1) + ' 页' : '');

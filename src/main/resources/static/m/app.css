@@ -5,6 +5,8 @@
 html {
     scrollbar-gutter: auto;
     -webkit-text-size-adjust: 100%;
+    /* 安卓（含微信）点按时默认会闪一块灰 / 蓝色方块；关掉它，每个可点的东西自己给按下反馈 */
+    -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -74,6 +76,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
     line-height: 1.3;
     transition: background-color .12s, color .12s;
 }
+
+.m-nav a:active:not(.is-active) { background: var(--gl-fill-hover); }
 
 .m-nav a.is-active {
     background: var(--card);
@@ -285,6 +289,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .m-back svg { width: 20px; height: 20px; }
+.m-back:active { opacity: .55; }
 .m-detail-head .m-count { margin-left: auto; }
 
 .m-save-hint {
@@ -309,6 +314,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
     font-size: 13px;
 }
 
+.m-save-hint button:active { opacity: .55; }
+
 .m-pages { display: grid; gap: 8px; background: var(--paper-2); }
 .m-page { margin: 0; }
 
@@ -319,6 +326,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
     height: auto;
     background: var(--paper-2);
 }
+
+/* 原图走局域网，边下边画会一截一截往下撕；先用底色占住位置，整张到了再淡入。只改透明度，图片仍是裸 <img>，长按照常 */
+.m-page img {
+    opacity: 0;
+    transition: opacity .28s ease-out;
+}
+
+.m-page img:not(.is-loaded) { min-height: 40vw; }
+.m-page img.is-loaded { opacity: 1; }
 
 .m-page figcaption {
     padding: 6px 12px;
@@ -405,6 +421,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
     line-height: 1.25;
 }
 
+.mx-views button { transition: background-color .12s, color .12s; }
+.mx-views button:active:not([aria-pressed="true"]) { color: var(--ink); background: var(--gl-fill-hover); }
+
 .mx-views button[aria-pressed="true"] {
     background: var(--card);
     color: var(--ink);
@@ -452,6 +471,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
     text-align: left;
 }
 
+.mx-card-media-btn:active .m-card-media { transform: scale(.985); transition-duration: .08s; transition-timing-function: ease-out; }
+
 .mx-check {
     position: absolute;
     top: 0;
@@ -478,12 +499,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
     font-size: 13px;
     font-weight: 700;
     box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+    transition: background-color .15s, border-color .15s, transform .39s var(--fx-snappy);
 }
 
 .mx-check[aria-pressed="true"] span {
     background: var(--accent);
     border-color: var(--accent);
 }
+
+/* 按住时圆点先缩一下，松手由 x.js 弹回（选中时多弹一点） */
+.mx-check:active span { transform: scale(.86); transition-duration: .08s; transition-timing-function: ease-out; }
 
 .mx-card-badge-left {
     left: 6px;
@@ -584,6 +609,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .mx-bar-count {
+    display: inline-block;
     font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -598,7 +624,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
     background: var(--well);
     box-shadow: var(--well-edge);
     font-size: 13px;
+    transition: transform .39s var(--fx-snappy), background-color .12s, opacity .15s;
 }
+
+.mx-bar-btn:active:not(:disabled) { transform: scale(.96); background: var(--well-hover); transition-duration: .08s; transition-timing-function: ease-out; }
+.mx-bar-btn.is-primary:active:not(:disabled) { background: var(--accent-hi); }
 
 .mx-bar-btn.is-primary {
     background: var(--accent);
@@ -665,6 +695,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
     -webkit-touch-callout: default;
     user-select: auto;
 }
+
+/* 换一件 / 换一张：新图到了再淡入，不闪出上一张的残影。只动透明度，长按保存不受影响 */
+.mx-stage img:not(.is-loaded) { opacity: 0; }
+.mx-stage img.is-loaded { transition: opacity .2s ease-out; }
 
 .mx-media-switcher {
     display: flex;
@@ -737,11 +771,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
     gap: 10px;
 }
 
+/* 竖屏手机：确认框贴底成抽屉，按钮落在拇指够得着的地方；点上方遮罩等于取消 */
+@media (max-width: 719px) {
+    .mx-sheet-backdrop {
+        place-items: end stretch;
+        padding: 0;
+    }
+
+    .mx-sheet {
+        max-width: none;
+        padding: 22px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+        border-radius: 18px 18px 0 0;
+        box-shadow: 0 -12px 36px rgba(0, 0, 0, .2), var(--art-edge);
+    }
+
+    .mx-sheet p { margin-bottom: 20px; }
+    .mx-sheet-foot .m-btn { flex: 1; min-height: 46px; }
+}
+
 .mx-toast {
     position: fixed;
-    left: 50%;
+    left: 0;
+    right: 0;
     bottom: calc(74px + env(safe-area-inset-bottom, 0px));
-    transform: translateX(-50%);
+    /* 不用 transform 居中：进出场的位移要用到 transform */
+    width: max-content;
+    margin: 0 auto;
     z-index: 45;
     display: flex;
     align-items: center;
@@ -764,12 +819,38 @@ button { font: inherit; color: inherit; cursor: pointer; }
     white-space: nowrap;
 }
 
+.mx-toast button:active { opacity: .55; }
+
+/* 带撤销的提示条：底部一根细线 10 秒走完，看得见还剩多久能撤销 */
+.mx-toast.has-timer { padding-bottom: 13px; }
+
+.mx-toast-timer {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: 5px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: .3;
+    transform-origin: left center;
+    animation: mx-undo-timer 10s linear forwards;
+    pointer-events: none;
+}
+
+@keyframes mx-undo-timer { to { transform: scaleX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .mx-toast-timer { display: none; }
+}
+
 @media (min-width: 720px) {
+    /* 居中不用 transform：升起 / 落下的位移要用到它 */
     .mx-bar {
         max-width: 700px;
-        left: 50%;
-        right: auto;
-        transform: translateX(-50%);
+        left: 0;
+        right: 0;
         width: calc(100% - 24px);
+        margin: 0 auto;
     }
 }

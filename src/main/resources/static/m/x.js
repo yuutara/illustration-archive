@@ -34,6 +34,73 @@
         return node;
     }
 
+    /*
+     * 进出场：用 Web Animations（el.animate）驱动，不依赖 @starting-style / allow-discrete，安卓微信的旧内核也能动。
+     * 显示立刻生效、动画只是过程；隐藏等退场播完才真正 hidden，期间不接点击。
+     * 不支持 animate 或系统要求减少动效时，直接切换（减少动效时只保留 120ms 淡入淡出）。不用 setTimeout，收尾只靠 onfinish。
+     */
+    const EASE_DRAWER = 'cubic-bezier(.32, .72, 0, 1)'; // 起步干脆、收尾很软：抽屉、操作条、提示条
+    const EASE_EXIT = 'cubic-bezier(.4, 0, 1, 1)';
+    const EASE_POP = 'cubic-bezier(.34, 1.56, .64, 1)';
+    const canAnimate = (node) => !!node && typeof node.animate === 'function';
+    const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const FADE_IN = [{ opacity: 0 }, { opacity: 1 }];
+    const FADE_OUT = [{ opacity: 1 }, { opacity: 0 }];
+    const leaving = new Map();
+
+    // parts: [[元素, 关键帧], ...]；host 是真正切换 hidden 的那个元素
+    function enter(host, parts, duration) {
+        const exit = leaving.get(host);
+        if (exit) {
+            leaving.delete(host);
+            exit.forEach((a) => a.cancel());
+            host.style.pointerEvents = '';
+        }
+        const wasHidden = host.hidden;
+        host.hidden = false;
+        if (!wasHidden && !exit) return;
+        if (!canAnimate(host)) return;
+        const reduced = reduceMotion();
+        parts.forEach(([node, frames]) => {
+            if (!canAnimate(node)) return;
+            if (reduced) node.animate(FADE_IN, { duration: 120, easing: 'ease-out' });
+            else node.animate(frames, { duration, easing: EASE_DRAWER });
+        });
+    }
+
+    function leave(host, parts, duration, done) {
+        if (host.hidden || leaving.has(host)) return;
+        if (!canAnimate(host)) {
+            host.hidden = true;
+            if (done) done();
+            return;
+        }
+        const reduced = reduceMotion();
+        const anims = parts.filter(([node]) => canAnimate(node)).map(([node, frames]) => (reduced
+            ? node.animate(FADE_OUT, { duration: 120, easing: 'ease-out', fill: 'forwards' })
+            : node.animate(frames, { duration, easing: EASE_EXIT, fill: 'forwards' })));
+        leaving.set(host, anims);
+        host.style.pointerEvents = 'none';
+        anims[anims.length - 1].onfinish = () => {
+            if (leaving.get(host) !== anims) return;
+            leaving.delete(host);
+            host.hidden = true;
+            host.style.pointerEvents = '';
+            anims.forEach((a) => a.cancel());
+            if (done) done();
+        };
+    }
+
+    const setShown = (host, show, enterParts, leaveParts, enterMs, leaveMs) => (show
+        ? enter(host, enterParts, enterMs)
+        : leave(host, leaveParts, leaveMs));
+
+    // 数字换了：新数字从下方 6px 滑上来（和桌面批量条的计数一样）
+    function tick(node) {
+        if (!canAnimate(node) || reduceMotion()) return;
+        node.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: EASE_DRAWER });
+    }
+
     function mediaProxyUrl(itemId, mediaKey, size, retry) {
         let url = `/api/x-import/inbox/${encodeURIComponent(itemId)}/media/${encodeURIComponent(mediaKey)}/content`;
         const params = [];
@@ -90,28 +157,48 @@
         $('mx-toolbar').hidden = false;
     }
 
+    // 提示条：从下方升起；已经在显示时换文字，只让新内容轻轻浮上来，不重新弹一次
+    const TOAST_IN = [{ opacity: 0, transform: 'translateY(14px) scale(.96)' }, { opacity: 1, transform: 'none' }];
+    const TOAST_OUT = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px) scale(.98)' }];
+    const hideToast = () => leave($('mx-toast'), [[$('mx-toast'), TOAST_OUT]], 160);
+
     function toast(text, undo) {
         clearTimeout(state.undoTimer);
         state.undo = undo || null;
         const bar = $('mx-toast');
-        bar.replaceChildren();
         if (!text) {
-            bar.hidden = true;
+            hideToast();
             return;
         }
+        const replacing = !bar.hidden && !leaving.has(bar);
+        bar.replaceChildren();
         bar.appendChild(el('span', null, text));
+        bar.classList.toggle('has-timer', !!undo);
         if (undo) {
             const btn = el('button', null, undo.label || '撤销');
             btn.type = 'button';
             btn.addEventListener('click', () => undoSkip());
             bar.appendChild(btn);
+            bar.appendChild(el('span', 'mx-toast-timer'));
         }
-        bar.hidden = false;
+        if (replacing) {
+            if (canAnimate(bar) && !reduceMotion()) bar.animate([{ opacity: 0.4, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE_DRAWER });
+        } else {
+            enter(bar, [[bar, TOAST_IN]], 300);
+        }
         state.undoTimer = setTimeout(() => {
             state.undo = null;
-            bar.hidden = true;
+            hideToast();
         }, undo ? 10000 : 3400);
     }
+
+    // 确认框：遮罩淡入，竖屏时整块从屏幕底部升起（宽屏是居中卡片，轻轻放大到位）；退场比进场快
+    const isPhoneWidth = () => !(window.matchMedia && window.matchMedia('(min-width: 720px)').matches);
+    const sheetOf = () => $('mx-confirm').querySelector('.mx-sheet');
+    const SHEET_UP = [{ transform: 'translateY(100%)' }, { transform: 'none' }];
+    const SHEET_DOWN = [{ transform: 'none' }, { transform: 'translateY(100%)' }];
+    const SHEET_GROW = [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }];
+    const SHEET_SHRINK = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.98)' }];
 
     let confirmResolver = null;
     function confirmSheet(title, text, okLabel) {
@@ -119,15 +206,17 @@
         $('mx-confirm-title').textContent = title;
         $('mx-confirm-text').textContent = text;
         $('mx-confirm-ok').textContent = okLabel || '确认';
-        $('mx-confirm').hidden = false;
+        const phone = isPhoneWidth();
+        enter($('mx-confirm'), [[$('mx-confirm'), FADE_IN], [sheetOf(), phone ? SHEET_UP : SHEET_GROW]], phone ? 300 : 220);
         return new Promise((resolve) => { confirmResolver = resolve; });
     }
 
+    // 先给出答案再退场：确认后的请求不等动画
     function closeConfirm(accepted) {
-        $('mx-confirm').hidden = true;
         const resolve = confirmResolver;
         confirmResolver = null;
         if (resolve) resolve(accepted);
+        leave($('mx-confirm'), [[$('mx-confirm'), FADE_OUT], [sheetOf(), isPhoneWidth() ? SHEET_DOWN : SHEET_SHRINK]], 180);
     }
 
     function renderMediaError(container, item, media, size, controls) {
@@ -231,6 +320,24 @@
         if (state.selected.has(id)) state.selected.delete(id);
         else state.selected.add(id);
         syncSelection();
+        popChecks([id]);
+    }
+
+    // 勾选圆点：选中时从小弹到位、多弹一点；取消时只轻轻回弹。全选时按顺序依次点亮（每张差 18ms，最多 0.3 秒）
+    function popChecks(ids) {
+        if (reduceMotion()) return;
+        const wanted = new Set(ids);
+        let order = 0;
+        [...$('mx-grid').children].forEach((card) => {
+            const id = Number(card.dataset.id);
+            if (!wanted.has(id)) return;
+            const dot = card.querySelector('.mx-check');
+            const span = dot && dot.firstChild;
+            if (!canAnimate(span)) return;
+            const on = state.selected.has(id);
+            span.animate([{ transform: on ? 'scale(.6)' : 'scale(.86)' }, { transform: 'none' }],
+                { duration: on ? 420 : 260, delay: Math.min(order++ * 18, 300), easing: on ? EASE_POP : EASE_DRAWER, fill: 'backwards' });
+        });
     }
 
     function syncSelection() {
@@ -247,8 +354,18 @@
         });
 
         const count = state.selected.size;
-        $('mx-bar').hidden = state.disabled || (count === 0 && !state.busy);
-        if (!state.busy) $('mx-selected').textContent = '已选 ' + count + ' 件';
+        const bar = $('mx-bar');
+        const showBar = !(state.disabled || (count === 0 && !state.busy));
+        const barWasUp = !bar.hidden && !leaving.has(bar);
+        setShown(bar, showBar,
+            [[bar, [{ opacity: 0, transform: 'translateY(calc(100% + 16px))' }, { opacity: 1, transform: 'none' }]]],
+            [[bar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(calc(100% + 16px))' }]]],
+            320, 200);
+        if (!state.busy) {
+            const label = '已选 ' + count + ' 件';
+            if (barWasUp && showBar && $('mx-selected').textContent !== label) tick($('mx-selected'));
+            $('mx-selected').textContent = label;
+        }
 
         const skipped = isSkippedView();
         $('mx-skip').hidden = skipped;
@@ -473,7 +590,7 @@
         const undo = state.undo;
         if (!undo) return;
         state.undo = null;
-        $('mx-toast').hidden = true;
+        hideToast();
         try {
             const result = await patchItems('/api/x-import/inbox/unskip', undo.ids, { skipToken: undo.skipToken });
             toast(`已撤销，${result.restoredCount} 件放回待整理`);
@@ -572,19 +689,24 @@
         renderPreviewMetaOnly();
     }
 
+    // 预览窗：整页从下方 24px 处浮上来；关闭时沉下去淡出，退场途中还看得到这一件，播完再清空舞台。
+    // 动画只作用在外层容器上、播完不留 transform，里面的大图仍是裸 <img>，长按保存不受影响
+    const PREVIEW_IN = [{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }];
+    const PREVIEW_OUT = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(24px)' }];
+
     function openPreview(item) {
         const idx = state.items.findIndex((candidate) => candidate.id === item.id);
         state.preview = { item, media: 0, anchorIndex: Math.max(0, idx) };
         renderPreview();
-        $('mx-preview').hidden = false;
+        enter($('mx-preview'), [[$('mx-preview'), PREVIEW_IN]], 300);
         if (typeof $('mx-preview').focus === 'function') $('mx-preview').focus();
     }
 
     function closePreview() {
         if (!state.preview) return;
         state.preview = null;
-        clearStage();
-        $('mx-preview').hidden = true;
+        $('mx-stage').querySelectorAll('video').forEach((video) => video.pause());
+        leave($('mx-preview'), [[$('mx-preview'), PREVIEW_OUT]], 200, () => { if (!state.preview) clearStage(); });
     }
 
     function movePreviewItem(delta) {
@@ -673,6 +795,7 @@
         if (allPicked) state.items.forEach((item) => state.selected.delete(item.id));
         else state.items.forEach((item) => state.selected.add(item.id));
         syncSelection();
+        popChecks(state.items.map((item) => item.id));
     });
     $('mx-prev').addEventListener('click', () => {
         if (state.busy || state.page <= 0) return;
@@ -723,6 +846,10 @@
 
     $('mx-confirm-cancel').addEventListener('click', () => closeConfirm(false));
     $('mx-confirm-ok').addEventListener('click', () => closeConfirm(true));
+    // 点抽屉上方的遮罩 = 取消（点在抽屉里不算）
+    $('mx-confirm').addEventListener('click', (event) => {
+        if (event && event.target === $('mx-confirm') && confirmResolver) closeConfirm(false);
+    });
 
     if (typeof window !== 'undefined' && window.addEventListener) {
         window.addEventListener('pagehide', () => {

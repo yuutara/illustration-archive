@@ -334,3 +334,130 @@ test("select page, archive selected and skip rest, recently skipped restore, and
     await settle();
     assert.deepEqual(revokedApp.redirects, ["/m/pair.html?e=3"]);
 });
+
+/* ---------------- 微动效与点按反馈（不改接口，只改呈现） ---------------- */
+
+const skipAnswer = (app) => (url, options) => {
+    if (url === "/api/x-import/inbox/skip") {
+        const { itemIds } = JSON.parse(options.body);
+        app.items = app.items.filter((i) => !itemIds.includes(i.id));
+        return [200, { requestedCount: itemIds.length, skippedCount: itemIds.length, skippedIds: itemIds, skipToken: "tok9" }];
+    }
+    if (url === "/api/x-import/inbox/unskip") return [200, { requestedCount: 1, restoredCount: 1 }];
+    if (url === "/api/x-import/inbox/import") {
+        const { itemIds } = JSON.parse(options.body);
+        app.items = app.items.filter((i) => !itemIds.includes(i.id));
+        return [200, { items: [{ itemId: itemIds[0], status: "SUCCESS", illustrationId: 1 }] }];
+    }
+    return [200, {}];
+};
+
+function setupWithAnswer(items) {
+    let app;
+    app = setupMobileX({ items, answer: (url, options) => skipAnswer(app)(url, options) });
+    return app;
+}
+
+async function openArchiveRestConfirm(app) {
+    await settle();
+    app.gridCards()[0].querySelector(".mx-check").click();
+    app.element("mx-archive-rest").click();
+    await settle();
+    assert.equal(app.element("mx-confirm").hidden, false);
+}
+
+test("tapping the dimmed area above the drawer cancels; tapping inside the drawer does not", async () => {
+    const app = setupWithAnswer([itemOf(1), itemOf(2), itemOf(3)]);
+    await openArchiveRestConfirm(app);
+    const backdrop = app.element("mx-confirm");
+    backdrop.listeners.get("click")({ target: app.element("mx-confirm-text") });
+    await settle();
+    assert.equal(backdrop.hidden, false, "a tap inside the drawer keeps it open");
+    backdrop.listeners.get("click")({ target: backdrop });
+    await settle();
+    assert.equal(backdrop.hidden, true);
+    assert.equal(app.requests.some((r) => r.url === "/api/x-import/inbox/skip" || r.url === "/api/x-import/inbox/import"), false, "cancelled: nothing is sent");
+});
+
+test("the undo toast carries a 10 second timer line; a plain toast does not", async () => {
+    const app = setupWithAnswer([itemOf(1), itemOf(2)]);
+    await settle();
+    app.gridCards()[0].querySelector(".mx-check").click();
+    app.element("mx-skip").click();
+    await settle();
+    const bar = app.element("mx-toast");
+    assert.equal(bar.hidden, false);
+    assert.match(bar.className, /\bhas-timer\b/);
+    assert.ok(bar.querySelector(".mx-toast-timer"));
+    bar.querySelector("button").click();
+    await settle();
+    assert.equal(bar.hidden, false);
+    assert.doesNotMatch(bar.className, /\bhas-timer\b/);
+    assert.equal(bar.querySelector(".mx-toast-timer"), null);
+});
+
+test("where animations can play, confirming answers at once and the drawer is hidden only after its exit", async () => {
+    const animations = [];
+    Node.prototype.animate = function (frames, options) {
+        const animation = { el: this, frames, options, onfinish: null, cancel() { } };
+        animations.push(animation);
+        return animation;
+    };
+    try {
+        const app = setupWithAnswer([itemOf(1), itemOf(2), itemOf(3)]);
+        await openArchiveRestConfirm(app);
+        const backdrop = app.element("mx-confirm");
+        app.element("mx-confirm-ok").click();
+        await settle();
+        assert.ok(app.requests.some((r) => r.url === "/api/x-import/inbox/skip"), "the request does not wait for the animation");
+        assert.equal(backdrop.hidden, false, "still leaving");
+        assert.equal(backdrop.style.pointerEvents, "none", "no taps while it leaves");
+        const exit = animations.filter((a) => a.el === backdrop && a.options.fill === "forwards").at(-1);
+        exit.onfinish();
+        assert.equal(backdrop.hidden, true);
+        assert.equal(backdrop.style.pointerEvents, "");
+    } finally {
+        delete Node.prototype.animate;
+    }
+});
+
+test("mobile styles: no grey tap flash, every tap target answers, and moving parts are centred without transform", () => {
+    assert.match(mobileCss, /html \{[^}]*-webkit-tap-highlight-color: transparent/);
+    for (const selector of [".mx-check:active span", ".mx-bar-btn:active", ".mx-views button:active", ".mx-card-media-btn:active .m-card-media"]) {
+        assert.ok(mobileCss.includes(selector), selector);
+    }
+    const rule = (selector) => mobileCss.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\{[^}]*\\}"))[0];
+    assert.doesNotMatch(rule(".mx-toast"), /^\s*transform:/m);
+    assert.doesNotMatch(mobileCss.match(/@media \(min-width: 720px\) \{\s*\/\*[^*]*\*\/\s*\.mx-bar \{[^}]*\}/)[0], /^\s*transform:/m);
+    // 详情页原图只做透明度淡入，长按保存不受影响
+    assert.match(mobileCss, /\.m-page img \{\s*opacity: 0;/);
+    assert.doesNotMatch(mobileCss, /\.m-page img[^{]*\{[^}]*touch-callout/);
+    assert.match(mobileCss, /@media \(max-width: 719px\) \{[\s\S]*?\.mx-sheet-backdrop \{[^}]*place-items: end stretch/);
+});
+
+test("mobile detail: each original image is a bare <img> that fades in once loaded, or once it fails", async () => {
+    const itemJs = readStatic("m", "item.js");
+    const itemHtml = readStatic("m", "item.html");
+    const nodes = new Map();
+    const el = (id) => { if (!nodes.has(id)) nodes.set(id, new Node(id, "div", itemHtml)); return nodes.get(id); };
+    const detail = { title: "作品", assets: [{ id: 5, mimeType: "image/png" }, { id: 6, mimeType: "image/jpeg" }], tags: [], author: null };
+    const context = {
+        document: { getElementById: el, createElement: (t) => new Node(null, t), createDocumentFragment: () => new Node(null, "fragment"), title: "", referrer: "" },
+        location: { search: "?id=3", origin: "http://x", replace() { } },
+        history: { back() { } },
+        sessionStorage: { getItem: () => "1", setItem() { } },
+        URLSearchParams,
+        Date,
+        fetch: async () => ({ ok: true, status: 200, json: async () => detail })
+    };
+    vm.runInNewContext(itemJs, context);
+    await settle();
+    const [first, second] = el("m-pages").querySelectorAll("img");
+    assert.equal(first.src, "/api/assets/5/content");
+    assert.equal(first.parent.tag, "figure", "never wrapped in a link");
+    assert.doesNotMatch(first.className, /is-loaded/);
+    first.listeners.get("load")();
+    assert.match(first.className, /is-loaded/);
+    second.listeners.get("error")();
+    assert.match(second.className, /is-loaded/, "a failed image drops its placeholder too");
+});

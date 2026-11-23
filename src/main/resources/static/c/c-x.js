@@ -38,6 +38,83 @@
 
     const isSkippedView = () => state.view === 'skipped';
 
+    /*
+     * 整理动效（motion.css 的“X 收藏”一节）：
+     *   预览里归档 / 跳过 / 放回后，刚处理的那张图由替身带走——归档向上轻抬、跳过向左滑、放回向右滑——
+     *   一眼看出它去了哪，不必读提示条；下一件同时照常淡入，替身不挡操作，连按时上一段直接收掉。
+     *   列表里少了几张时，离开的卡片原地淡出缩小，其余卡片从旧位置滑到新位置补齐（只有本页这几十张，和作品墙无关）。
+     * 不支持 Web Animations 或系统要求减少动效时，一切照旧瞬间完成。
+     */
+    const canAnimate = (node) => !!node && typeof node.animate === 'function' && typeof node.getBoundingClientRect === 'function';
+    const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const cssEase = (name, fallback) => {
+        const value = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement).getPropertyValue(name).trim() : '';
+        return value || fallback;
+    };
+    const GHOST_EXIT = {
+        archive: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-22px) scale(.96)' }],
+        skip: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-40px)' }],
+        restore: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(40px)' }]
+    };
+    let ghost = null;
+    const departing = new WeakSet(); // 正在淡出、还没移除的卡片
+
+    // 把舞台上这张图本身摘出来当替身（不重新加载、不闪），钉在原位置播退场
+    function sendOff(direction) {
+        if (ghost) { ghost.remove(); ghost = null; }
+        const img = $('x-stage').querySelectorAll('img')[0];
+        if (!GHOST_EXIT[direction] || !canAnimate(img) || reduceMotion()) return;
+        const r = img.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        img.remove();
+        img.className = 'x-ghost';
+        Object.assign(img.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+        document.body.appendChild(img);
+        ghost = img;
+        const anim = img.animate(GHOST_EXIT[direction], { duration: direction === 'archive' ? 220 : 190, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+        anim.onfinish = () => { img.remove(); if (ghost === img) ghost = null; };
+    }
+
+    // 记下列表里每张卡片此刻的位置，供 renderList 之后补位用；预览开着（列表被盖住）时不做
+    function measureCards(grid) {
+        if (state.preview || reduceMotion() || !canAnimate(grid)) return null;
+        const rects = new Map();
+        [...grid.children].forEach((card) => {
+            if (departing.has(card)) return;
+            rects.set(card, { r: card.getBoundingClientRect(), left: card.offsetLeft, top: card.offsetTop, width: card.offsetWidth });
+        });
+        return rects;
+    }
+
+    // 离开的卡片：脱离网格、钉在原位淡出缩小，播完再真正移除
+    function fadeOutCard(card, at) {
+        departing.add(card);
+        card.classList.add('is-leaving');
+        Object.assign(card.style, { left: at.left + 'px', top: at.top + 'px', width: at.width + 'px' });
+        const anim = card.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }],
+            { duration: 160, easing: 'ease-out', fill: 'forwards' });
+        anim.onfinish = () => card.remove();
+    }
+
+    // 留下的卡片从旧位置滑到新位置；新补进来的卡片（下一页顶上来的）轻轻浮现
+    function slideCards(grid, before) {
+        const easing = cssEase('--fx-snappy', 'ease-out');
+        let fresh = 0;
+        [...grid.children].forEach((card) => {
+            if (departing.has(card)) return;
+            const old = before.get(card);
+            if (!old) {
+                card.animate([{ opacity: 0, transform: 'translateY(10px) scale(.98)' }, { opacity: 1, transform: 'none' }],
+                    { duration: 300, delay: Math.min(fresh++, 8) * 24 + 80, easing, fill: 'backwards' });
+                return;
+            }
+            const now = card.getBoundingClientRect();
+            const dx = old.r.left - now.left, dy = old.r.top - now.top;
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 420, easing });
+        });
+    }
+
     // 提示条一次只说一件事。带撤销的那条停 10 秒，被下一条换掉就不能再撤销，免得撤到看不见的那一次
     function toast(text, undo = null) {
         const t = $('toast');
@@ -245,17 +322,29 @@
     function renderList() {
         const grid = $('x-grid');
         const kept = new Map();
+        const before = measureCards(grid);
+        const leavingCards = [];
         [...grid.children].forEach((card) => {
             const id = Number(card.dataset.id);
+            if (departing.has(card)) return;
             if (state.items.some((item) => item.id === id)) { kept.set(id, card); return; }
             releaseVideos(card);
-            card.remove();
+            leavingCards.push(card);
+        });
+        // 整页换掉（翻页、切换视图、第一次载入）时不做补位动画，直接替换
+        const animate = !!before && kept.size > 0 && leavingCards.length > 0;
+        // 淡出中的卡片挪到网格末尾（绝对定位，不占格子），下面按序号插入时数不到它们
+        leavingCards.forEach((card) => {
+            if (!animate) { card.remove(); return; }
+            grid.insertBefore(card, null);
+            fadeOutCard(card, before.get(card));
         });
         state.items.forEach((item, index) => {
             const card = kept.get(item.id) || renderCard(item);
             syncProblem(card, item.id);
             if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
         });
+        if (animate) slideCards(grid, before);
         $('x-loading').hidden = true;
         const skipped = isSkippedView();
         $('x-count').textContent = !state.total ? '' : skipped ? `${state.total} 件已跳过，最近跳过的在前` : `${state.total} 件待整理`;
@@ -745,7 +834,10 @@
         if (indexOfItem(id) >= 0 || state.problems.has(id)) {
             preview.media = 0;
             renderPreview();
-        } else if (state.items.length) showInPreview(preview, Math.min(preview.index, state.items.length - 1));
+            return;
+        }
+        sendOff(action === archive ? 'archive' : action === skip ? 'skip' : 'restore');
+        if (state.items.length) showInPreview(preview, Math.min(preview.index, state.items.length - 1));
         else closePreview();
     }
 
