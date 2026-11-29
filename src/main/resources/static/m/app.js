@@ -21,7 +21,9 @@
         const box = document.createElement('span');
         box.className = 'm-video-placeholder';
         const mark = document.createElement('b');
-        mark.textContent = text === '动图' ? '▶' : '·';
+        // 图标由样式画成细线单色（播放三角 / 小圆点），不用 ▶ 这类可能被系统渲染成彩色的字符
+        mark.className = text === '动图' ? 'is-play' : 'is-still';
+        mark.setAttribute('aria-hidden', 'true');
         box.appendChild(mark);
         box.appendChild(document.createTextNode(text));
         return box;

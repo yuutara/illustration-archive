@@ -13,6 +13,7 @@ function motionStub({ timer = (fn, ms) => { const t = setTimeout(fn, ms); if (t.
         roll(el, value, options) { calls.push(["roll", el, String(value), options]); el.textContent = String(value); },
         saved(btn) { calls.push(["saved", btn]); return Promise.resolve(); },
         shake(el) { calls.push(["shake", el]); },
+        rubberband: (over, dim = 120, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over)),
         dissolve(input) { calls.push(["dissolve", input, input.value]); },
         swapLine(line, text) { calls.push(["swapLine", line, text]); },
         toast(el, text, ms, onHide = null) {

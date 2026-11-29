@@ -1,6 +1,10 @@
 /*
- * 手机版：沿用 C 图库的静展令牌（theme-quiet.css）和动效曲线（motion.css），只做手机上的排版。
- * 作品墙是两列封面；详情页按原图比例竖排，长按能拿到 /api/assets/<id>/content 的原图。
+ * 手机版：和桌面同一套静展 V2 令牌（theme-quiet.css：三套配色 × 浅 / 深、三档水灵水晶玻璃、两套轻字重排版）
+ * 和动效曲线（motion.css），这里只做手机上的排版。作品墙是两列封面；详情页按原图比例竖排，长按能拿到原图。
+ *
+ * 安卓微信的性能底线：玻璃只给浮在内容上的少数几层——顶栏、底部操作条、提示条、确认抽屉，同屏最多三四块；
+ * 作品卡片、角标、勾选圆点一律实色，不挂 backdrop-filter，也不做 3D 倾斜和光泽。
+ * 内核不认 backdrop-filter / :has() / 滚动驱动动画时各自退回实色、静态底色、常驻玻璃；系统要求降低透明度时全部实色。
  */
 html {
     scrollbar-gutter: auto;
@@ -24,17 +28,42 @@ a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* 顶栏和搜索一起吸顶：滚作品时随时能搜 */
+/*
+ * 顶栏和搜索一起吸顶（V2 贴边通透玻璃带）：在页顶时和画布融为一体；往下滚，玻璃随滚动浮现，底缘 28px 柔焦渐隐，
+ * 不画硬横线、不给搜索框套第二层玻璃。玻璃画在 ::before 上，顶栏本身不带 backdrop-filter。
+ * 旧内核：不认 backdrop-filter 时是一块实色底（不往下延伸），不认滚动驱动动画时玻璃常驻
+ */
 .m-top {
     position: sticky;
     top: 0;
     z-index: 20;
+    isolation: isolate;
     padding-top: env(safe-area-inset-top, 0px);
+    text-shadow: var(--gl-text-shadow);
+}
+
+.m-top::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
     background: var(--paper);
-    background: color-mix(in srgb, var(--paper) 88%, transparent);
-    -webkit-backdrop-filter: blur(20px) saturate(1.08);
-    backdrop-filter: blur(20px) saturate(1.08);
-    box-shadow: 0 1px 0 var(--gl-sep);
+    pointer-events: none;
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .m-top::before {
+        bottom: -28px;
+        background: var(--masthead-glass);
+        -webkit-backdrop-filter: var(--gl-blur-l);
+        backdrop-filter: var(--gl-blur-l);
+        -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+        mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+    }
+}
+
+@supports (animation-timeline: scroll()) {
+    .m-top::before { animation: ia-mast-glass linear both; animation-timeline: scroll(root); animation-range: 0px 32px; }
 }
 
 .m-head {
@@ -48,8 +77,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .m-wordmark {
     color: var(--ink);
-    font: 600 17px/1.3 var(--sans);
-    letter-spacing: .01em;
+    font: var(--title-w) 18px/1.3 var(--display);
+    letter-spacing: var(--title-track);
 }
 
 .m-count {
@@ -82,7 +111,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .m-nav a.is-active {
     background: var(--card);
     color: var(--ink);
-    font-weight: 600;
+    font-weight: 500;
     box-shadow: var(--art-edge);
 }
 
@@ -138,7 +167,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-radius: 10px;
     background: none;
     color: var(--muted);
-    font-size: 20px;
+    font-size: 18px;
     line-height: 1;
 }
 
@@ -199,7 +228,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
     font-size: 12px;
 }
 
-.m-video-placeholder b { color: var(--ink-2); font: 600 20px/1 var(--sans); }
+/* 细线单色图标：播放三角 / 小圆点，由遮罩画出，跟随文字颜色 */
+.m-video-placeholder b { width: 22px; height: 22px; background: var(--ink-2); }
+.m-video-placeholder b.is-play { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M8 5.8v12.4L18 12z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M8 5.8v12.4L18 12z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.m-video-placeholder b.is-still { width: 6px; height: 6px; border-radius: 50%; }
+.m-icon { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.12em; }
 
 .m-badge {
     position: absolute;
@@ -246,7 +279,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     text-align: center;
 }
 
-.m-empty-title { margin: 0; color: var(--ink); font: 600 16px var(--sans); }
+.m-empty-title { margin: 0; color: var(--ink); font: var(--title-w) 17px var(--display); letter-spacing: var(--title-track); }
 .m-empty p, .m-status p { margin: 0; }
 
 .m-btn {
@@ -351,9 +384,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
     box-shadow: var(--art-edge);
 }
 
-.m-info h1 { margin: 0 0 6px; font: 600 20px/1.35 var(--sans); }
+.m-info h1 { margin: 0 0 6px; font: var(--title-w) 21px/1.35 var(--display); letter-spacing: var(--title-track); }
 .m-by { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
-.m-author { color: var(--accent-text); font-weight: 600; }
+.m-author { color: var(--accent-text); font-weight: 500; }
 
 .m-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 
@@ -375,17 +408,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .m-source { margin: 0; font-size: 13px; }
-.m-source a { color: var(--accent-text); }
+.m-source a { display: inline-flex; align-items: center; gap: 3px; color: var(--accent-text); }
 .m-loading { padding: 64px 20px; color: var(--muted); text-align: center; }
 .m-error { padding: 40px 20px; color: var(--danger); text-align: center; }
 
-@media (prefers-reduced-transparency: reduce) {
-    .m-top {
-        background: var(--paper);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-}
 
 @media (min-width: 720px) {
     .m-main { max-width: 720px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
@@ -427,8 +453,34 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .mx-views button[aria-pressed="true"] {
     background: var(--card);
     color: var(--ink);
-    font-weight: 600;
+    font-weight: 500;
     box-shadow: var(--art-edge);
+}
+
+/*
+ * 流体滑动胶囊：两格等宽，选中底是一块独立的胶囊（::before），换格时前沿先走、后沿晚 70ms 跟上，像液体被拉过去。
+ * 只有认 :has() 的内核才换成胶囊；旧内核仍是每个按钮自己的选中底色
+ */
+@supports selector(:has(*)) {
+    .m-nav,
+    .mx-views { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; }
+    :is(.m-nav a, .mx-views button) { position: relative; z-index: 1; text-align: center; }
+    :is(.m-nav a.is-active, .mx-views button[aria-pressed="true"]) { background: none; box-shadow: none; }
+    :is(.m-nav, .mx-views)::before {
+        content: "";
+        position: absolute;
+        top: 3px;
+        bottom: 3px;
+        left: 3px;
+        right: 50%;
+        border-radius: 7px;
+        background: var(--card);
+        box-shadow: var(--art-edge);
+        transition: left .44s var(--fx-gentle), right .44s var(--fx-gentle);
+        transition-delay: 0ms, 70ms;
+    }
+    .m-nav:has(> a:last-child.is-active)::before,
+    .mx-views:has(> #mx-view-skipped[aria-pressed="true"])::before { left: 50%; right: 3px; transition-delay: 70ms, 0ms; }
 }
 
 .mx-tool-actions {
@@ -495,9 +547,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-radius: 50%;
     border: 1.8px solid #fff;
     background: rgba(20, 20, 19, .42);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 700;
     box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
     transition: background-color .15s, border-color .15s, transform .39s var(--fx-snappy);
 }
@@ -506,6 +555,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
     background: var(--accent);
     border-color: var(--accent);
 }
+
+/* 勾是一条 SVG 细线：选中时从头描到尾（取消时很快收回）；颜色取画布色，深浅色都和点睛色反差够 */
+.mx-check svg {
+    width: 15px;
+    height: 15px;
+    overflow: visible;
+    fill: none;
+    stroke: var(--paper);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    transition: stroke-dashoffset .12s ease-out;
+}
+
+.mx-check[aria-pressed="true"] svg { stroke-dashoffset: 0; transition: stroke-dashoffset .28s var(--fx-gentle) .06s; }
 
 /* 按住时圆点先缩一下，松手由 x.js 弹回（选中时多弹一点） */
 .mx-check:active span { transform: scale(.86); transition-duration: .08s; transition-timing-function: ease-out; }
@@ -575,7 +641,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     margin: 0 0 6px;
     color: var(--ink);
     font-size: 16px;
-    font-weight: 600;
+    font-weight: 500;
 }
 
 .mx-disabled-actions {
@@ -586,10 +652,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
     margin-top: 14px;
 }
 
+/* 主按钮黑白反色（墨色底、画布色字），点睛色只留给选中、焦点和链接 */
 .mx-btn-primary {
     border: 0;
-    background: var(--accent);
-    color: #fff;
+    background: var(--ink);
+    color: var(--paper);
+    text-shadow: none;
 }
 
 .mx-bar {
@@ -603,15 +671,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
     align-items: center;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: 14px;
+    border-radius: 16px;
+    color: var(--ink);
     background: var(--card);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, .2), var(--art-edge);
+    box-shadow: var(--gl-edge), var(--gl-line), var(--drop);
+    text-shadow: var(--gl-text-shadow);
 }
 
 .mx-bar-count {
     display: inline-block;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
     margin-right: auto;
 }
@@ -628,12 +698,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .mx-bar-btn:active:not(:disabled) { transform: scale(.96); background: var(--well-hover); transition-duration: .08s; transition-timing-function: ease-out; }
-.mx-bar-btn.is-primary:active:not(:disabled) { background: var(--accent-hi); }
+.mx-bar-btn.is-primary:active:not(:disabled) { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }
 
 .mx-bar-btn.is-primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--ink);
+    color: var(--paper);
     box-shadow: none;
+    text-shadow: none;
 }
 
 .mx-bar-btn:disabled {
@@ -748,15 +819,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
     width: 100%;
     max-width: 380px;
     padding: 18px;
-    border-radius: 14px;
+    border-radius: 18px;
+    color: var(--ink);
     background: var(--card);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, .28), var(--art-edge);
+    box-shadow: var(--sheet-shadow);
+    text-shadow: var(--gl-text-shadow);
 }
 
 .mx-sheet h2 {
     margin: 0 0 8px;
-    font-size: 17px;
+    font: var(--title-w) 18px/1.4 var(--display);
+    letter-spacing: var(--title-track);
 }
+
+/* 拖拽指示短条：只在竖屏抽屉上出现 */
+.mx-grab { display: none; }
 
 .mx-sheet p {
     margin: 0 0 16px;
@@ -778,12 +855,27 @@ button { font: inherit; color: inherit; cursor: pointer; }
         padding: 0;
     }
 
+    /* 整块抽屉都能拖：禁止页面滚动抢手势，拖动时不选中文字；按钮区（data-no-drag）照常点按 */
     .mx-sheet {
         max-width: none;
-        padding: 22px 18px calc(14px + env(safe-area-inset-bottom, 0px));
-        border-radius: 18px 18px 0 0;
-        box-shadow: 0 -12px 36px rgba(0, 0, 0, .2), var(--art-edge);
+        padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+        border-radius: 24px 24px 0 0;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
     }
+
+    .mx-grab {
+        display: block;
+        width: 36px;
+        height: 5px;
+        margin: 0 auto 14px;
+        border-radius: 999px;
+        background: var(--ink);
+        opacity: .2;
+    }
+
+    .mx-sheet.is-dragging .mx-grab { opacity: .32; }
 
     .mx-sheet p { margin-bottom: 20px; }
     .mx-sheet-foot .m-btn { flex: 1; min-height: 46px; }
@@ -804,18 +896,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
     max-width: calc(100vw - 24px);
     padding: 10px 14px;
     border-radius: 999px;
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--card);
+    color: var(--ink);
     font-size: 13px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+    box-shadow: var(--gl-edge), var(--gl-line), var(--drop);
+    text-shadow: var(--gl-text-shadow);
+    /* 手指按住就能拖走：不让页面滚动抢手势 */
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 .mx-toast button {
     border: 0;
     background: none;
     padding: 0 4px;
-    color: var(--accent-soft, #9ec5ff);
-    font-weight: 600;
+    color: var(--accent-text);
+    font-weight: 500;
     white-space: nowrap;
 }
 
@@ -842,6 +939,35 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
     .mx-toast-timer { display: none; }
+}
+
+/* 水灵水晶：操作条、提示条是中档，确认抽屉是厚档（和桌面同一组令牌）。旧内核不认 backdrop-filter 时保留上面的实色卡片 */
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .mx-bar,
+    .mx-toast {
+        background: var(--gl-bg-bar);
+        -webkit-backdrop-filter: var(--gl-blur-l);
+        backdrop-filter: var(--gl-blur-l);
+    }
+
+    .mx-sheet {
+        background: var(--sheet-bg);
+        -webkit-backdrop-filter: var(--gl-blur-panel);
+        backdrop-filter: var(--gl-blur-panel);
+    }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    .m-top::before,
+    .mx-bar,
+    .mx-toast,
+    .mx-sheet {
+        background: var(--card);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+
+    .m-top::before { background: var(--paper); }
 }
 
 @media (min-width: 720px) {

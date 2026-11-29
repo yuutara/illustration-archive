@@ -2,33 +2,31 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <script>
+        (function () {
+            var root = document.documentElement, mode = null, palette = null;
+            try { mode = localStorage.getItem('ia-c-theme-mode'); palette = localStorage.getItem('ia-c-palette'); } catch (e) { /* 没有存储就跟随系统 */ }
+            if (mode !== 'light' && mode !== 'dark') mode = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            root.setAttribute('data-mode', mode);
+            if (palette === 'paper' || palette === 'sage') root.setAttribute('data-palette', palette);
+        })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <meta name="darkreader-lock">
     <title>配对 · 插画档案</title>
     <style>
-        :root {
-            color-scheme: light;
-            --paper: #f6f6f5;
-            --card: #ffffff;
-            --ink: #1b1b1a;
-            --ink-2: #474745;
-            --muted: #6a6a65;
-            --line: #e2e2df;
-            --accent: #3550d4;
-        }
-        @media (prefers-color-scheme: dark) {
-            :root {
-                color-scheme: dark;
-                --paper: #111111;
-                --card: #1a1a1a;
-                --ink: #ededeb;
-                --ink-2: #c6c6c2;
-                --muted: #9c9c95;
-                --line: #2c2c2b;
-                --accent: #a8b7ff;
-            }
-        }
+        /*
+         * 配对页在配对之前就要能打开，那时 /c/ 下的共享样式还拿不到（403），所以颜色在这里内联一份，
+         * 数值和 c/theme-quiet.css 的三套配色（浅 / 深）一致，m-x.test.js 核对两边没有走样。
+         * 这台手机以前选过的配色和浅 / 深色由下面的小脚本在首屏前读出来；没选过就跟随系统
+         */
+        :root { color-scheme: light; --paper: #fbfbfa; --card: #ffffff; --ink: #111112; --ink-2: #404040; --muted: #6c6c6c; --line: #e4e4e3; --accent: #2f4dd4; }
+        :root[data-mode="dark"] { color-scheme: dark; --paper: #0e0f10; --card: #1a1b1d; --ink: #ededeb; --ink-2: #c0c1bf; --muted: #848584; --line: #292a2a; --accent: #8fa6ff; }
+        :root[data-palette="paper"] { color-scheme: light; --paper: #f7f5f0; --card: #fcfaf6; --ink: #24201b; --ink-2: #4e4b46; --muted: #6c6863; --line: #e2e0db; --accent: #a15034; }
+        :root[data-palette="paper"][data-mode="dark"] { color-scheme: dark; --paper: #171614; --card: #24221f; --ink: #ece6dc; --ink-2: #c1bcb4; --muted: #8e8a84; --line: #312f2c; --accent: #db8462; }
+        :root[data-palette="sage"] { color-scheme: light; --paper: #f4f5f2; --card: #fafbf8; --ink: #1a1f1c; --ink-2: #464a47; --muted: #666a67; --line: #dee0dd; --accent: #586c5e; }
+        :root[data-palette="sage"][data-mode="dark"] { color-scheme: dark; --paper: #121513; --card: #1c201d; --ink: #e2e8e4; --ink-2: #b8beba; --muted: #848986; --line: #2b2e2c; --accent: #8faa98; }
         * { box-sizing: border-box; }
         body {
             margin: 0;
@@ -38,20 +36,20 @@
             padding: 24px;
             background: var(--paper);
             color: var(--ink);
-            font: 15px/1.6 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+            font: 15px/1.6 "Segoe UI Variable Text", "SF Pro Text", -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
             -webkit-font-smoothing: antialiased;
         }
         main {
             width: min(420px, 100%);
             padding: 24px;
-            border-radius: 16px;
+            border-radius: 18px;
             background: var(--card);
-            box-shadow: 0 0 0 1px var(--line), 0 18px 40px -24px rgba(0, 0, 0, .35);
+            box-shadow: inset 0 1px .5px rgb(255 255 255 / .5), 0 0 0 .5px var(--line), 0 1px 2px rgb(0 0 0 / .05), 0 24px 60px -20px rgb(0 0 0 / .28);
         }
-        h1 { margin: 0 0 10px; font-size: 20px; line-height: 1.35; }
+        h1 { margin: 0 0 10px; font-size: 21px; font-weight: 400; line-height: 1.35; letter-spacing: -.015em; }
         p { margin: 0 0 10px; color: var(--ink-2); }
         .hint { color: var(--muted); font-size: 13px; }
-        b { color: var(--ink); }
+        b { color: var(--ink); font-weight: 500; }
         .brand { margin-top: 18px; color: var(--muted); font-size: 12px; }
     </style>
 </head>

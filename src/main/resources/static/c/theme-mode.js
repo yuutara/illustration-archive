@@ -587,5 +587,6 @@
         };
     }
 
-    window.CMotion = { reduced, roll, saved, shake, dissolve, swapLine, toast, hold, _internal: { segments, sameShape, morph, rubber } };
+    // rubberband：苹果式橡皮筋（越拉越费力），手机端的抽屉和提示条也用这一条曲线
+    window.CMotion = { reduced, roll, saved, shake, dissolve, swapLine, toast, hold, rubberband: rubber, _internal: { segments, sameShape, morph, rubber } };
 })();

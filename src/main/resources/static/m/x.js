@@ -95,11 +95,10 @@
         ? enter(host, enterParts, enterMs)
         : leave(host, leaveParts, leaveMs));
 
-    // 数字换了：新数字从下方 6px 滑上来（和桌面批量条的计数一样）
-    function tick(node) {
-        if (!canAnimate(node) || reduceMotion()) return;
-        node.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: EASE_DRAWER });
-    }
+    // 已选数量、归档进度：只翻转变化的那几位（滚筒数字，和桌面批量条同一个 CMotion.roll）
+    const roll = (node, text) => window.CMotion.roll(node, text);
+    const CHECK_MARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 12.4 10.2 16 17.4 8.4" pathLength="1"/></svg>';
+    const now = () => Date.now();
 
     function mediaProxyUrl(itemId, mediaKey, size, retry) {
         let url = `/api/x-import/inbox/${encodeURIComponent(itemId)}/media/${encodeURIComponent(mediaKey)}/content`;
@@ -162,10 +161,63 @@
     const TOAST_OUT = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px) scale(.98)' }];
     const hideToast = () => leave($('mx-toast'), [[$('mx-toast'), TOAST_OUT]], 160);
 
+    /*
+     * 可划走的提示条（和桌面 CMotion.toast 同一套手感）：手指按住 1:1 向下或向右拖，反方向是越拉越费力的橡皮筋；
+     * 拖动期间暂停自动消失和 10 秒撤销倒计时线；拖够 45px 或甩得够快就滑走（撤销随之失效），否则弹回、接着倒计时。
+     * 减少动效时仍然跟手，只是松手不再滑走 / 弹回的过程，直接到位，也不看甩动速度
+     */
+    const toastClock = { deadline: 0, remaining: 0, drag: null };
+    function expireToast() {
+        state.undo = null;
+        hideToast();
+    }
+    function armToast(ms) {
+        clearTimeout(state.undoTimer);
+        toastClock.remaining = ms;
+        toastClock.deadline = now() + ms;
+        state.undoTimer = setTimeout(expireToast, ms);
+    }
+    const timerLine = () => $('mx-toast').querySelector('.mx-toast-timer');
+    function pauseToast() {
+        clearTimeout(state.undoTimer);
+        toastClock.remaining = Math.max(600, toastClock.deadline - now());
+        const line = timerLine();
+        if (line) line.style.animationPlayState = 'paused';
+    }
+    function resumeToast() {
+        const line = timerLine();
+        if (line) line.style.animationPlayState = '';
+        armToast(toastClock.remaining);
+    }
+    function clearToastDrag(bar) {
+        bar.style.transform = '';
+        bar.style.opacity = '';
+    }
+    function swipeToast(bar, axis, from) {
+        clearTimeout(state.undoTimer);
+        state.undo = null;
+        const done = () => { bar.hidden = true; clearToastDrag(bar); };
+        if (!canAnimate(bar) || reduceMotion()) { done(); return; }
+        const far = axis === 'x' ? `translateX(${(bar.offsetWidth || 320) + 40}px)` : `translateY(${(bar.offsetHeight || 44) + 60}px)`;
+        bar.style.pointerEvents = 'none';
+        bar.animate([from, { transform: far, opacity: 0 }], { duration: 200, easing: EASE_EXIT, fill: 'forwards' }).onfinish = function () {
+            bar.style.pointerEvents = '';
+            done();
+            this.cancel();
+        };
+    }
+    function snapToast(bar, from) {
+        clearToastDrag(bar);
+        if (canAnimate(bar) && !reduceMotion()) bar.animate([from, { transform: 'none', opacity: 1 }], { duration: 450, easing: EASE_POP });
+        resumeToast();
+    }
+
     function toast(text, undo) {
         clearTimeout(state.undoTimer);
         state.undo = undo || null;
         const bar = $('mx-toast');
+        toastClock.drag = null;
+        clearToastDrag(bar);
         if (!text) {
             hideToast();
             return;
@@ -186,19 +238,131 @@
         } else {
             enter(bar, [[bar, TOAST_IN]], 300);
         }
-        state.undoTimer = setTimeout(() => {
-            state.undo = null;
-            hideToast();
-        }, undo ? 10000 : 3400);
+        armToast(undo ? 10000 : 3400);
     }
 
-    // 确认框：遮罩淡入，竖屏时整块从屏幕底部升起（宽屏是居中卡片，轻轻放大到位）；退场比进场快
+    const toastBar = $('mx-toast');
+    toastBar.addEventListener('pointerdown', (e) => {
+        if (e.button > 0 || toastBar.hidden || leaving.has(toastBar) || (e.target.closest && e.target.closest('button'))) return;
+        toastClock.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: now(), axis: null, d: 0 };
+        try { toastBar.setPointerCapture(e.pointerId); } catch (ignored) { /* 指针已经松开 */ }
+        pauseToast();
+    });
+    toastBar.addEventListener('pointermove', (e) => {
+        const g = toastClock.drag;
+        if (!g || e.pointerId !== g.id) return;
+        const dx = e.clientX - g.x, dy = e.clientY - g.y;
+        if (!g.axis) {
+            if (Math.hypot(dx, dy) < 3) return;
+            g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        }
+        const raw = g.axis === 'x' ? dx : dy;
+        g.d = raw >= 0 ? raw : -window.CMotion.rubberband(-raw, 120, 0.55);
+        toastBar.style.transform = g.axis === 'x' ? `translateX(${g.d}px)` : `translateY(${g.d}px)`;
+        toastBar.style.opacity = String(1 - Math.min(0.45, Math.max(0, g.d / 320)));
+    });
+    function releaseToast(e, cancelled) {
+        const g = toastClock.drag;
+        if (!g || e.pointerId !== g.id) return;
+        toastClock.drag = null;
+        const from = { transform: toastBar.style.transform || 'none', opacity: Number(toastBar.style.opacity || 1) };
+        const speed = Math.abs(g.d) / Math.max(1, now() - g.at);
+        const flung = !reduceMotion() && speed > 0.11;
+        if (!cancelled && g.axis && g.d > 0 && (g.d >= 45 || flung)) swipeToast(toastBar, g.axis, from);
+        else snapToast(toastBar, from);
+    }
+    toastBar.addEventListener('pointerup', (e) => releaseToast(e, false));
+    toastBar.addEventListener('pointercancel', (e) => releaseToast(e, true));
+
+    /*
+     * 确认框。宽屏是居中卡片：遮罩淡入、卡片轻轻放大到位。
+     * 竖屏手机是一张可以用手拖的底部抽屉（Emil Kowalski / Vaul 的手感）：
+     *   按住顶部或正文 1:1 直接写 transform 跟手，没有 transition 拖尾；遮罩的浓淡跟着下拉距离实时变（写遮罩自己的底色，
+     *   不写透明度——抽屉就在遮罩里面，改透明度会把抽屉一起淡掉）；往上超出时套橡皮筋 rubberband(over, 高度, 0.55)；
+     *   松手时下拉超过抽屉高度的 38%，或者往下甩得够快，就滑走取消，否则弹回。收起途中可以再次抓住，拉回来接着选。
+     *   按钮区标了 data-no-drag，点按钮不会变成拖动。
+     * 点“确认”立刻给出答案、请求不等动画，抽屉随后滑走、不能再抓；取消（按钮、点遮罩、下滑）要等抽屉真正收起才算数。
+     * 减少动效时照样跟手，但松手直接到位：没有回弹、不看甩动速度
+     */
     const isPhoneWidth = () => !(window.matchMedia && window.matchMedia('(min-width: 720px)').matches);
-    const sheetOf = () => $('mx-confirm').querySelector('.mx-sheet');
-    const SHEET_UP = [{ transform: 'translateY(100%)' }, { transform: 'none' }];
-    const SHEET_DOWN = [{ transform: 'none' }, { transform: 'translateY(100%)' }];
+    const sheetOf = () => $('mx-sheet');
     const SHEET_GROW = [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }];
     const SHEET_SHRINK = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.98)' }];
+    const EASE_BOUNCE = 'cubic-bezier(.34, 1.36, .64, 1)';
+    const DIM = 0.42;
+    const drawer = { y: 0, dim: 1, anim: null, fade: null, drag: null, closing: false, final: false };
+    const sheetHeight = () => sheetOf().offsetHeight || 320;
+    const dimFor = (y) => 1 - Math.min(1, Math.max(0, y / sheetHeight()));
+    const dimColor = (dim) => `rgba(0, 0, 0, ${(DIM * dim).toFixed(3)})`;
+
+    function paintDrawer(y, dim) {
+        drawer.y = y;
+        drawer.dim = dim;
+        sheetOf().style.transform = y ? `translateY(${y.toFixed(1)}px)` : '';
+        $('mx-confirm').style.backgroundColor = dimColor(dim);
+    }
+    function stopGlide() {
+        if (drawer.anim) drawer.anim.cancel();
+        if (drawer.fade) drawer.fade.cancel();
+        drawer.anim = drawer.fade = null;
+    }
+    // 动画正在跑时，抽屉此刻真实的位置（抓住它时从这里接手，不跳）
+    function liveY() {
+        const m = /matrix(?:3d)?\(([^)]+)\)/.exec(getComputedStyle(sheetOf()).transform || '');
+        if (!m) return drawer.y;
+        const v = m[1].split(',').map(Number);
+        return v.length === 16 ? v[13] : v[5];
+    }
+    // 先把终点写成行内样式，再用 Web Animations 播起点 → 终点（不留 fill），播完正好停在终点
+    function glide(y, dim, ms, easing, done) {
+        stopGlide();
+        const from = { y: drawer.y, dim: drawer.dim };
+        paintDrawer(y, dim);
+        const sheet = sheetOf();
+        if (!ms || !canAnimate(sheet) || reduceMotion()) { if (done) done(); return; }
+        drawer.anim = sheet.animate([{ transform: `translateY(${from.y}px)` }, { transform: `translateY(${y}px)` }], { duration: ms, easing });
+        drawer.fade = canAnimate($('mx-confirm'))
+            ? $('mx-confirm').animate([{ backgroundColor: dimColor(from.dim) }, { backgroundColor: dimColor(dim) }], { duration: ms, easing })
+            : null;
+        drawer.anim.onfinish = () => {
+            drawer.anim = drawer.fade = null;
+            if (done) done();
+        };
+    }
+    function openDrawer() {
+        const back = $('mx-confirm');
+        drawer.final = false;
+        drawer.closing = false;
+        back.style.pointerEvents = '';
+        if (back.hidden) {
+            back.hidden = false;
+            paintDrawer(sheetHeight() + 24, 0);
+        }
+        glide(0, 1, 500, EASE_DRAWER);
+    }
+    function finishDrawer() {
+        const back = $('mx-confirm');
+        drawer.closing = false;
+        back.hidden = true;
+        back.style.pointerEvents = '';
+        back.style.backgroundColor = '';
+        sheetOf().style.transform = '';
+        drawer.y = 0;
+        drawer.dim = 1;
+        if (!drawer.final && confirmResolver) {
+            const resolve = confirmResolver;
+            confirmResolver = null;
+            resolve(false);
+        }
+    }
+    // 收起：剩下的路越短、甩得越快就越快走完（160–420ms）
+    function closeDrawer(velocity = 0) {
+        drawer.closing = true;
+        if (drawer.final) $('mx-confirm').style.pointerEvents = 'none';
+        const remain = Math.max(0, sheetHeight() + 24 - drawer.y);
+        const ms = Math.round(Math.min(420, Math.max(160, remain / Math.max(velocity, 1.1))));
+        glide(sheetHeight() + 24, 0, ms, EASE_DRAWER, () => { if (drawer.closing) finishDrawer(); });
+    }
 
     let confirmResolver = null;
     function confirmSheet(title, text, okLabel) {
@@ -206,18 +370,70 @@
         $('mx-confirm-title').textContent = title;
         $('mx-confirm-text').textContent = text;
         $('mx-confirm-ok').textContent = okLabel || '确认';
-        const phone = isPhoneWidth();
-        enter($('mx-confirm'), [[$('mx-confirm'), FADE_IN], [sheetOf(), phone ? SHEET_UP : SHEET_GROW]], phone ? 300 : 220);
+        if (isPhoneWidth()) openDrawer();
+        else enter($('mx-confirm'), [[$('mx-confirm'), FADE_IN], [sheetOf(), SHEET_GROW]], 220);
         return new Promise((resolve) => { confirmResolver = resolve; });
     }
 
-    // 先给出答案再退场：确认后的请求不等动画
-    function closeConfirm(accepted) {
-        const resolve = confirmResolver;
-        confirmResolver = null;
-        if (resolve) resolve(accepted);
-        leave($('mx-confirm'), [[$('mx-confirm'), FADE_OUT], [sheetOf(), isPhoneWidth() ? SHEET_DOWN : SHEET_SHRINK]], 180);
+    function closeConfirm(accepted, velocity = 0) {
+        if (!isPhoneWidth()) {
+            // 宽屏：先给出答案再退场
+            const resolve = confirmResolver;
+            confirmResolver = null;
+            if (resolve) resolve(accepted);
+            leave($('mx-confirm'), [[$('mx-confirm'), FADE_OUT], [sheetOf(), SHEET_SHRINK]], 180);
+            return;
+        }
+        if (accepted) {
+            // 确认：立刻给出答案，请求不等动画；抽屉随后滑走，途中不能再抓
+            const resolve = confirmResolver;
+            confirmResolver = null;
+            drawer.final = true;
+            if (resolve) resolve(true);
+        } else if (drawer.closing) {
+            return;
+        }
+        closeDrawer(velocity);
     }
+
+    const sheetEl = sheetOf();
+    sheetEl.addEventListener('pointerdown', (e) => {
+        if (!isPhoneWidth() || drawer.final || $('mx-confirm').hidden || e.button > 0) return;
+        if (e.target && e.target.closest && e.target.closest('[data-no-drag]')) return;
+        const y = drawer.anim ? liveY() : drawer.y;
+        stopGlide();
+        drawer.closing = false; // 收起途中被抓住：取消收起，答案还没给出
+        paintDrawer(y, dimFor(y));
+        drawer.drag = { id: e.pointerId, startY: e.clientY, base: y, raw: y, samples: [{ t: now(), y: e.clientY }] };
+        try { sheetEl.setPointerCapture(e.pointerId); } catch (ignored) { /* 指针已经松开 */ }
+        sheetEl.classList.add('is-dragging');
+    });
+    sheetEl.addEventListener('pointermove', (e) => {
+        const g = drawer.drag;
+        if (!g || e.pointerId !== g.id) return;
+        const raw = g.base + (e.clientY - g.startY);
+        g.raw = raw;
+        paintDrawer(raw < 0 ? -window.CMotion.rubberband(-raw, sheetHeight(), 0.55) : raw, dimFor(raw));
+        const t = now();
+        g.samples.push({ t, y: e.clientY });
+        while (g.samples.length > 2 && t - g.samples[0].t > 100) g.samples.shift();
+    });
+    function releaseDrawer(e, cancelled) {
+        const g = drawer.drag;
+        if (!g || e.pointerId !== g.id) return;
+        drawer.drag = null;
+        sheetEl.classList.remove('is-dragging');
+        const a = g.samples[0], b = g.samples[g.samples.length - 1];
+        // px/ms，向下为正；手指停住超过 100ms 再松开，就不算甩
+        const velocity = b.t > a.t && now() - b.t <= 100 ? (b.y - a.y) / (b.t - a.t) : 0;
+        const reduced = reduceMotion();
+        const far = g.raw > sheetHeight() * 0.38 && velocity > -0.1;
+        const flung = !reduced && velocity > 0.45 && g.raw > 0;
+        if (!cancelled && (far || flung)) closeConfirm(false, Math.max(velocity, 0));
+        else glide(0, 1, reduced ? 0 : 560, EASE_BOUNCE);
+    }
+    sheetEl.addEventListener('pointerup', (e) => releaseDrawer(e, false));
+    sheetEl.addEventListener('pointercancel', (e) => releaseDrawer(e, true));
 
     function renderMediaError(container, item, media, size, controls) {
         const box = el('div', controls ? 'mx-img-fail mx-img-fail-box' : 'mx-img-fail');
@@ -278,7 +494,9 @@
             check.type = 'button';
             check.setAttribute('aria-pressed', String(state.selected.has(item.id)));
             check.setAttribute('aria-label', '选择 @' + item.authorUsername);
-            check.appendChild(el('span', null, state.selected.has(item.id) ? '✓' : ''));
+            // 勾是一条 SVG 细线，选中时由样式从头描到尾（aria-pressed）；不写 ✓ 字符
+            const dot = check.appendChild(el('span'));
+            dot.innerHTML = CHECK_MARK;
             check.addEventListener('click', (event) => {
                 event.stopPropagation();
                 toggleSelect(item.id);
@@ -347,24 +565,18 @@
             const selected = state.selected.has(id);
             card.classList.toggle('is-selected', selected);
             const btn = card.querySelector('.mx-check');
-            if (btn) {
-                btn.setAttribute('aria-pressed', String(selected));
-                if (btn.firstChild) btn.firstChild.textContent = selected ? '✓' : '';
-            }
+            if (btn) btn.setAttribute('aria-pressed', String(selected));
         });
 
         const count = state.selected.size;
         const bar = $('mx-bar');
         const showBar = !(state.disabled || (count === 0 && !state.busy));
-        const barWasUp = !bar.hidden && !leaving.has(bar);
         setShown(bar, showBar,
             [[bar, [{ opacity: 0, transform: 'translateY(calc(100% + 16px))' }, { opacity: 1, transform: 'none' }]]],
             [[bar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(calc(100% + 16px))' }]]],
             320, 200);
         if (!state.busy) {
-            const label = '已选 ' + count + ' 件';
-            if (barWasUp && showBar && $('mx-selected').textContent !== label) tick($('mx-selected'));
-            $('mx-selected').textContent = label;
+            roll($('mx-selected'), '已选 ' + count + ' 件');
         }
 
         const skipped = isSkippedView();
@@ -478,7 +690,7 @@
         const outcome = { archived: [], problems: new Map(), unconfirmed: null, notSent: [], disabled: false };
         for (let i = 0; i < ids.length; i++) {
             const id = ids[i];
-            $('mx-selected').textContent = `正在归档 ${i + 1} / ${ids.length}`;
+            roll($('mx-selected'), `正在归档 ${i + 1} / ${ids.length}`);
             let summary;
             try {
                 summary = await postArchive(id);
@@ -845,6 +1057,7 @@
     });
 
     $('mx-confirm-cancel').addEventListener('click', () => closeConfirm(false));
+    // 抽屉的按钮区不参与拖动；整块抽屉在竖屏上禁止页面滚动抢手势（样式 touch-action: none）
     $('mx-confirm-ok').addEventListener('click', () => closeConfirm(true));
     // 点抽屉上方的遮罩 = 取消（点在抽屉里不算）
     $('mx-confirm').addEventListener('click', (event) => {
