@@ -127,6 +127,54 @@ html:not(.fx-bar) .batchbar[hidden] { transform: translate(-50%, 8px); opacity: 
 .x-stage > :is(img, video) { animation: ia-media-in .12s ease-out; }
 @keyframes ia-media-in { from { opacity: .35; } }
 
+/* ============ V2 招牌交互的样式（脚本在 theme-mode.js 的 CMotion） ============ */
+/* 3D 滚筒数字：每一位是一个带上下羽化遮罩的格子，数字在格子里翻转；卡片里的页码（.roll-flat）只上下平移、不建 3D */
+.roll { display: inline-flex; vertical-align: baseline; }
+.roll-shown { display: inline-flex; white-space: pre; }
+.roll-run { display: inline-flex; }
+.roll .dg {
+    display: inline-grid;
+    overflow: hidden;
+    perspective: 220px;
+    padding-block: .3em;
+    margin-block: -.3em;
+    -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
+    mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
+}
+.roll-flat .dg { perspective: none; }
+.roll .d { grid-area: 1 / 1; display: block; }
+
+/* 保存成功：文字逐字形变 + 圆圈和勾依次描边；按钮里有勾时去掉 flex 间距，由勾自己的外边距让出位置 */
+:is(.btn, .bb-btn):has(> .okc) { gap: 0; }
+.morph { display: inline-flex; white-space: pre; }
+.morph .ch { display: inline-block; white-space: pre; }
+.okc { display: inline-grid; place-items: center; width: 0; margin-inline-end: 0; opacity: 0; transition: width .38s var(--fx-snappy), margin .38s var(--fx-snappy), opacity .16s; }
+.okc svg { width: 15px; height: 15px; overflow: visible; }
+.okc :is(circle, path) { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.okc circle { transform: rotate(-90deg); transform-origin: center; transform-box: fill-box; }
+.okc.on { width: 15px; margin-inline-end: 6px; opacity: 1; }
+.okc.on circle { stroke-dashoffset: 0; transition: stroke-dashoffset .38s var(--fx-gentle) .04s; }
+.okc.on path { stroke-dashoffset: 0; transition: stroke-dashoffset .26s var(--fx-gentle) .3s; }
+/* 形变期间按钮可能已经变成不可点（编辑面板存完就没有改动了），“已保存”要照常看得清 */
+.btn[data-saved]:disabled { opacity: 1; }
+
+/* 搜索框溶解清空：覆盖在输入框上的一层影子，字逐个飘散；占位文字稍后再淡回来 */
+.dissolve { position: absolute; z-index: 3; display: flex; align-items: center; overflow: hidden; white-space: pre; pointer-events: none; }
+.dissolve > span { display: flex; white-space: pre; }
+.dissolve > span > span { display: inline-block; white-space: pre; }
+.is-dissolving input::placeholder { opacity: 0; }
+input::placeholder { transition: opacity .3s ease-out .12s; }
+
+/* 非对称长按确认：一层深色从左往右匀速盖过按钮（--hold 0→1，由脚本按帧写），字始终在最上面 */
+.hold { position: relative; isolation: isolate; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+.hold::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgb(0 0 0 / .26); clip-path: inset(0 calc((1 - var(--hold, 0)) * 100%) 0 0); pointer-events: none; }
+html[data-mode="dark"] .hold::before { background: rgb(0 0 0 / .32); }
+.hold.is-holding { scale: .98; transition: scale .12s ease-out; }
+
+/* 可划走的提示条：按住就能拖 */
+.toast { cursor: grab; touch-action: none; }
+.toast:active { cursor: grabbing; }
+
 /* ============ 减少动效 ============ */
 /* 位移、缩放、回弹全部取消，只保留不超过 120ms 的淡入淡出，状态变化仍然可见 */
 @media (prefers-reduced-motion: reduce) {

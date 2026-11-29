@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 const Deck = require("../../main/resources/static/c/c-deck-model.js");
 
 const readStatic = (name) => readFileSync(path.resolve(__dirname, "../../main/resources/static/c", name), "utf8");
@@ -181,6 +182,7 @@ function createFxEnv({ selecting = false, reducedMotion = false } = {}) {
     const multi = addPiece(2, 3);
 
     const state = { selecting, viewer: false };
+    const motion = motionStub();
     const ctx = {
         window: null,
         document,
@@ -220,6 +222,7 @@ function createFxEnv({ selecting = false, reducedMotion = false } = {}) {
             winListeners.get(type).push({ fn, capture: opts === true || !!(opts && opts.capture) });
         },
         Archive: { get: (id) => works.get(Number(id)) },
+        CMotion: motion,
         DeckModel: Deck,
         GalleryApi: {
             state,
@@ -303,6 +306,8 @@ function createFxEnv({ selecting = false, reducedMotion = false } = {}) {
             return ev;
         },
         click: (target) => fireWin("click", makeEvent(target)),
+        hover: (target, x, y, extra = {}) => fireNode(wall, "pointermove", makeEvent(target, { clientX: x, clientY: y, ...extra })),
+        motion,
         keyDown: (key) => fireWin("keydown", makeEvent(body, { key })),
         flushRaf,
         flushTimers
@@ -422,4 +427,61 @@ test("horizontal drag triggers tether on single-page card, deck swipe on multi-p
     redEnv.pointerUp(140, 100);
     assert.equal(redEnv.dragShield.hidden, true);
     assert.equal(redEnv.multi.mark.textContent, "2 / 3");
+});
+
+// V2 悬停光泽与微倾：只写画作按钮和光泽点自身的 transform，按下 / 拖动立刻拉平；卡片和外层一个字都不写
+test("hovering tilts only the artwork button and moves its own gloss; pressing or dragging flattens it at once", () => {
+    const env = createFxEnv();
+    const { fig, open } = env.multi;
+    env.hover(open, 240, 100);
+    env.hover(open, 240, 100);
+    assert.equal(env.getPendingRafCount(), 1, "pointer moves are coalesced into one frame");
+    assert.equal(open.style.transform, undefined, "nothing is written before that frame");
+    env.flushRaf();
+    assert.equal(open.style.transform, "perspective(900px) rotateX(5.00deg) rotateY(5.00deg)", "a multi-page card leans up to 5°, toward the pointer");
+    const gloss = open.querySelector(".fx-gloss");
+    assert.equal(gloss.style.transform, "translate(240.0px, 0.0px)");
+    assert.equal(gloss.getAttribute("aria-hidden"), "true");
+    assert.equal(env.multi.card.style.transform, undefined, "the card shell is never tilted");
+    assert.deepEqual(Object.keys(fig.style).filter((k) => typeof fig.style[k] !== "function"), ["--fx-tone"], "no variables are written on the card");
+    for (const t of [open.style.transform, gloss.style.transform]) assert.doesNotMatch(t, /translateZ|translate3d|preserve-3d/);
+
+    env.hover(env.single.open, 0, 420);
+    env.flushRaf();
+    assert.equal(open.style.transform, "", "moving to another card levels the previous one");
+    assert.equal(env.single.open.style.transform, "perspective(900px) rotateX(-3.50deg) rotateY(-3.50deg)", "a single image leans at most 3.5°");
+
+    env.pointerDown(env.single.open, 0, 420);
+    assert.equal(env.single.open.style.transform, "", "pressing levels it before the press and drag start");
+    env.pointerMove(60, 422);
+    env.hover(env.single.open, 60, 422);
+    env.flushRaf();
+    assert.equal(env.single.open.style.transform, "", "no tilt while a card is being pulled");
+    env.pointerUp(60, 422);
+    env.flushTimers();
+});
+
+test("reduced motion, touch and selection never tilt", () => {
+    const reduced = createFxEnv({ reducedMotion: true });
+    reduced.hover(reduced.single.open, 10, 110);
+    reduced.flushRaf();
+    assert.equal(reduced.single.open.style.transform, undefined);
+    const touch = createFxEnv();
+    touch.hover(touch.single.open, 10, 110, { pointerType: "touch" });
+    touch.flushRaf();
+    assert.equal(touch.single.open.style.transform, undefined);
+    const selecting = createFxEnv({ selecting: true });
+    selecting.hover(selecting.single.open, 10, 110);
+    selecting.flushRaf();
+    assert.equal(selecting.single.open.style.transform, undefined);
+});
+
+test("multi-page marks roll as a flat counter (no 3D, no blur inside the glass badge), only when the page changes", () => {
+    const env = createFxEnv({ reducedMotion: true });
+    env.pointerDown(env.multi.open, 200, 100);
+    env.pointerMove(140, 100);
+    env.pointerUp(140, 100);
+    const rolls = env.motion.calls.filter(([kind, el]) => kind === "roll" && el === env.multi.mark);
+    assert.equal(rolls.at(-1)[2], "2 / 3");
+    assert.equal(rolls.at(-1)[3].flat, true);
 });

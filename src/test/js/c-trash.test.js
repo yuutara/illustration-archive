@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
 const trashSource = readFileSync(path.join(dir, "c-trash.js"), "utf8");
@@ -97,7 +98,8 @@ function setup({ desktop = true, handler } = {}) {
     const window = {
         UiCapabilities: { desktop },
         AppShell: { refreshTrash: () => { refreshedTrash++; } },
-        addEventListener() {}
+        addEventListener() {},
+        CMotion: motionStub({ timer: () => 1, clear() { } })
     };
     const context = {
         window, document, console, Date,
@@ -110,7 +112,7 @@ function setup({ desktop = true, handler } = {}) {
     };
     vm.createContext(context);
     vm.runInContext(trashSource, context);
-    return { ids, calls, window, document, refreshedTrash: () => refreshedTrash };
+    return { ids, calls, window, document, motion: window.CMotion, refreshedTrash: () => refreshedTrash };
 }
 
 test("trash.html stays wired cleanly for desktop navigation", () => {
@@ -261,4 +263,48 @@ test("where animations can play, the restored card fades out in place and the re
         delete proto.remove;
         delete proto.getBoundingClientRect;
     }
+});
+
+/*
+ * V2 非对称长按确认：对话框里最后那颗按钮由 CMotion.hold 接管（按住约 1.2 秒才执行）。
+ * 鼠标点一下（click 的 detail ≥ 1）不执行；读屏软件 / 脚本发出的 click（detail 为 0）照常执行；每次打开、关闭、失败都把蓄力清零
+ */
+test("the final purge button must be held: a quick mouse click does nothing, a completed hold purges", async () => {
+    let fail = true;
+    const env = setup({
+        desktop: true,
+        handler: async (req) => {
+            if (req.url.startsWith("/api/trash?")) return { ok: true, status: 200, json: async () => ({ items: [{ id: 1, title: "一", author: null, coverAssetId: 1, coverMimeType: "image/png", assetCount: 1, trashedAt: "2026-10-01T00:00:00Z", purgeAt: "2026-10-31T00:00:00Z" }], page: 0, size: 24, totalItems: 1, totalPages: 1, retentionDays: 30 }) };
+            if (req.url === "/api/trash/purge-all") {
+                if (fail) { fail = false; return { ok: false, status: 500, json: async () => ({ message: "磁盘忙" }) }; }
+                return { ok: true, status: 200, json: async () => ({ purgedCount: 1, pendingFileCleanups: 0 }) };
+            }
+            throw new Error("unexpected " + req.url);
+        }
+    });
+    await settle();
+    const [hold] = env.motion.holds;
+    assert.equal(hold.btn, env.ids["trash-confirm-ok"], "the confirm button is the one held");
+    assert.equal(hold.options, undefined, "default 1.2 s");
+    const purges = () => env.calls.filter((c) => c.url === "/api/trash/purge-all").length;
+
+    env.ids["trash-empty-btn"].click();
+    const opened = hold.resets;
+    assert.ok(opened >= 1, "opening starts from an empty bar");
+    env.ids["trash-confirm-ok"].dispatch("click", { detail: 1 });
+    await settle();
+    assert.equal(purges(), 0, "a plain mouse click is not enough");
+
+    hold.onDone();
+    await settle();
+    assert.equal(purges(), 1);
+    assert.equal(env.ids["trash-confirm-error"].hidden, false);
+    assert.ok(hold.resets > opened, "a failed purge empties the bar so it can be held again");
+
+    hold.onDone();
+    await settle();
+    assert.equal(purges(), 2);
+    assert.equal(env.ids["trash-confirm"].hidden, true);
+    assert.match(trashHtml, /id="trash-confirm-hint">按住右下角的按钮约 1 秒确认/);
+    assert.match(trashHtml, /aria-describedby="trash-confirm-text trash-confirm-hint"/);
 });

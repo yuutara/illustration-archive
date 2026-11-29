@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 /* X 收藏页的恢复入口和逐件预览：操作对准哪一件、列表刷新后怎样、视频何时释放。文字判断在 c-x-model.test.js。 */
 const read = (name) => readFileSync(path.resolve(__dirname, "../../main/resources/static/c", name), "utf8");
@@ -93,7 +94,7 @@ function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabi
         if (answered.next) app.progress = answered.next;
         return reply(answered.status, answered.body);
     };
-    const window = { CTheme: { get: () => "light", set() { } }, UiCapabilities: capabilities, scrollTo() { } };
+    const window = { CTheme: { get: () => "light", set() { } }, UiCapabilities: capabilities, scrollTo() { }, CMotion: motionStub({ timer: (fn, ms) => context.setTimeout(fn, ms), clear() { } }) };
     const keys = [];
     // 等待授权时页面每隔一会儿再读一次状态；测试里手动触发，不留真实计时器
     const timers = [];

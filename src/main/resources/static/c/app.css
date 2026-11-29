@@ -163,10 +163,19 @@ html[data-look="quiet"] .x-side footer { padding-top: 16px; border-top: 1px soli
 .set-field input:focus, .set-field select:focus { outline: none; }
 .set-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; }
 .set-actions:empty { display: none; }
-/* 保存按钮（D6）：固定最小宽度放得下“✓ 已保存”；成功后原文字透明、由 ::after 原地画出确认，宽度不抖 */
-:is(#ai-save, #proxy-save) { position: relative; justify-content: center; min-width: 92px; }
-:is(#ai-save, #proxy-save)[data-saved] { color: transparent !important; }
-:is(#ai-save, #proxy-save)[data-saved]::after { content: "✓ 已保存"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--paper); animation: ia-rise .24s cubic-bezier(.22, .75, .3, 1) both; }
+/* 校验失败的错误态（aria-invalid）：红色描边；轻颤是另一回事，由脚本单独播一次（CMotion.shake） */
+html[data-look] .set-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px rgb(var(--danger-rgb) / .7), 0 0 0 3px rgb(var(--danger-rgb) / .14); }
+/* 开关（V2）：双向过冲的弹簧拨片。按住时拨片拉长；第一次碰它之前（.is-live 之前）没有过渡，载入时不播动画 */
+.set-switch input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 999px; background: rgb(var(--ink-rgb, 0 0 0) / .16); cursor: pointer; }
+.set-switch input[type="checkbox"]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 999px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .2), 0 .5px 1px rgb(0 0 0 / .12); }
+.set-switch input[type="checkbox"]:checked { background: var(--accent); }
+.set-switch input[type="checkbox"]:checked::before { transform: translateX(16px); }
+.set-switch input[type="checkbox"]:active:not(:disabled)::before { width: 25px; }
+.set-switch input[type="checkbox"]:checked:active:not(:disabled)::before { transform: translateX(11px); }
+.set-switch input[type="checkbox"].is-live { transition: background-color .28s var(--fx-snappy); }
+.set-switch input[type="checkbox"].is-live::before { transition: transform .48s var(--fx-bouncy), width .22s var(--fx-snappy); }
+.set-switch input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
+.set-switch input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-path { overflow-wrap: anywhere; font: 13px/1.5 Consolas, monospace; }
 #x-setup[hidden] { display: none; }
 .set-choices { display: grid; gap: 2px; margin: 0 0 8px; }
@@ -301,6 +310,7 @@ html[data-mode="dark"] [data-swatch="sage"] { --pc-bg: #121513; --pc-ink: #e2e8e
 .trash-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
 .trash-actions .btn { flex: 1 1 0; min-width: 0; height: 32px; padding: 0 10px; font-size: 13px; }
 .trash-confirm-warning { margin: 10px 0 0; color: var(--danger); font-size: 13px; line-height: 1.6; }
+.sheet-small .trash-confirm-hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 
 @media (max-width: 760px) {
     .app-page { padding: 12px 16px 96px; }

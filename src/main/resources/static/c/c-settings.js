@@ -20,18 +20,27 @@
     let keyBusy = false;
     let keySaved = false;
 
+    // 提示条可以按住向下或向右划走；拖动、悬停时暂停自动消失
     function toast(text) {
-        const t = $('toast');
-        t.textContent = text;
-        t.hidden = false;
-        clearTimeout(toast.timer);
-        toast.timer = setTimeout(() => { t.hidden = true; }, 3200);
+        window.CMotion.toast($('toast'), text, 3200);
     }
 
     function showError(id, text) {
         $(id).hidden = !text;
         $(id).textContent = text || '';
     }
+
+    /*
+     * 校验失败：输入框标红（aria-invalid，错误态）并轻颤一下（CMotion.shake，只是一次动画）。
+     * 两者分开：同一个错误再点一次照样会颤，开始改字时只撤掉红框
+     */
+    const VALIDATED = ['x-client-id', 'ai-key', 'proxy'];
+    function invalid(inputId, errorId, text) {
+        showError(errorId, text);
+        $(inputId).setAttribute('aria-invalid', 'true');
+        window.CMotion.shake($(inputId));
+    }
+    VALIDATED.forEach((id) => $(id).addEventListener('input', () => $(id).setAttribute('aria-invalid', 'false')));
 
     async function send(url, method, body) {
         const response = await fetch(url, {
@@ -192,13 +201,14 @@
 
     function connect() {
         const clientId = $('x-client-id').value.trim();
-        if (!clientId) { showError('x-error', '请先填写 Client ID'); return undefined; }
+        if (!clientId) { invalid('x-client-id', 'x-error', '请先填写 Client ID'); return undefined; }
         showError('x-error', '');
         return exclusive(async () => {
             try {
                 renderConnection(await send('/api/x-auth/start', 'POST', { clientId }));
             } catch (e) {
-                showError('x-error', /format/i.test(e.message) ? 'Client ID 的格式不对，请从开发者控制台重新复制。' : `没有开始授权：${e.message}。可以再试一次。`);
+                if (/format/i.test(e.message)) invalid('x-client-id', 'x-error', 'Client ID 的格式不对，请从开发者控制台重新复制。');
+                else showError('x-error', `没有开始授权：${e.message}。可以再试一次。`);
             }
         });
     }
@@ -532,6 +542,10 @@
     $('mobile-x-save-off').addEventListener('click', () => setMobileXInbox(false));
     $('mobile-retry').addEventListener('click', () => setMobile(true));
     $('mobile-x-enabled').addEventListener('change', () => setMobileXInbox(!!$('mobile-x-enabled').checked));
+    // 开关拨片：用户第一次碰它之后才打开弹簧过渡；载入时按服务器的状态直接摆好，不播动画
+    const liven = () => $('mobile-x-enabled').classList.add('is-live');
+    $('mobile-x-enabled').addEventListener('pointerdown', liven);
+    $('mobile-x-enabled').addEventListener('keydown', liven);
     $('mobile-refresh').addEventListener('click', newMobilePairing);
     $('mobile-new-pairing').addEventListener('click', newMobilePairing);
     $('mobile-gallery-copy').addEventListener('click', () => {
@@ -561,13 +575,11 @@
     }
 
     /*
-     * 保存成功（D6）：按钮原地换成“✓ 已保存”约 1.4 秒再换回。文字由样式画在按钮上（data-saved），
-     * 按钮本身的文字和宽度都不变，不会把旁边的按钮挤动；完整说明仍由提示条给出
+     * 保存成功（V2）：按钮文字原地形变为“已保存”，SVG 描边打勾，约 1.5 秒后柔和还原成按钮原来的字；
+     * 宽度跟着字形平滑变化，不跳。完整说明仍由提示条给出
      */
     function showSaved(button) {
-        clearTimeout(button.savedTimer);
-        button.dataset.saved = '1';
-        button.savedTimer = setTimeout(() => { delete button.dataset.saved; }, 1400);
+        window.CMotion.saved(button);
     }
 
     async function keyWork(work) {
@@ -586,7 +598,7 @@
 
     function saveKey() {
         const key = $('ai-key').value.trim();
-        if (!key) { showError('ai-error', '请先粘贴 API Key'); return undefined; }
+        if (!key) { invalid('ai-key', 'ai-error', '请先粘贴 API Key'); return undefined; }
         showError('ai-error', '');
         return keyWork(async () => {
             const replacing = keySaved;
@@ -597,7 +609,8 @@
                 toast(replacing ? '已替换，新的 Key 保存在本机，尚未验证' : '已保存在本机，尚未验证');
             } catch (e) {
                 const kept = replacing ? '原来的 Key 没有变化。' : '';
-                showError('ai-error', /format/i.test(e.message) ? 'API Key 的格式不对，不能有空格或换行。' : `没有保存：${e.message}。${kept}可以再试一次。`);
+                if (/format/i.test(e.message)) invalid('ai-key', 'ai-error', 'API Key 的格式不对，不能有空格或换行。');
+                else showError('ai-error', `没有保存：${e.message}。${kept}可以再试一次。`);
             }
         });
     }
@@ -622,7 +635,7 @@
             showSaved($('proxy-save'));
             toast('已保存');
         } catch (e) {
-            showError('proxy-error', '格式应类似 127.0.0.1:7890');
+            invalid('proxy', 'proxy-error', '格式应类似 127.0.0.1:7890');
         }
     }
 

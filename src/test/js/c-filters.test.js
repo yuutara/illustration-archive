@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
 const archiveSource = readFileSync(path.join(dir, "archive-client.js"), "utf8");
@@ -20,6 +21,7 @@ class Node {
         this.listeners = new Map();
         this.attributes = new Map();
         this.className = "";
+        this.dataset = {};
         this.textContent = "";
         this.value = "";
         this.hidden = false;
@@ -95,7 +97,7 @@ function setup({ search = "", untaggedCount = () => 7 } = {}) {
         addEventListener() {},
         removeEventListener() {}
     };
-    const window = { addEventListener() {}, innerWidth: 1200, innerHeight: 800 };
+    const window = { addEventListener() {}, innerWidth: 1200, innerHeight: 800, CMotion: motionStub() };
     const context = {
         window, document, location, console, URLSearchParams, AbortController,
         history: { state: null, replaceState(_, __, url) { urls.push(url); location.search = url.slice(location.pathname.length); } },
@@ -413,4 +415,37 @@ test("the untagged count follows list refreshes and ignores plain searches; a fa
     const failing = setup({ untaggedCount: () => new Error("offline") });
     await failing.settle();
     assert.equal(failing.ids["count-untagged"].textContent, "");
+});
+
+// V2 溶解清空：清除按钮和 Esc 都先让旧字溶解（只是一层影子），值立即清空、搜索立即提交；输入法合成中按 Esc 不碰它
+test("clearing the search dissolves the old text but clears and searches at once; composing keys are left to the IME", async () => {
+    const env = setup();
+    await env.settle();
+    const q = env.ids.q;
+    const dissolved = () => env.window.CMotion.calls.filter(([kind]) => kind === "dissolve").map(([, , value]) => value);
+    q.value = "Moon";
+    q.dispatch("input");
+    env.ids["q-clear"].dispatch("click");
+    await env.settle();
+    assert.deepEqual(dissolved(), ["Moon"], "the dissolve sees the text before it is cleared");
+    assert.equal(q.value, "");
+    assert.deepEqual(env.runTimers(), [], "no debounce is left waiting");
+    q.value = "Sun";
+    q.dispatch("keydown", { key: "Escape", isComposing: true, keyCode: 229 });
+    assert.equal(q.value, "Sun", "Esc while composing belongs to the IME");
+    q.dispatch("keydown", { key: "Escape" });
+    await env.settle();
+    assert.deepEqual(dissolved(), ["Moon", "Sun"]);
+    assert.equal(q.value, "");
+});
+
+// V2 滚筒数字：结果数从上一次找到的数翻到新数，中间隔着“查找中…”也一样
+test("the result count rolls from the last number found, even across 查找中…", async () => {
+    const env = setup({ search: "?q=a" });
+    await env.settle();
+    const rolls = () => env.window.CMotion.calls.filter(([kind, el]) => kind === "roll" && el.className === "result-count");
+    assert.equal(rolls().at(-1)[2], "找到 0 件");
+    env.CFilters.renderSummary();
+    const last = rolls().at(-1)[1];
+    assert.equal(last.dataset.roll, "找到 0 件", "a fresh count starts from the last number it showed");
 });

@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 /*
  * The hand-off between the delete confirmation (c-delete.js) and the gallery (c-gallery.js): after a delete the
@@ -150,7 +151,7 @@ function setup(responses, { search = "" } = {}) {
     const requests = [];
     const toasts = [];
     const timer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; };
-    const window = { addEventListener() {}, scrollY: 0, scrollTo() {}, innerWidth: 1400, innerHeight: 900, CTheme: { get: () => "light", set() {} } };
+    const window = { addEventListener() {}, scrollY: 0, scrollTo() {}, innerWidth: 1400, innerHeight: 900, CTheme: { get: () => "light", set() {} }, CMotion: motionStub() };
     const context = {
         window, document: doc, console, URLSearchParams, AbortController, Image: FakeImage, Element,
         location: { search },

@@ -292,8 +292,11 @@ html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox:focus-within { backgro
 /* ===================== 作品 ===================== */
 html[data-look="quiet"] .piece-open { box-shadow: var(--art-shadow); }
 html[data-look="quiet"].fx-wall .piece-open { background-color: color-mix(in srgb, var(--fx-tone, var(--paper-2)) 42%, var(--paper-2)); }
+/* 悬停轻弹：抬升用独立的 translate 属性（带一点回弹），transform 留给 fx.js 的微倾，两者互不覆盖；按下时拉平并微缩 */
+html[data-look="quiet"].fx-wall body:not(.is-selecting) .piece:hover .piece-open:active { transform: scale(.985); }
 html[data-look="quiet"].fx-wall body:not(.is-selecting) .piece:hover .piece-open {
-    transform: translateY(-2px);
+    transform: none;
+    translate: 0 -3px;
     box-shadow: var(--art-edge), 0 2px 4px rgba(0, 0, 0, .06), 0 22px 40px -20px color-mix(in srgb, var(--fx-tone, #111112) 88%, #000);
 }
 html[data-look="quiet"].fx-wall .piece:hover .piece-title { color: var(--ink); }

@@ -131,6 +131,8 @@
         const marked = (reduced || (r && r.width)) && root.classList;
         if (marked) root.classList.add(cls);
         const t = document.startViewTransition(change);
+        // 连点时上一段过渡会被跳过，它的 ready 会以 AbortError 落空：吞掉，换配色本身照样完成
+        if (t && t.ready) t.ready.catch(() => {});
         const done = () => { if (marked) root.classList.remove(cls); };
         if (t && t.finished) t.finished.then(done, done);
         else done();
@@ -170,4 +172,420 @@
         },
         _internal: { GLASS, SOLID_FLOOR, glassLevel, glassModel, lerp3, veilOf }
     };
+})();
+
+/*
+ * 共享动效小件（V2 招牌交互）：桌面四页和手机端都加载这份脚本，所以放在这里，不另起文件。
+ * 每一件都只动自己那几个元素的 transform / opacity / 宽度；系统要求减少动效、或环境不支持 Web Animations 时，
+ * 直接把结果写上去，不播动画，语义和状态完全一样。
+ *   roll     3D 滚筒数字：只翻转变化的那几位；文字结构变了（比如“点击作品进行选择”→“已选 1 件”）就直接换
+ *   saved    保存成功：按钮文字原地形变为“已保存”，SVG 描边打勾，约 1.5 秒后柔和还原；宽度随字形平滑变化
+ *   shake    校验失败的四段弹性轻颤：只是一次动画，错误态由调用方自己挂；可以连着触发
+ *   dissolve 清空输入框时旧字溶解飘散：只是一层覆盖在输入框上的影子，不碰输入框的值和输入法
+ *   swapLine 状态文字换行：旧字上移模糊淡出，新字从下方浮现
+ *   toast    可划走的提示条：按住 1:1 向下或向右拖，拖动和悬停期间暂停自动消失；够远或够快就滑走，否则弹回
+ *   hold     非对称长按确认：按住匀速蓄满（默认 1.2 秒）才算数；中途松开 200ms 快速退回
+ */
+(function () {
+    'use strict';
+
+    const SMOOTH = 'cubic-bezier(.22, 1, .36, 1)';
+    const OUT = 'cubic-bezier(.23, 1, .32, 1)';
+    const BOUNCY = 'cubic-bezier(.34, 1.56, .64, 1)';
+    const SHAKE = 'cubic-bezier(.36, .07, .19, .97)';
+    const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const live = (el) => typeof el.animate === 'function' && !reduced();
+    const span = (cls, text) => {
+        const s = document.createElement('span');
+        if (cls) s.className = cls;
+        if (text != null) s.textContent = text;
+        return s;
+    };
+    const hide = (el) => el.setAttribute('aria-hidden', 'true');
+
+    /* ---------------- 3D 滚筒数字 ---------------- */
+
+    const segments = (text) => String(text).match(/\d+|\D+/g) || [];
+    const isRun = (seg) => /^\d/.test(seg);
+    // 只有“数字段的位置一样、文字段一字不差”才逐位翻转
+    const sameShape = (a, b) => a.length === b.length && a.every((s, i) => isRun(s) === isRun(b[i]) && (isRun(s) || s === b[i]));
+    const slot = (c) => { const s = span('dg'); s.appendChild(span('d', c)); return s; };
+
+    // 读屏读 .visually-hidden 里的完整文字；看得见的那一层逐位排开，翻转途中新旧数字同时在场也不会被读两遍
+    function paintRoll(el, text) {
+        const shown = span('roll-shown');
+        hide(shown);
+        segments(text).forEach((seg) => {
+            if (!isRun(seg)) { shown.appendChild(document.createTextNode(seg)); return; }
+            const run = shown.appendChild(span('roll-run'));
+            for (const c of seg) run.appendChild(slot(c));
+        });
+        el.replaceChildren(span('visually-hidden', text), shown);
+    }
+
+    // flat：卡片里的页码只上下平移，不做 3D 翻转、不加模糊（角标本身是玻璃）
+    function digitIn(d, up, flat) {
+        const from = flat ? { transform: `translateY(${up ? 70 : -70}%)`, opacity: 0 }
+            : { transform: `translateY(${up ? 62 : -62}%) rotateX(${up ? -80 : 80}deg) scale(.92)`, filter: 'blur(2px)', opacity: 0 };
+        const frames = flat ? [from, { transform: 'none', opacity: 1 }]
+            : [from, { transform: 'translateY(-3%) rotateX(6deg) scale(1.03)', filter: 'blur(0px)', opacity: 1, offset: 0.68 }, { transform: 'none', filter: 'blur(0px)', opacity: 1 }];
+        d.animate(frames, { duration: flat ? 380 : 560, easing: SMOOTH });
+    }
+    function digitOut(d, up, flat) {
+        if (!d) return;
+        d.classList.add('out');
+        const to = flat ? { transform: `translateY(${up ? -70 : 70}%)`, opacity: 0 }
+            : { transform: `translateY(${up ? -62 : 62}%) rotateX(${up ? 80 : -80}deg) scale(.92)`, filter: 'blur(2px)', opacity: 0 };
+        d.animate([flat ? { transform: 'none', opacity: 1 } : { transform: 'none', filter: 'blur(0px)', opacity: 1 }, to],
+            { duration: flat ? 260 : 320, easing: SMOOTH, fill: 'forwards' }).onfinish = () => d.remove();
+    }
+
+    function rollRun(run, a, b, flat) {
+        const up = Number(b) > Number(a);
+        const slots = [...run.children].filter((s) => !s.classList.contains('gone'));
+        for (let k = 1; k <= Math.max(a.length, b.length); k++) {
+            const oc = a[a.length - k], nc = b[b.length - k], s = slots[slots.length - k];
+            if (oc === nc) continue;
+            if (nc === undefined) {
+                s.classList.add('gone');
+                const w = s.getBoundingClientRect().width;
+                digitOut(s.querySelector('.d:not(.out)'), up, flat);
+                s.animate([{ width: w + 'px' }, { width: '0px' }], { duration: 360, easing: SMOOTH, fill: 'forwards' }).onfinish = () => s.remove();
+            } else if (oc === undefined) {
+                const n = slot(nc);
+                run.prepend(n);
+                const w = n.getBoundingClientRect().width;
+                n.animate([{ width: '0px' }, { width: w + 'px' }], { duration: 420, easing: SMOOTH });
+                digitIn(n.firstChild, up, flat);
+            } else {
+                const d = s.appendChild(span('d', nc));
+                digitOut(s.querySelector('.d:not(.out)'), up, flat);
+                digitIn(d, up, flat);
+            }
+        }
+    }
+
+    function roll(el, value, { flat = false } = {}) {
+        const next = String(value);
+        const prev = el.dataset.roll;
+        if (prev === next) return;
+        el.dataset.roll = next;
+        const a = segments(prev || ''), b = segments(next);
+        // 第一次出现、清空、结构变了、减少动效：直接写字
+        if (!prev || !next || !live(el) || !sameShape(a, b) || !b.some(isRun)) { el.textContent = next; return; }
+        el.classList.add('roll');
+        el.classList.toggle('roll-flat', flat);
+        if (!el.querySelector(':scope > .roll-shown')) paintRoll(el, prev);
+        el.firstChild.textContent = next;
+        const runs = el.querySelectorAll(':scope > .roll-shown > .roll-run');
+        let r = 0;
+        a.forEach((seg, i) => {
+            if (!isRun(seg)) return;
+            const run = runs[r++];
+            if (seg !== b[i]) rollRun(run, seg, b[i], flat);
+        });
+    }
+
+    /* ---------------- 文字原地形变 + 描边打勾 ---------------- */
+
+    const CHECK = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" pathLength="1"/><path d="M5.3 8.4l1.9 1.9 3.6-3.9" pathLength="1"/></svg>';
+
+    // 新旧文字按最长公共子序列对齐：相同的字原地不动，多出的字收窄淡出，新来的字从 0 宽度长出来
+    function morph(box, next, animate) {
+        const old = [...box.children].filter((c) => !c.classList.contains('out'));
+        const A = old.map((c) => c.textContent), B = Array.from(next);
+        const n = A.length, m = B.length;
+        const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+        for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        let i = 0, j = 0, cursor = null;
+        const place = (node) => { if (cursor) cursor.after(node); else box.prepend(node); cursor = node; };
+        while (i < n || j < m) {
+            if (i < n && j < m && A[i] === B[j]) { cursor = old[i]; i++; j++; continue; }
+            if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+                const c = span('ch', B[j++]);
+                place(c);
+                if (!animate) continue;
+                const w = c.getBoundingClientRect().width;
+                c.animate([{ width: '0px', opacity: 0, filter: 'blur(2px)', transform: 'translateY(.2em) scale(.9)' },
+                    { width: w + 'px', opacity: 1, filter: 'blur(0px)', transform: 'none' }], { duration: 420, easing: SMOOTH });
+            } else {
+                const c = old[i++];
+                if (!animate) { c.remove(); continue; }
+                cursor = c;
+                c.classList.add('out');
+                const w = c.getBoundingClientRect().width;
+                c.animate([{ width: w + 'px', opacity: 1, filter: 'blur(0px)', transform: 'none' },
+                    { width: '0px', opacity: 0, filter: 'blur(2px)', transform: 'translateY(-.2em) scale(.9)' }], { duration: 300, easing: SMOOTH, fill: 'forwards' }).onfinish = () => c.remove();
+            }
+        }
+    }
+
+    function saved(btn, { text = '已保存', hold = 1500 } = {}) {
+        const current = btn._saved;
+        if (current && !current.reverting) {
+            clearTimeout(current.timer);
+            current.timer = setTimeout(current.revert, hold);
+            return current.promise;
+        }
+        if (current) current.finish();
+        const label = btn.textContent;
+        const ok = span('okc');
+        ok.innerHTML = CHECK;
+        hide(ok);
+        const box = span('morph');
+        hide(box);
+        for (const c of label) box.appendChild(span('ch', c));
+        const said = span('visually-hidden', text);
+        btn.replaceChildren(ok, box, said);
+        btn.dataset.saved = '1';
+        const animate = live(btn);
+        morph(box, text, animate);
+        // 下一帧再点亮，勾的描边才有过渡可播
+        if (animate) requestAnimationFrame(() => ok.classList.add('on'));
+        else ok.classList.add('on');
+        let resolve;
+        const state = { promise: new Promise((r) => { resolve = r; }), reverting: false };
+        state.finish = () => {
+            clearTimeout(state.timer);
+            clearTimeout(state.cleanup);
+            if (btn._saved !== state) return;
+            btn._saved = null;
+            if (btn.contains(box)) btn.textContent = label;
+            delete btn.dataset.saved;
+        };
+        state.revert = () => {
+            state.reverting = true;
+            resolve();
+            // 这期间按钮文字被页面换掉了：以页面为准，不再还原
+            if (!btn.contains(box)) { state.finish(); return; }
+            ok.classList.remove('on');
+            said.textContent = label;
+            const back = live(btn);
+            morph(box, label, back);
+            state.cleanup = setTimeout(state.finish, back ? 460 : 0);
+        };
+        state.timer = setTimeout(state.revert, hold);
+        btn._saved = state;
+        return state.promise;
+    }
+
+    /* ---------------- 校验失败轻颤 ---------------- */
+
+    function shake(el) {
+        if (!live(el)) return;
+        if (el._shake) el._shake.cancel();
+        // 用独立的 translate 属性，不和元素自己的 transform 打架
+        el._shake = el.animate([
+            { translate: '0 0', easing: SHAKE },
+            { translate: '-7px 0', easing: SHAKE, offset: 0.18 },
+            { translate: '6px 0', easing: SHAKE, offset: 0.42 },
+            { translate: '-3px 0', easing: SHAKE, offset: 0.68 },
+            { translate: '0 0' }
+        ], { duration: 440 });
+    }
+
+    /* ---------------- 搜索框溶解清空 ---------------- */
+
+    function dissolve(input) {
+        const value = input.value, host = input.parentElement;
+        if (!value || !host || !live(input)) return;
+        const cs = getComputedStyle(input);
+        const pad = parseFloat(cs.paddingLeft) || 0;
+        const layer = span('dissolve');
+        hide(layer);
+        Object.assign(layer.style, {
+            left: (input.offsetLeft + pad) + 'px', top: input.offsetTop + 'px', height: input.offsetHeight + 'px',
+            width: Math.max(0, input.clientWidth - pad) + 'px', font: cs.font, letterSpacing: cs.letterSpacing, color: cs.color
+        });
+        const inner = layer.appendChild(span());
+        inner.style.marginLeft = -input.scrollLeft + 'px';
+        Array.from(value).slice(0, 80).forEach((c) => inner.appendChild(span(null, c)));
+        host.appendChild(layer);
+        host.classList.add('is-dissolving');
+        let seed = value.length * 97 + 13;
+        const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+        let last = null;
+        [...inner.children].forEach((c, i) => {
+            const x = ((rand() - 0.5) * 8).toFixed(1), y = (9 + rand() * 9).toFixed(1), r = ((rand() - 0.5) * 26).toFixed(0);
+            last = c.animate([{ transform: 'none', filter: 'blur(0px)', opacity: 1 },
+                { transform: `translate(${x}px, ${y}px) rotate(${r}deg) scale(.88)`, filter: 'blur(3px)', opacity: 0 }],
+            { duration: 460, delay: Math.min(i, 24) * 18, easing: 'cubic-bezier(.4, 0, .6, 1)', fill: 'forwards' });
+        });
+        last.onfinish = () => { layer.remove(); if (!host.querySelector('.dissolve')) host.classList.remove('is-dissolving'); };
+    }
+
+    /* ---------------- 状态文字换行 ---------------- */
+
+    function swapLine(line, text) {
+        const old = [...line.children].filter((c) => !c.classList.contains('out'));
+        if (old.length === 1 && old[0].textContent === text) return;
+        const next = span(null, text);
+        if (!live(line)) { line.replaceChildren(next); return; }
+        line.appendChild(next);
+        old.forEach((o) => {
+            o.classList.add('out');
+            hide(o);
+            o.animate([{ opacity: 1, transform: 'none', filter: 'blur(0px)' }, { opacity: 0, transform: 'translateY(-60%)', filter: 'blur(2px)' }],
+                { duration: 220, easing: OUT, fill: 'forwards' }).onfinish = () => o.remove();
+        });
+        next.animate([{ opacity: 0, transform: 'translateY(60%)', filter: 'blur(2px)' }, { opacity: 1, transform: 'none', filter: 'blur(0px)' }],
+            { duration: 340, easing: SMOOTH });
+    }
+
+    /* ---------------- 可划走的提示条 ---------------- */
+
+    // 往回拉的方向越拉越费力（橡皮筋）
+    const rubber = (over, dim = 120, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
+
+    function bindToast(el) {
+        const t = { timer: 0, remaining: 0, since: 0, hover: false, drag: null };
+        const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        t.close = () => {
+            clearTimeout(t.timer);
+            t.timer = 0;
+            el.hidden = true;
+            const done = t.onHide;
+            t.onHide = null;
+            if (done) done();
+        };
+        t.arm = (ms) => {
+            clearTimeout(t.timer);
+            t.timer = 0;
+            t.remaining = ms;
+            t.resume();
+        };
+        t.pause = () => {
+            if (!t.timer) return;
+            clearTimeout(t.timer);
+            t.timer = 0;
+            t.remaining = Math.max(800, t.remaining - (now() - t.since));
+        };
+        t.resume = () => {
+            if (el.hidden || t.timer || t.hover || t.drag) return;
+            t.since = now();
+            t.timer = setTimeout(t.close, t.remaining);
+        };
+        t.clear = () => { el.style.translate = ''; el.style.opacity = ''; el.style.transition = ''; };
+        if (typeof el.addEventListener !== 'function') return t;
+        el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; t.hover = true; t.pause(); });
+        el.addEventListener('pointerleave', () => { t.hover = false; t.resume(); });
+        el.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || (e.target.closest && e.target.closest('button, a'))) return;
+            t.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: now(), axis: null, d: 0 };
+            try { el.setPointerCapture(e.pointerId); } catch (err) { /* 指针已经松开 */ }
+            t.pause();
+            el.style.transition = 'none';
+        });
+        el.addEventListener('pointermove', (e) => {
+            const g = t.drag;
+            if (!g || e.pointerId !== g.id) return;
+            const dx = e.clientX - g.x, dy = e.clientY - g.y;
+            if (!g.axis) {
+                if (Math.hypot(dx, dy) < 3) return;
+                g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+            }
+            const raw = g.axis === 'x' ? dx : dy;
+            g.d = raw >= 0 ? raw : -rubber(-raw);
+            el.style.translate = g.axis === 'x' ? `${g.d}px 0` : `0 ${g.d}px`;
+            el.style.opacity = String(1 - Math.min(0.45, Math.max(0, g.d / 320)));
+        });
+        const release = (e, cancelled) => {
+            const g = t.drag;
+            if (!g || e.pointerId !== g.id) return;
+            t.drag = null;
+            const speed = Math.abs(g.d) / Math.max(1, now() - g.at);
+            const from = { translate: el.style.translate || '0 0', opacity: el.style.opacity || '1' };
+            if (!cancelled && g.axis && g.d > 0 && (g.d >= 45 || speed > 0.11)) {
+                const far = g.axis === 'x' ? `${el.offsetWidth + 40}px 0` : `0 ${el.offsetHeight + 60}px`;
+                const done = () => { t.close(); t.clear(); };
+                if (!live(el)) { done(); return; }
+                el.animate([from, { translate: far, opacity: 0 }], { duration: 220, easing: OUT, fill: 'forwards' }).onfinish = function () { done(); this.cancel(); };
+                return;
+            }
+            const settle = () => { t.clear(); t.resume(); };
+            if (!live(el) || !g.axis) { settle(); return; }
+            el.animate([from, { translate: '0 0', opacity: 1 }], { duration: 450, easing: BOUNCY }).onfinish = settle;
+            el.style.translate = '0 0';
+            el.style.opacity = '1';
+        };
+        el.addEventListener('pointerup', (e) => release(e, false));
+        el.addEventListener('pointercancel', (e) => release(e, true));
+        return t;
+    }
+
+    // onHide：这一条提示消失时（到时、被划走）调用一次；被下一条顶替时不调用
+    function toast(el, text, ms, onHide = null) {
+        const t = el._toast || (el._toast = bindToast(el));
+        t.drag = null;
+        t.clear();
+        t.onHide = onHide;
+        el.textContent = text;
+        el.hidden = false;
+        t.arm(ms);
+    }
+
+    /* ---------------- 非对称长按确认 ---------------- */
+
+    function hold(btn, onDone, { ms = 1200 } = {}) {
+        let progress = 0, frame = 0, pressing = false, last = 0;
+        const paint = () => btn.style.setProperty('--hold', progress.toFixed(4));
+        const stop = () => { cancelAnimationFrame(frame); frame = 0; };
+        // 蓄力是匀速的（linear）：进度条就是“还要按多久”
+        const fill = (time) => {
+            progress = Math.min(1, progress + (time - last) / ms);
+            last = time;
+            paint();
+            if (progress < 1) { frame = requestAnimationFrame(fill); return; }
+            pressing = false;
+            frame = 0;
+            btn.classList.remove('is-holding');
+            btn.classList.add('is-held');
+            onDone();
+        };
+        const start = () => {
+            if (pressing || btn.disabled || btn.classList.contains('is-held')) return;
+            pressing = true;
+            btn.classList.add('is-holding');
+            stop();
+            last = performance.now();
+            frame = requestAnimationFrame(fill);
+        };
+        // 松开得早：200ms ease-out 快速退回；减少动效时直接归零
+        const end = () => {
+            if (!pressing) return;
+            pressing = false;
+            btn.classList.remove('is-holding');
+            stop();
+            if (!live(btn)) { progress = 0; paint(); return; }
+            const from = progress, t0 = performance.now();
+            const back = (time) => {
+                const x = Math.min(1, (time - t0) / 200);
+                progress = from * Math.pow(1 - x, 3);
+                paint();
+                frame = x < 1 ? requestAnimationFrame(back) : 0;
+            };
+            frame = requestAnimationFrame(back);
+        };
+        const isKey = (e) => e.key === ' ' || e.key === 'Enter';
+        btn.classList.add('hold');
+        btn.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 同上 */ }
+            start();
+        });
+        btn.addEventListener('pointerup', end);
+        btn.addEventListener('pointercancel', end);
+        btn.addEventListener('lostpointercapture', end);
+        btn.addEventListener('blur', end);
+        // 键盘：按住空格或回车同样蓄力；拦下默认动作，避免一按就触发 click
+        btn.addEventListener('keydown', (e) => { if (!isKey(e)) return; e.preventDefault(); if (!e.repeat) start(); });
+        btn.addEventListener('keyup', (e) => { if (!isKey(e)) return; e.preventDefault(); end(); });
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
+        paint();
+        return {
+            reset() { stop(); pressing = false; progress = 0; paint(); btn.classList.remove('is-holding', 'is-held'); }
+        };
+    }
+
+    window.CMotion = { reduced, roll, saved, shake, dissolve, swapLine, toast, hold, _internal: { segments, sameShape, morph, rubber } };
 })();

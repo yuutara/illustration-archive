@@ -334,7 +334,13 @@ test("no rule animates blur on a backdrop-filtered element, and cards never mix 
     for (const file of ["theme-quiet.css", "gallery.css", "c.css", "app.css", "fx.css", "motion.css"]) {
         const css = readFileSync(path.join(dir, file), "utf8");
         assert.doesNotMatch(css, /preserve-3d|translateZ\(/, file);
-        assert.doesNotMatch(css, /transition:[^;]*\b(backdrop-)?filter\b[^;]*;[^}]*backdrop-filter|@keyframes[^{]*\{[^}]*blur\(/, file);
+        const blurring = new Set([...css.matchAll(/@keyframes ([\w-]+) \{([^{}]|\{[^}]*\})*?blur\(/g)].map((m) => m[1]));
+        for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+            if (!/backdrop-filter:\s*(?!none)/.test(body)) continue;
+            assert.doesNotMatch(body, /transition:[^;]*\bfilter\b/, `${file}: ${selector.trim()} transitions a filter`);
+            const names = [...body.matchAll(/animation(?:-name)?:\s*([\w-]+)/g)].map((m) => m[1]);
+            for (const name of names) assert.ok(!blurring.has(name), `${file}: ${selector.trim()} animates blur (${name})`);
+        }
     }
 });
 

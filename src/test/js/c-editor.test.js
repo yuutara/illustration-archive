@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
 const archiveSource = readFileSync(path.join(dir, "archive-client.js"), "utf8");
@@ -17,6 +18,7 @@ class Node {
         this.listeners = new Map();
         this.attributes = new Map();
         this.className = "";
+        this.dataset = {};
         this.textContent = "";
         this.value = "";
         this.hidden = false;
@@ -70,7 +72,7 @@ function setup(responses) {
     const requests = [];
     const toasts = [];
     const pickers = [];
-    const window = { addEventListener() {}, innerWidth: 1400 };
+    const window = { addEventListener() {}, innerWidth: 1400, CMotion: motionStub() };
     const context = {
         window, document, console, URLSearchParams, AbortController, Image: class {},
         fetch: async (url, init = {}) => {
@@ -92,7 +94,7 @@ function setup(responses) {
     };
     window.GalleryApi = { toast: (t) => toasts.push(t), showChrome() {} };
     vm.runInContext(editorSource, context);
-    return { ids, requests, toasts, pickers, Archive: window.Archive, Editor: window.CEditor, document };
+    return { ids, requests, toasts, pickers, Archive: window.Archive, Editor: window.CEditor, document, motion: window.CMotion };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -291,4 +293,35 @@ test("a detail that arrives for a work the editor has already left does not fill
     await settle();
     assert.equal(env.ids["ed-title"].value, "", "the late detail for work 5 is ignored");
     assert.equal(env.Editor.isOpen(), false);
+});
+
+// V2：保存成功后保存按钮原地形变为“已保存”并描边打勾，播完（约 1.5 秒）才收起面板；这期间按钮的字归形变管，不被重画覆盖
+test("a successful save morphs the save button first and closes the panel once that has played", async () => {
+    const env = await opened({ "PATCH /api/illustrations/5": 204 });
+    const { ids } = env;
+    let played;
+    env.motion.saved = (button) => { button.dataset.saved = "1"; button.textContent = "已保存"; return new Promise((resolve) => { played = () => { delete button.dataset.saved; button.textContent = "保存"; resolve(); }; }); };
+    typeInto(ids["ed-title"], "新标题");
+    ids["edit-form"].dispatch("submit");
+    await settle(); await settle();
+    assert.equal(env.toasts.at(-1), "已保存");
+    assert.equal(env.Editor.isOpen(), true, "the panel stays while 已保存 plays");
+    assert.equal(ids["ed-save"].textContent, "已保存", "a redraw does not overwrite the morph");
+    assert.equal(ids["ed-fields"].disabled, true, "the saved draft is locked");
+    played();
+    await settle();
+    assert.equal(env.Editor.isOpen(), false);
+});
+
+test("a failed save shakes the reason, again on every retry", async () => {
+    const env = await opened({ "PATCH /api/illustrations/5": 500 });
+    const { ids } = env;
+    typeInto(ids["ed-note"], "x");
+    ids["edit-form"].dispatch("submit");
+    await settle(); await settle();
+    ids["edit-form"].dispatch("submit");
+    await settle(); await settle();
+    const shakes = env.motion.calls.filter(([kind]) => kind === "shake").map(([, el]) => el);
+    assert.deepEqual(shakes, [ids["ed-error"], ids["ed-error"]]);
+    assert.equal(ids["ed-error"].hidden, false, "the error state stays apart from the shake");
 });

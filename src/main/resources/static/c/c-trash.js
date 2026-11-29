@@ -81,13 +81,11 @@
         });
     }
 
+    // 提示条可以按住向下或向右划走；拖动、悬停时暂停自动消失
     function toast(text) {
         const node = $('toast');
         if (!node) return;
-        node.textContent = text;
-        node.hidden = false;
-        clearTimeout(toast.timer);
-        toast.timer = setTimeout(() => { node.hidden = true; }, TOAST_MILLIS);
+        window.CMotion.toast(node, text, TOAST_MILLIS);
     }
 
     function formatDateTime(iso) {
@@ -356,8 +354,17 @@
         }
     }
 
+    /*
+     * 对话框里最后那颗“永久删除 / 清空回收站”是非对称长按确认（CMotion.hold）：按住约 1.2 秒匀速蓄满才执行，
+     * 中途松开 200ms 快速退回；键盘按住空格或回车同样。读屏软件和脚本发出的 click（没有鼠标按下，detail 为 0）
+     * 直接执行——这时对话框本身已经是一次明确的确认
+     */
+    let purgeHold = null;
+    function resetPurgeHold() { if (purgeHold) purgeHold.reset(); }
+
     function closePurgeConfirm() {
         if (state.busy) return;
+        resetPurgeHold();
         state.confirmMode = null;
         $('trash-confirm').hidden = true;
         $('trash-confirm-error').hidden = true;
@@ -366,6 +373,7 @@
 
     function openPurgeConfirm(mode) {
         if (state.busy) return;
+        resetPurgeHold();
         state.confirmMode = mode;
         $('trash-confirm-error').hidden = true;
         $('trash-confirm-error').textContent = '';
@@ -428,6 +436,7 @@
             $('trash-confirm-ok').disabled = false;
             $('trash-confirm-error').hidden = false;
             $('trash-confirm-error').textContent = `清理没有完成：${error.message}`;
+            resetPurgeHold();
             syncSelection();
         }
     }
@@ -471,7 +480,8 @@
             }
         });
         $('trash-confirm-cancel').addEventListener('click', closePurgeConfirm);
-        $('trash-confirm-ok').addEventListener('click', executePurgeConfirm);
+        $('trash-confirm-ok').addEventListener('click', (e) => { if (!e.detail) executePurgeConfirm(); });
+        purgeHold = window.CMotion.hold($('trash-confirm-ok'), executePurgeConfirm);
         $('trash-confirm').addEventListener('mousedown', (e) => {
             if (e.target === $('trash-confirm')) closePurgeConfirm();
         });

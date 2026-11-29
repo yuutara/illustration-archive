@@ -125,19 +125,17 @@
     }
 
     // 提示条一次只说一件事。带撤销的那条停 10 秒，被下一条换掉就不能再撤销，免得撤到看不见的那一次
+    // 提示条可以按住向下或向右划走；拖动、悬停时暂停自动消失。提示条一消失，它带的撤销也跟着失效
     function toast(text, undo = null) {
         const t = $('toast');
-        t.textContent = text;
         state.undo = undo;
+        window.CMotion.toast(t, text, undo ? UNDO_MILLIS : TOAST_MILLIS, () => { if (state.undo === undo) state.undo = null; });
         if (undo) {
             const button = el('button', 'toast-action', undo.label);
             button.type = 'button';
             button.addEventListener('click', undoSkip);
             t.appendChild(button);
         }
-        t.hidden = false;
-        clearTimeout(toast.timer);
-        toast.timer = setTimeout(() => { t.hidden = true; state.undo = null; }, undo ? UNDO_MILLIS : TOAST_MILLIS);
     }
 
     const postUrl = (item) => `https://x.com/${encodeURIComponent(item.authorUsername)}/status/${encodeURIComponent(item.xPostId)}`;

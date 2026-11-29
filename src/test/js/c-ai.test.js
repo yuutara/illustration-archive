@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 /* 看图器 AI 翻译分区读的字段要和 AiAnalysisResponse 一致；夹具就是这个 record 序列化后的样子。 */
 const source = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/c-ai.js"), "utf8");
@@ -34,16 +35,19 @@ const response = (skippedAssets = [], overrides = {}) => ({
     ...overrides
 });
 
-function mount(fetchImpl) {
-    const window = {};
+function mount(fetchImpl, extra = {}) {
+    const window = { CMotion: motionStub() };
     const context = {
-        window, encodeURIComponent, Map,
+        window, encodeURIComponent, Map, setInterval, clearInterval,
         document: { createElement: (tag) => Object.assign(new Node(), { tag }) },
-        fetch: fetchImpl
+        fetch: fetchImpl,
+        ...extra
     };
     vm.createContext(context);
     vm.runInContext(source, context);
-    return () => { const box = new Node(); window.CAi.attach(box, { id: 7 }, () => { }); return box; };
+    const render = () => { const box = new Node(); window.CAi.attach(box, { id: 7 }, () => { }); return box; };
+    render.motion = window.CMotion;
+    return render;
 }
 
 async function answered(status, body) {
@@ -188,4 +192,41 @@ test("while translating a skeleton holds the cards' place, and fresh results arr
     assert.match(section.className, /\bis-arriving\b/);
     assert.equal(render().find("section").className, "ai-section", "a later redraw does not replay it");
     assert.equal(arrived.find("div", (n) => n.className === "ai-skeleton"), undefined);
+});
+
+// V2 思考态：一行扫过流光的阶段提示（role=status），按阶段轮换（CMotion.swapLine 换在当前显示的那一行上），走到最后一条停住；结果到了就停表
+test("while thinking, a shimmering status line walks through the stages on the line that is showing, then stops", async () => {
+    let finish, tick, stopped = 0;
+    const render = mount(() => new Promise((resolve) => { finish = resolve; }), {
+        setInterval: (fn, ms) => { tick = fn; assert.equal(ms, 1800); return 42; },
+        clearInterval: (id) => { if (id === 42) stopped++; }
+    });
+    actionBtn(render()).listeners.get("click")();
+    const first = render();
+    const status = first.find("div", (n) => n.className === "ai-status");
+    assert.equal(status.attrs.get("role"), "status");
+    const line = status.find("span", (n) => n.className === "ai-line");
+    assert.equal(line.children[0].textContent, "正在读取画面文字…");
+    assert.ok(first.find("div", (n) => n.className === "ai-skeleton"), "the skeleton still holds the cards' place");
+    tick();
+    assert.deepEqual(render.motion.calls.at(-1).slice(1), [line, "正在定位对白、旁白和拟声词…"]);
+    const redrawn = render().find("span", (n) => n.className === "ai-line");
+    assert.equal(redrawn.children[0].textContent, "正在定位对白、旁白和拟声词…", "a redraw keeps the current stage");
+    tick(); tick();
+    assert.equal(render.motion.calls.at(-1)[1], redrawn, "later stages go to the line now on screen");
+    assert.equal(render.motion.calls.at(-1)[2], "正在校对语气与断句…");
+    tick();
+    assert.equal(render.motion.calls.filter(([kind]) => kind === "swapLine").length, 3, "the last stage stays");
+    finish({ ok: true, status: 200, json: async () => response() });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(stopped >= 1, "the stage timer stops with the result");
+    assert.equal(render().find("div", (n) => n.className === "ai-status"), undefined);
+});
+
+test("the thinking styles: monochrome shimmer through the text, cross-blur cards, and calm under reduced motion", () => {
+    const css = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/c.css"), "utf8");
+    assert.match(css, /\.ai-line > span \{[^}]*color: transparent;[^}]*background-clip: text;[^}]*animation: ai-shimmer/);
+    assert.match(css, /@keyframes ai-card-in \{ from \{ opacity: 0; filter: blur\(6px\); transform: translateY\(8px\); \} \}/);
+    assert.match(css, /animation-delay: calc\(60ms \+ var\(--i, 0\) \* 85ms\)/);
+    assert.match(css, /prefers-reduced-motion: reduce\) \{\n    \.ai-line > span \{ color: var\(--muted\); background: none; \}/);
 });

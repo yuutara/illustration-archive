@@ -55,12 +55,9 @@
     // 刚导入的作品：下次上墙时高亮一下
     const freshIds = new Set();
 
+    // 提示条可以按住向下或向右划走；拖动、悬停时暂停自动消失（theme-mode.js 的 CMotion.toast）
     function toast(text) {
-        const t = $('toast');
-        t.textContent = text;
-        t.hidden = false;
-        clearTimeout(toast.timer);
-        toast.timer = setTimeout(() => { t.hidden = true; }, 2400);
+        window.CMotion.toast($('toast'), text, 2400);
     }
 
     /* ---------------- 深浅色 ---------------- */
@@ -281,7 +278,8 @@
         const n = state.selected.size;
         const all = n > 0 && n === state.results.length;
         $('batchbar').hidden = !state.selecting;
-        $('bb-count').textContent = n ? `已选 ${n} 件` : '点击作品进行选择';
+        // 已选数量换了：只翻转变化的那几位数字（滚筒数字）
+        window.CMotion.roll($('bb-count'), n ? `已选 ${n} 件` : '点击作品进行选择');
         $('bb-all').textContent = all ? '取消全选' : A.hasMore() ? '全选已载入' : '全选';
         $('bb-edit').disabled = !n;
         if ($('bb-trash')) $('bb-trash').disabled = !n;

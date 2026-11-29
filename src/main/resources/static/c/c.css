@@ -136,7 +136,32 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .ai-skeleton span { height: 44px; border-radius: 8px; background: var(--gl-fill-hover, var(--well)); }
 .ai-skeleton span:nth-child(2) { width: 82%; }
 .ai-skeleton span:nth-child(3) { width: 64%; height: 32px; }
-.ai-section.is-arriving .ai-card { animation: ia-rise .32s cubic-bezier(.22, .75, .3, 1) backwards; animation-delay: calc(var(--i, 0) * 30ms); }
+/* 结果到达（V2）：卡片 cross-blur 错峰浮现，每张差 85ms，最多 8 张 */
+.ai-section.is-arriving .ai-card { animation: ai-card-in .52s cubic-bezier(.22, 1, .36, 1) backwards; animation-delay: calc(60ms + var(--i, 0) * 85ms); }
+@keyframes ai-card-in { from { opacity: 0; filter: blur(6px); transform: translateY(8px); } }
+/* 思考态：转圈 + 一行扫过单色流光的阶段提示（换提示由 CMotion.swapLine 播 2px 模糊的上下替换） */
+.ai-status { display: flex; align-items: center; gap: 10px; min-height: 40px; margin-top: 4px; padding: 0 12px; border-radius: 10px; background: var(--well); box-shadow: var(--well-edge); font-size: 13px; }
+.ai-spin { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--gl-sep, var(--line)); border-top-color: var(--accent); border-radius: 50%; animation: c-spin .8s linear infinite; }
+.ai-line { position: relative; flex: 1; min-width: 0; height: 20px; }
+.ai-line > span {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: transparent;
+    line-height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-shadow: none;
+    background: linear-gradient(100deg, var(--muted) 0%, var(--muted) 38%, var(--ink) 50%, var(--muted) 62%, var(--muted) 100%);
+    background-size: 260% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: ai-shimmer 1.7s linear infinite;
+}
+@keyframes ai-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .ai-line > span { color: var(--muted); background: none; }
+}
 
 /* 作品图片坏掉时的占位卡片：保持版面，不误导为真实作品 */
 .piece.is-broken .piece-open img { opacity: .9; }

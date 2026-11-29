@@ -87,3 +87,30 @@ test("batch bars rise on every page, and the trash page's states all have styles
     assert.match(cDir("x.html"), /class="skeleton-grid x-skeleton"/);
     assert.match(cDir("trash.html"), /class="btn btn-danger-quiet" id="trash-empty-btn"/, "the rarely used empty-all is a quiet red button");
 });
+
+/* ---------------- V2 招牌交互：各页都接到同一套小件上（theme-mode.js 的 CMotion） ---------------- */
+
+test("counters roll: results, the batch count, nav badges and card page numbers all go through CMotion.roll", () => {
+    assert.match(cDir("c-filters.js"), /window\.CMotion\.roll\(count, text\)/);
+    assert.match(cDir("c-gallery.js"), /window\.CMotion\.roll\(\$\('bb-count'\)/);
+    assert.match(cDir("shell.js"), /window\.CMotion\.roll\(badge, total > 0 \? String\(total\) : ''\)/);
+    assert.equal(cDir("fx.js").match(/window\.CMotion\.roll\(\w+(\.mark)?, [^;]*\{ flat: true \}\)/g).length, 2, "both page-number writes are flat rolls");
+    assert.doesNotMatch(cDir("fx.js"), /\$\('bb-count'\)\.animate/, "the old whole-count bounce is gone");
+    assert.match(motion, /\.roll \.dg \{[^}]*perspective: 220px;[^}]*mask-image: linear-gradient\(transparent, #000 26%, #000 74%, transparent\);/);
+    assert.match(motion, /\.roll-flat \.dg \{ perspective: none; \}/);
+});
+
+test("every desktop toast can be swiped away, and the saved check is a drawn SVG stroke, not a character", () => {
+    for (const file of ["c-gallery.js", "c-settings.js", "c-trash.js", "c-x.js"]) assert.match(cDir(file), /window\.CMotion\.toast\(/, file);
+    assert.match(motion, /\.toast \{ cursor: grab; touch-action: none; \}/);
+    assert.match(motion, /\.okc\.on circle \{ stroke-dashoffset: 0; transition: stroke-dashoffset/);
+    assert.match(motion, /\.okc\.on path \{ stroke-dashoffset: 0; transition: stroke-dashoffset [^;]* \.3s; \}/, "the tick follows the circle");
+    assert.doesNotMatch(cDir("app.css"), /content: "✓/);
+    assert.match(cDir("c-editor.js"), /await window\.CMotion\.saved\(saveButton\)/);
+});
+
+test("hold-to-confirm fills from left to right under the label, driven by --hold, and is only on the final trash button", () => {
+    assert.match(motion, /\.hold::before \{[^}]*clip-path: inset\(0 calc\(\(1 - var\(--hold, 0\)\) \* 100%\) 0 0\);/);
+    assert.match(cDir("c-trash.js"), /window\.CMotion\.hold\(\$\('trash-confirm-ok'\), executePurgeConfirm\)/);
+    assert.match(cDir("c-trash.js"), /addEventListener\('click', \(e\) => \{ if \(!e\.detail\) executePurgeConfirm\(\); \}\)/);
+});

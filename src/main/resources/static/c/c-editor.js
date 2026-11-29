@@ -144,7 +144,8 @@
         const dirty = session.dirty();
         dirtyMark.hidden = !dirty;
         saveButton.disabled = !(ready && dirty);
-        saveButton.textContent = saving ? '正在保存…' : '保存';
+        // “已保存”形变播放期间按钮文字归它管，结束时它会还原成“保存”
+        if (!saveButton.dataset.saved) saveButton.textContent = saving ? '正在保存…' : '保存';
         cancelButton.disabled = saving;
         errorBox.hidden = !(ready && s.error);
         errorBox.textContent = !(ready && s.error) ? ''
@@ -243,11 +244,17 @@
         F.closePicker();
         const result = await mine.save();
         if (session !== mine || !result) {
-            if (session === mine) saveButton.focus();
+            if (session === mine) {
+                saveButton.focus();
+                window.CMotion.shake(errorBox); // 编辑面板没有前端校验规则，保存失败时让失败原因轻颤一下
+            }
             return;
         }
-        close();
         host('toast', savedMessage(result));
+        // 保存按钮原地形变为“已保存”并描边打勾，约 1.5 秒后还原并收起面板（存完的会话已锁定，不能再改）；
+        // 这期间离开看图器或换作品，面板已经关了，就不再动它
+        await window.CMotion.saved(saveButton);
+        if (session === mine) close();
     }
 
     function savedMessage(result) {

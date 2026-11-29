@@ -3,6 +3,7 @@ const test = require("node:test");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { motionStub } = require("./helpers/motion");
 
 const read = (name) => readFileSync(path.resolve(__dirname, "../../main/resources/static/c", name), "utf8");
 const source = read("c-settings.js");
@@ -65,7 +66,9 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
     };
     const glass = [];
     const looks = [];
-    const window = { CTheme: { get: () => "light", set() { }, glass: () => 50, GLASS_DEFAULT: 50,
+    const motion = motionStub({ timer: () => 0, clear() { } });
+    app.motion = motion;
+    const window = { CMotion: motion, CTheme: { get: () => "light", set() { }, glass: () => 50, GLASS_DEFAULT: 50,
         setGlass: (level, save = true) => glass.push([String(level), save]),
         PALETTES: ["neutral", "paper", "sage"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
         TYPES: ["modern", "editorial"], type: () => "modern", setType: (name) => looks.push(["type", name]) } };
@@ -588,22 +591,53 @@ test("paired phone gallery reconnect card shows live url/qr, copies link, refres
     assert.equal(app.element("mobile-gallery-copy").disabled, true);
 });
 
-// D6：保存成功后按钮原地变成“✓ 已保存”（data-saved，由样式画出），按钮文字本身不变；失败时不出现
-test("a successful save confirms on the button itself, without changing its text", async () => {
+// V2：保存成功后按钮文字原地形变为“已保存”并描边打勾（CMotion.saved 负责，约 1.5 秒后还原）；页面自己不改按钮的字，失败时不播
+test("a successful save morphs the button itself into 已保存, and a failed one does not", async () => {
     const app = await setup({ answer: () => [204] });
     app.element("ai-key").value = "fake-key";
     app.element("ai-save").listeners.get("click")({});
     await settle();
-    assert.equal(app.element("ai-save").dataset.saved, "1");
-    assert.equal(app.element("ai-save").textContent, "替换");
+    assert.deepEqual(app.motion.calls.filter(([kind]) => kind === "saved").map(([, button]) => button), [app.element("ai-save")]);
+    assert.equal(app.element("ai-save").textContent, "替换", "the label to morph back to is already the new one");
     app.element("proxy").value = "127.0.0.1:7890";
     app.element("proxy-save").listeners.get("click")({});
     await settle();
-    assert.equal(app.element("proxy-save").dataset.saved, "1");
-    assert.doesNotMatch(app.element("proxy-save").textContent, /已保存/, "the confirmation is drawn, not written into the label");
+    assert.equal(app.motion.calls.filter(([kind]) => kind === "saved").at(-1)[1], app.element("proxy-save"));
 
     const failing = await setup({ accept: false });
     failing.element("proxy-save").listeners.get("click")({});
     await settle();
-    assert.equal(failing.element("proxy-save").dataset.saved, undefined);
+    assert.equal(failing.motion.calls.filter(([kind]) => kind === "saved").length, 0);
+});
+
+// V2：校验失败时输入框标红（aria-invalid）并轻颤；两者分开，同一个错误再点一次照样颤，开始改字就撤掉红框
+test("a missing or malformed value marks its box and shakes it, every time, and typing clears the mark", async () => {
+    const app = await setup({ accept: false });
+    const shakes = () => app.motion.calls.filter(([kind]) => kind === "shake").map(([, el]) => el);
+    const key = app.element("ai-key");
+    const marks = [];
+    key.setAttribute = (name, value) => { if (name === "aria-invalid") marks.push(value); };
+    key.value = "";
+    app.element("ai-save").listeners.get("click")({});
+    app.element("ai-save").listeners.get("click")({});
+    assert.deepEqual(shakes(), [key, key], "a repeated mistake shakes again");
+    assert.equal(app.element("ai-error").textContent, "请先粘贴 API Key");
+    key.listeners.get("input")();
+    assert.deepEqual(marks, ["true", "true", "false"]);
+    app.element("x-client-id").value = " ";
+    app.element("x-actions").click("在浏览器中授权");
+    assert.equal(shakes().at(-1), app.element("x-client-id"));
+    app.element("proxy").value = "nonsense";
+    app.element("proxy-save").listeners.get("click")({});
+    await settle();
+    assert.equal(shakes().at(-1), app.element("proxy"));
+    assert.equal(app.element("proxy-error").textContent, "格式应类似 127.0.0.1:7890");
+});
+
+test("the phone permission is a switch whose flip only animates once someone has touched it", () => {
+    assert.match(html, /<label class="set-choice set-switch"><input id="mobile-x-enabled" type="checkbox" role="switch">/);
+    const css = read("app.css");
+    assert.match(css, /\.set-switch input\[type="checkbox"\]\.is-live::before \{ transition: transform \.48s var\(--fx-bouncy\)/, "overshoots both ways");
+    assert.doesNotMatch(css.match(/\.set-switch input\[type="checkbox"\]::before \{[^}]*\}/)[0], /transition/, "no transition before the first touch");
+    assert.match(source, /addEventListener\('pointerdown', liven\)/);
 });

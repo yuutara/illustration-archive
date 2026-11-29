@@ -12,7 +12,7 @@
 (function () {
     'use strict';
 
-    let lastResultText = ''; // 上一次显示的结果数，换了数字才让它滑一下（D8）
+    let lastResultText = ''; // 上一次找到的结果数（“找到 N 件”），新结果从它滚到新数字
 
     const A = window.Archive;
     const $ = (id) => document.getElementById(id);
@@ -156,11 +156,16 @@
             commitSearch();
         } else if (e.key === 'Escape') {
             e.preventDefault();
-            if (input.value) { input.value = ''; syncSearchBox(); commitSearch(); } else input.blur();
+            if (input.value) { clearSearchBox(); syncSearchBox(); commitSearch(); } else input.blur();
         }
     });
-    clearButton.addEventListener('click', () => {
+    // 清空：旧字溶解飘散（只是覆盖在输入框上的一层影子），值立即清空，搜索照常立刻提交
+    function clearSearchBox() {
+        window.CMotion.dissolve(input);
         input.value = '';
+    }
+    clearButton.addEventListener('click', () => {
+        clearSearchBox();
         syncSearchBox();
         commitSearch();
         input.focus();
@@ -206,14 +211,12 @@
         if (chips.length) {
             const total = A.total();
             const text = A.lastError() && total == null ? '' : total == null ? '查找中…' : `找到 ${total} 件`;
-            const count = el('span', 'result-count', text);
+            // 结果数换了：从上一次的数只翻转变化的那几位（滚筒数字），中间隔着“查找中…”也一样；第一次出现直接显示
+            const count = el('span', 'result-count', lastResultText);
+            count.dataset.roll = lastResultText;
             box.appendChild(count);
-            // 结果数换了（D8）：新数字从下方轻轻滑上来；“查找中…”和第一次出现不动
-            const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            if (/^找到/.test(text) && /^找到/.test(lastResultText) && text !== lastResultText && typeof count.animate === 'function' && !reduce) {
-                count.animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.22, .75, .3, 1)' });
-            }
-            if (text) lastResultText = text;
+            window.CMotion.roll(count, text);
+            if (/^找到/.test(text)) lastResultText = text;
         }
         Object.entries(KINDS).forEach(([, cfg]) => {
             const b = $(cfg.button);

@@ -121,7 +121,7 @@
 .fx-wall .piece-open img { transition: transform .5s var(--fx-snappy), opacity .45s ease-out; }
 .fx-wall .piece-open img.fx-pending { opacity: 0; }
 .fx-wall .piece:hover .piece-open img { transform: none; }
-.fx-wall .piece-open { transition: transform .39s var(--fx-snappy), box-shadow .35s ease, background-color .25s; }
+.fx-wall .piece-open { transition: transform .39s var(--fx-snappy), translate .5s var(--fx-bouncy), box-shadow .35s ease, background-color .25s; }
 /* 悬停：轻轻抬起，投影染上作品自己的颜色（光影来自作品，而不是统一的灰） */
 .fx-wall body:not(.is-selecting) .piece:hover .piece-open {
     transform: translateY(-3px);
@@ -142,19 +142,30 @@
 .fx-wall .fx-density-thumb { display: block; top: 2px; height: 28px; border-radius: 6px; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 2px 6px -2px rgba(0, 0, 0, .08); transition: transform .45s var(--fx-snappy), width .45s var(--fx-snappy); }
 .fx-scope-ink.no-anim, .fx-density-thumb.no-anim { transition: none; }
 
-/* 实验：高光随鼠标移动（参考 Apple TV 海报的视差高光，只作用于悬停的那一张） */
-.fx-sheen .piece-open::after {
-    content: "";
+/*
+ * 悬停光泽与微倾（V2，零闪烁）：光泽是画作按钮里的一个圆形柔光点（.fx-gloss），由 fx.js 只改它自己的 transform 跟着鼠标走；
+ * 画作按钮（.piece-open）自身按鼠标位置轻轻倾斜（单元素 perspective()，不建 3D 上下文）。玻璃角标都不在倾斜层里。
+ * 悬停时倾斜跟得快（.16s），离开时按原来的 .39s 回正；牵引、换牌时一律压平
+ */
+.fx-gloss {
     position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 30%), rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 62%);
-    mix-blend-mode: soft-light;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 300px;
+    aspect-ratio: 1;
+    margin: -150px 0 0 -150px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0));
     opacity: 0;
-    transition: opacity .25s;
+    transition: opacity .35s ease-out;
     pointer-events: none;
 }
-.fx-sheen body:not(.is-selecting) .piece:hover .piece-open::after { opacity: 1; }
+.fx-sheen body:not(.is-selecting) .piece:hover:not(.fx-pulled, .fx-decking) .fx-gloss { opacity: 1; }
+.fx-sheen.fx-wall body:not(.is-selecting) .piece:hover .piece-open { transition: transform .16s ease-out, translate .5s var(--fx-bouncy), box-shadow .35s ease, background-color .25s; }
+@media (prefers-reduced-motion: reduce) {
+    .fx-gloss { display: none; }
+}
 
 /* ============ 顶栏材质：滚动时作品从半透明顶栏下透出 ============ */
 .fx-masthead .masthead {
@@ -183,6 +194,7 @@
 /* 抬起越高，影子越远越虚，颜色取自作品主色 */
 .piece.fx-pulled .piece-open {
     transform: none !important;
+    translate: none !important;
     box-shadow: 0 calc(4px + 22px * var(--fx-lift, 0)) calc(10px + 34px * var(--fx-lift, 0)) -12px color-mix(in srgb, var(--fx-tone, #24211d) 80%, transparent),
         0 calc(1px + 3px * var(--fx-lift, 0)) calc(3px + 6px * var(--fx-lift, 0)) -2px rgba(0, 0, 0, .22) !important;
 }
@@ -210,7 +222,7 @@
 /* 换牌途中：整叠由脚本逐帧摆放；图片按钮变透明、只保留点击区域，顶牌由牌堆里同一页的那张来画。
    优先级要高过下面悬停用的过渡，否则每一帧都被再平滑一遍，牌追不上手 */
 html:not(.fx-reduce).fx-stack .piece.fx-decking .fx-layers img { visibility: visible; transition: none; }
-.piece.fx-decking .piece-open { background: transparent !important; box-shadow: none !important; transform: none !important; }
+.piece.fx-decking .piece-open { background: transparent !important; box-shadow: none !important; transform: none !important; translate: none !important; }
 .piece.fx-decking .piece-open img { visibility: hidden; }
 /* 鼠标操作时不给作品按钮画焦点框（换牌时它只是个空槽位）；键盘导航时 fx-pointing 被移除，焦点框照常出现 */
 .fx-on.fx-pointing .piece-open:focus-visible { outline: none; }

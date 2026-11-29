@@ -13,14 +13,9 @@
 
     if (!desktop) return;
 
-    // 导航上的数量换了：新数字从下方轻轻滑上来（D8）；第一次填写、清空时不动
+    // 导航上的数量换了：只翻转变化的那几位（滚筒数字，theme-mode.js 的 CMotion.roll）；第一次填写、清空时直接写
     function setBadge(badge, total) {
-        const text = total > 0 ? String(total) : '';
-        const changed = badge.textContent !== text && !!badge.textContent && !!text;
-        badge.textContent = text;
-        if (changed && typeof badge.animate === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            badge.animate([{ transform: 'translateY(5px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.22, .75, .3, 1)' });
-        }
+        window.CMotion.roll(badge, total > 0 ? String(total) : '');
     }
 
     async function refreshInbox() {

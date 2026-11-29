@@ -30,7 +30,7 @@
     ];
     const EXTRAS = [
         ['refract', '玻璃折射', '液态玻璃边缘按透镜折射背后的画面（仅 Chromium 内核）'],
-        ['sheen', '光泽跟随（实验）', '悬停作品时，一道柔光随鼠标移动'],
+        ['sheen', '光泽与微倾', '悬停作品时，一道柔光随鼠标移动，画作朝鼠标方向轻轻倾斜'],
         ['inertia', '松手惯性（实验）', '放大后拖动图片，松手继续滑行一小段']
     ];
     const KEY = 'ia-proto-fx-v1';
@@ -42,7 +42,7 @@
 
     // 正式页面：固定为验收组合，不读本机存储
     const LOCKED = true;
-    const LOCKED_CFG = { ...DEFAULTS, refract: false };
+    const LOCKED_CFG = { ...DEFAULTS, refract: false, sheen: true };
 
     function load() {
         if (LOCKED) return structuredClone(LOCKED_CFG);
@@ -199,21 +199,47 @@
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !typing && !api.state.viewer) prepStagger();
     }, true);
 
-    // 光泽跟随：只更新鼠标下那一张的 CSS 变量，每帧最多一次
-    let sheenFrame = 0, sheenEvent = null;
+    /*
+     * 悬停光泽与微倾（V2）：每帧最多一次，只写鼠标下那一张的画作按钮（.piece-open）和光泽点（.fx-gloss）自身的 transform；
+     * 量的是不倾斜的外层（.piece-media），不写卡片或任何外层的 CSS 变量，也不建 3D 上下文（单元素 perspective()）。
+     * 拖动、牵引、换牌、选择、减少动效时不倾斜；按下即拉平，按压和拖牌都从平的画作开始。光泽点悬停时才创建
+     */
+    let tilted = null, tiltFrame = 0, tiltEvent = null;
+    function untilt() {
+        cancelAnimationFrame(tiltFrame);
+        tiltFrame = 0;
+        if (tilted) tilted.style.transform = '';
+        tilted = null;
+    }
+    function tiltTo(e) {
+        const fig = e.target.closest && e.target.closest('.piece');
+        const open = fig && fig.querySelector('.piece-open');
+        if (!open || fig.classList.contains('fx-pulled') || fig.classList.contains('fx-decking')) { untilt(); return; }
+        if (tilted && tilted !== open) untilt();
+        let gloss = open.querySelector('.fx-gloss');
+        if (!gloss) {
+            gloss = document.createElement('span');
+            gloss.className = 'fx-gloss';
+            gloss.setAttribute('aria-hidden', 'true');
+            open.appendChild(gloss);
+        }
+        const r = fig.querySelector('.piece-media').getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const x = e.clientX - r.left, y = e.clientY - r.top;
+        const px = Math.min(1, Math.max(0, x / r.width)), py = Math.min(1, Math.max(0, y / r.height));
+        const work = workOfFig(fig);
+        const max = work && work.pages.length > 1 ? 5 : 3.5;
+        gloss.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        open.style.transform = `perspective(900px) rotateX(${((0.5 - py) * 2 * max).toFixed(2)}deg) rotateY(${((px - 0.5) * 2 * max).toFixed(2)}deg)`;
+        tilted = open;
+    }
     $('wall').addEventListener('pointermove', (e) => {
-        if (!has('sheen')) return;
-        sheenEvent = e;
-        if (sheenFrame) return;
-        sheenFrame = requestAnimationFrame(() => {
-            sheenFrame = 0;
-            const target = sheenEvent.target.closest && sheenEvent.target.closest('.piece-open');
-            if (!target) return;
-            const r = target.getBoundingClientRect();
-            target.style.setProperty('--mx', (sheenEvent.clientX - r.left) + 'px');
-            target.style.setProperty('--my', (sheenEvent.clientY - r.top) + 'px');
-        });
+        if (!has('sheen') || e.pointerType !== 'mouse' || reduced() || gesture || api.state.selecting) { if (tilted) untilt(); return; }
+        tiltEvent = e;
+        if (tiltFrame) return;
+        tiltFrame = requestAnimationFrame(() => { tiltFrame = 0; tiltTo(tiltEvent); });
     });
+    $('wall').addEventListener('pointerleave', untilt);
 
     /* ---------------- 滑动指示：范围下划线、密度滑块、按钮间滑动的悬停底 ---------------- */
 
@@ -359,12 +385,7 @@
     }
     const lenses = [lens($('batchbar'), 'fx-lens-bar', 26), lens(document.querySelector('.sv-top-right'), 'fx-lens-tools', 20)];
 
-    /* ---------------- 计数跳动、提示更新 ---------------- */
-
-    new MutationObserver(() => {
-        if (!has('bar') || reduced() || $('batchbar').hidden) return;
-        $('bb-count').animate([{ transform: 'translateY(6px)', opacity: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 320, easing: SNAPPY });
-    }).observe($('bb-count'), { childList: true, characterData: true, subtree: true });
+    /* ---------------- 提示更新（已选数量由 CMotion.roll 逐位翻转，这里不再整体跳动） ---------------- */
 
     new MutationObserver((records) => {
         const t = $('toast');
@@ -785,7 +806,7 @@
         const front = fig.querySelector('.piece-open img');
         if (front && front.getAttribute('src') !== work.pages[cur].src) front.src = work.pages[cur].src;
         const mark = fig.querySelector('.piece-marks .mark');
-        if (mark) mark.textContent = has('stack') ? `${cur + 1} / ${n}` : `${n} 页`;
+        if (mark) window.CMotion.roll(mark, has('stack') ? `${cur + 1} / ${n}` : `${n} 页`, { flat: true });
         fig.querySelectorAll('.fx-layers img').forEach((img) => {
             const depth = Deck.restingDepth(Deck.offset(Number(img.dataset.page), cur, n), n);
             if (depth) img.dataset.depth = String(depth);
@@ -822,8 +843,8 @@
                 ? `0 ${(4 + 18 * p.lift).toFixed(1)}px ${(10 + 30 * p.lift).toFixed(1)}px -10px color-mix(in srgb, var(--fx-tone, #24211d) 75%, transparent), 0 1px 3px rgba(36, 33, 29, .2)`
                 : '';
         });
-        // 角标跟着最前面的那张走，和两张牌交换前后是同一刻
-        if (d.mark) d.mark.textContent = `${Deck.pageAt(d.t, d.n) + 1} / ${d.n}`;
+        // 角标跟着最前面的那张走，和两张牌交换前后是同一刻；页码变了才翻（平移版滚筒，不建 3D、不加模糊）
+        if (d.mark) window.CMotion.roll(d.mark, `${Deck.pageAt(d.t, d.n) + 1} / ${d.n}`, { flat: true });
     }
 
     // 落定：正面的图片换好之前牌堆继续盖着，否则会先露出上一页或空一帧。等待有上限，图片再慢也不会卡住；
@@ -1018,6 +1039,7 @@
     function stopFling() { cancelAnimationFrame(flingFrame); flingFrame = 0; }
 
     wallWrap.addEventListener('pointerdown', (e) => {
+        untilt();
         stopFling();
         swallowClick = false;
         if (!(has('drag') || has('tether') || has('stack')) || e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -1046,6 +1068,7 @@
     });
 
     function beginGesture(g, e) {
+        untilt();
         dragShield.hidden = false;
         try {
             dragShield.setPointerCapture(e.pointerId);
