@@ -67,11 +67,11 @@
     </nav>
     <div class="active-filters" id="active-filters" aria-live="polite"></div>
     <div class="filter-tools">
-        <button class="text-btn" id="author-filter" type="button" aria-haspopup="dialog" aria-expanded="false" title="按作者筛选，可多选">作者 <span class="caret">▾</span></button>
-        <button class="text-btn" id="tag-filter" type="button" aria-haspopup="dialog" aria-expanded="false" title="按标签筛选，可多选">标签 <span class="caret">▾</span></button>
+        <button class="text-btn" id="author-filter" type="button" aria-haspopup="dialog" aria-expanded="false" title="按作者筛选，可多选">作者 <span class="caret" aria-hidden="true"></span></button>
+        <button class="text-btn" id="tag-filter" type="button" aria-haspopup="dialog" aria-expanded="false" title="按标签筛选，可多选">标签 <span class="caret" aria-hidden="true"></span></button>
         <span class="sep" aria-hidden="true"></span>
         <button class="text-btn" id="select-toggle" type="button" aria-pressed="false" title="选择多件作品，统一改作者或标签">选择</button>
-        <button class="text-btn" id="sort-toggle" type="button" aria-haspopup="menu" aria-expanded="false" title="排序方式">最新归档 <span class="caret">▾</span></button>
+        <button class="text-btn" id="sort-toggle" type="button" aria-haspopup="menu" aria-expanded="false" title="排序方式">最新归档 <span class="caret" aria-hidden="true"></span></button>
         <div class="density" role="group" aria-label="排列密度">
             <button type="button" data-density="roomy" aria-pressed="true" title="舒展">
                 <svg class="icon" aria-hidden="true"><use href="#i-roomy"/></svg>
@@ -131,7 +131,7 @@
                 <svg class="icon"><use href="#i-pen"/></svg>编辑
             </button>
             <div class="sv-more">
-                <button class="sv-btn sv-icon" id="sv-more" type="button" aria-label="更多操作" aria-expanded="false">⋯</button>
+                <button class="sv-btn sv-icon" id="sv-more" type="button" aria-label="更多操作" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
                 <div class="sv-menu" id="sv-menu" hidden>
                     <a id="sv-original" href="#" target="_blank" rel="noopener">在新标签页打开原图</a>
                     <a id="sv-source" href="#" target="_blank" rel="noreferrer" aria-disabled="true">打开来源链接</a>
@@ -336,6 +336,7 @@
         <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></symbol>
         <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
         <symbol id="i-close" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+        <symbol id="i-more" viewBox="0 0 24 24"><path d="M6.5 12h.01M12 12h.01M17.5 12h.01" stroke-width="2.2"/></symbol>
         <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4.5 19.5 5.5 15 15.5 5a2.1 2.1 0 0 1 3 3l-10 10-4 1.5Z"/></symbol>
         <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/></symbol>
         <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>

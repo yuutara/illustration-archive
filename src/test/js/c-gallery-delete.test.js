@@ -493,3 +493,20 @@ test("leaving the viewer stops the video and releases it", async () => {
     assert.equal(video.hidden, true);
     assertReleased(video);
 });
+
+// V2 内容自适应熏黑：只看已经量好的作品主色，亮的白底作品挂 .is-bright（深色模式下它的玻璃角标才加熏黑底）
+test("white-ground works are marked bright from their measured tone, and the mark follows the tone", async () => {
+    const env = setup(library([2, 1]));
+    await settle();
+    const tone = (id, value) => { env.Archive.get(id).pages[0].tone = value; };
+    tone(1, "#f4f1ea");
+    tone(2, "#3a4a6b");
+    env.Gallery.renderWall();
+    assert.equal(card(env, 1).classList.contains("is-bright"), true, "a pale average colour means a white-ground piece");
+    assert.equal(card(env, 2).classList.contains("is-bright"), false, "a colourful piece keeps fully clear glass");
+    tone(1, "#20242a");
+    tone(2, null);
+    env.Gallery.renderWall();
+    assert.equal(card(env, 1).classList.contains("is-bright"), false);
+    assert.equal(card(env, 2).classList.contains("is-bright"), false, "no tone yet means no mark");
+});

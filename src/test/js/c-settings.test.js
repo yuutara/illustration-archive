@@ -64,9 +64,13 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
         return accept ? reply(204) : reply(500, { message: "disk full" });
     };
     const glass = [];
+    const looks = [];
     const window = { CTheme: { get: () => "light", set() { }, glass: () => 50, GLASS_DEFAULT: 50,
-        setGlass: (level, save = true) => glass.push([String(level), save]) } };
+        setGlass: (level, save = true) => glass.push([String(level), save]),
+        PALETTES: ["neutral", "paper", "sage"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
+        TYPES: ["modern", "editorial"], type: () => "modern", setType: (name) => looks.push(["type", name]) } };
     app.glass = glass;
+    app.looks = looks;
     if (host) window.iaDesktop = () => { };
     const context = {
         window, fetch, clearTimeout, URLSearchParams, Promise, Date, String, Number,
@@ -110,6 +114,26 @@ test("the glass slider changes the page while dragging and saves only when let g
     app.element("glass-reset").listeners.get("click")();
     assert.deepEqual(app.glass.at(-1), ["50", true]);
     assert.match(html, /id="glass" type="range" min="0" max="100"/);
+});
+
+test("the palette and type cards show what is saved and switch the look as soon as one is picked", async () => {
+    const app = await setup();
+    assert.equal(app.element("palette-paper").checked, true);
+    assert.equal(app.element("palette-neutral").checked, false);
+    assert.equal(app.element("type-modern").checked, true);
+    const sage = app.element("palette-sage");
+    sage.parentElement = new Node("label");
+    sage.checked = true;
+    sage.listeners.get("change")();
+    assert.deepEqual(app.looks.at(-1), ["palette", "sage", sage.parentElement], "the circle opens from the picked card");
+    const editorial = app.element("type-editorial");
+    editorial.checked = true;
+    editorial.listeners.get("change")();
+    assert.deepEqual(app.looks.at(-1), ["type", "editorial"]);
+    for (const id of ["palette-neutral", "palette-paper", "palette-sage", "type-modern", "type-editorial"]) {
+        assert.match(html, new RegExp(`id="${id}" type="radio" name="(palette|type)"`), id);
+    }
+    assert.doesNotMatch(html, /自动加厚/, "the old auto-thickening note is gone");
 });
 
 test("picking a choice saves it", async () => {

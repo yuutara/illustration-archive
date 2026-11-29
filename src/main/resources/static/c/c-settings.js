@@ -684,6 +684,22 @@
     });
     syncTheme();
 
+    // 主题色系与文字排版：选中即生效并保存。色系从点下的那张卡片处圆形扩散开
+    const lookChoices = (names, prefix) => names.map((name) => [name, $(prefix + name)]);
+    const palettes = lookChoices(window.CTheme.PALETTES, 'palette-');
+    const types = lookChoices(window.CTheme.TYPES, 'type-');
+    function syncLook() {
+        palettes.forEach(([name, input]) => { input.checked = name === window.CTheme.palette(); });
+        types.forEach(([name, input]) => { input.checked = name === window.CTheme.type(); });
+    }
+    palettes.forEach(([name, input]) => input.addEventListener('change', () => {
+        if (input.checked) window.CTheme.setPalette(name, input.parentElement);
+    }));
+    types.forEach(([name, input]) => input.addEventListener('change', () => {
+        if (input.checked) window.CTheme.setType(name);
+    }));
+    syncLook();
+
     // 玻璃透明度：拖动时只改画面，松手（change）才保存
     const glass = $('glass');
     glass.value = String(window.CTheme.glass());

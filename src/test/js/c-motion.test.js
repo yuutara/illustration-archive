@@ -38,9 +38,9 @@ test("popovers come in three tiers, all scaling evenly so text is never stretche
 });
 
 test("hovering a button thickens its surface instead of lighting up a grey frame, and ink buttons keep full-strength text", () => {
-    for (const token of ["--btn-lift", "--btn-hover-bg", "--btn-hover-edge", "--btn-hover-lift", "--btn-press-bg"]) {
-        assert.equal(theme.split(`${token}:`).length - 1, 2, `${token} in light and dark`);
-    }
+    for (const token of ["--btn-lift", "--btn-hover-lift"]) assert.equal(theme.split(`${token}:`).length - 1, 2, `${token} in light and dark`);
+    // 面的颜色随配色走：三套 × 浅 / 深各一份
+    for (const token of ["--btn-hover-bg", "--btn-hover-edge", "--btn-press-bg"]) assert.equal(theme.split(`${token}:`).length - 1, 6, `${token} in every palette`);
     assert.match(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--btn-hover-edge\); background: var\(--btn-hover-bg\); box-shadow: var\(--btn-hover-lift\); \}/);
     assert.doesNotMatch(theme, /\.btn-ink:hover:not\(:disabled\) \{[^}]*opacity/);
     assert.doesNotMatch(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--hover-edge\); \}/);
@@ -50,7 +50,12 @@ test("shadows are neutral: no warm brown leftovers, and four shadow steps in bot
     for (const sheet of sheets) {
         assert.doesNotMatch(cDir(sheet), /rgba\((?:36, 33, 29|60, 50, 40|40, 32, 24),/, sheet);
     }
-    for (const step of ["--sh-1", "--sh-2", "--sh-3", "--sh-4"]) assert.equal(theme.split(`${step}:`).length - 1, 2, `${step} in light and dark`);
+    assert.equal(theme.split("--sh-1:").length - 1, 2, "--sh-1 in light and dark");
+    // 其余三档就是水晶玻璃的三档投影，深浅色各有一份
+    for (const [step, drop] of [["--sh-2", "--drop-s"], ["--sh-3", "--drop"], ["--sh-4", "--drop-l"]]) {
+        assert.match(theme, new RegExp(`${step}: var\\(${drop}\\);`), step);
+        assert.equal(theme.split(`${drop}:`).length - 1, 2, `${drop} in light and dark`);
+    }
 });
 
 test("selection dots look the same on the X and trash pages, and the trash draws its check in the stylesheet", () => {
@@ -63,7 +68,7 @@ test("selection dots look the same on the X and trash pages, and the trash draws
 test("inner scroll areas get thin scrollbars; numbers are tabular only where they count", () => {
     assert.match(theme, /:is\(\.sv-info, \.ed-body, \.pk-list[^)]*\) \{ scrollbar-width: thin; scrollbar-color: var\(--scroll-thumb\) transparent; \}/);
     assert.doesNotMatch(theme, /html\[data-look="quiet"\] body \{[^}]*tabular-nums/);
-    assert.match(theme, /:is\(\.bb-count, \.result-count,[^{]*\) \{ font-variant-numeric: tabular-nums; \}/);
+    assert.match(theme, /:is\(\.bb-count, \.result-count,[^{]*\) \{ font-family: var\(--num\); font-variant-numeric: tabular-nums lining-nums; \}/);
 });
 
 test("every page marks its current nav item with the one pill that glides across pages", () => {

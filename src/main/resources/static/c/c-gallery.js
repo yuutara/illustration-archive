@@ -94,6 +94,17 @@
         video.remove();
     }
 
+    /*
+     * 白底亮图（V2 内容自适应熏黑）：作品已有的主色（缩略图 8×8 平均色）够亮就挂 .is-bright，
+     * 深色模式下只给它的玻璃角标追加一层熏黑底（theme-quiet.css）。只读已经量好的主色，不再读图、不触发重排
+     */
+    function isBright(tone) {
+        const m = /^#([0-9a-f]{6})$/i.exec(tone || '');
+        if (!m) return false;
+        const n = parseInt(m[1], 16);
+        return 0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255) >= 190;
+    }
+
     function pieceFor(work) {
         let fig = pieces.get(work.id);
         if (!fig) {
@@ -134,6 +145,7 @@
         img.width = p.width;
         img.height = p.height;
         fig.classList.toggle('is-broken', p.broken);
+        fig.classList.toggle('is-bright', isBright(p.tone));
         fig.querySelector('.piece-open').setAttribute('aria-label', '查看 ' + A.displayTitle(work));
         // 说明只写真实信息：有标题写标题，有作者写作者，都没有就不写，不用文件名或“未命名”占位
         fig.querySelector('.piece-title').textContent = work.title || '';

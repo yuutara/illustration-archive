@@ -1,168 +1,203 @@
 /*
- * C 图库主题「静展」：克制的画廊层次 + 沉浸的浏览与看图。只在 html[data-look="quiet"] 下生效，不改手势与交互。
+ * C 图库主题「静展」V2：纯色干净的画布 + 水灵水晶液态玻璃。只在 html[data-look="quiet"] 下生效，不改手势与交互。
  *
  * 层次（由后到前）：
- *   1 底      中性灰阶，不带色偏，作品的颜色不受影响；深色不是纯黑，浅色不是纯白
+ *   1 画布    纯色，不画渐变和光晕；60 画布 · 30 墨色 · 10 点睛
  *   2 作品    平放，一圈极细的内描边把白底作品和页面分开；悬停时投影取作品自己的颜色
- *   3 玻璃    浮在另一层上的都是玻璃：滚动后的顶栏、图上按钮、浮层、操作条、看图器、信息栏、编辑面板、对话框；
- *             中性底、几乎不提饱和（1.08），不放大作品颜色；折射保持关闭。最底层（作品墙、筛选条、设置页、X 页）是实色
+ *   3 玻璃    浮在另一层上的都是水晶玻璃，分薄 / 中 / 厚三档（模糊 12 / 15 / 18px，底色 --a1 / --a2 / --a3）：
+ *             薄 = 图上的小控件；中 = 顶栏、操作条、提示条、看图器工具；厚 = 浮层、信息栏、编辑面板、对话框。
+ *             背景提饱和、提对比（--sat / --con），浅色提亮（清亮水晶）、深色压暗（熏黑水晶，--bri）；
+ *             四层折光亮边（--gl-rim / --gl-edge）+ 顶部高光带（--gl-sheen）；深色玻璃上的字带一层微影（--gl-text-shadow）。
+ *             玻璃里的控件只铺填充，不再叠第二层 backdrop-filter。最底层（作品墙、筛选条、设置页、X 页）是实色
  *   4 环境光  只在看图器里，取当前作品主色的一点点，铺在作品背后（只铺在作品那一块）
  *
- * 颜色：界面只有黑白灰，唯一的色相是群青，只给焦点、选中、已选条件和链接；红色只给删除。
- * 字：只用无衬线，字号 12 / 13 / 14 / 16 / 20，字重 400 / 600，数字等宽。
- * 圆角：作品 8、控件 8、浮层 12、对话框 16；胶囊只给玻璃控件。
+ * 配色（data-palette，theme-mode.js 首屏前写上）：neutral 美术馆纯粹中性 / paper 温润画纸暖炭 / sage 冷岩鼠尾草，各有浅色、深色。
+ *   主按钮是黑白反色（墨色底、画布色字）；唯一的点睛色只给焦点、选中、已选条件和链接；红色只给删除。没有紫蓝发光和渐变。
+ *   每套的小字（--muted）在画布、次画布、卡片上对比度都不低于 4.6，链接（--accent-text）不低于 4.6，c-theme.test.js 逐套核对。
+ * 排版（data-type）：modern 现代轻无衬线（默认）/ editorial 画集编排（细衬线标题 + 几何无衬线）。字重不超过 500，数字等宽。
+ * 圆角：作品 8、控件 8、浮层 12、对话框与看图器面板 18；胶囊只给玻璃控件。
  *
- * 看图器空白处是一层纱（.viewer::after）：背后的作品墙先模糊，再盖一层看图器同色的半透明底，浅色是浅色磨砂、深色是深色磨砂。
- * 设置里的玻璃透明度一个滑块管全部：纱的模糊（--veil-blur）和浓淡（--veil-a）、所有玻璃的不透明度（--glass-k），
- * 以及信息栏、编辑面板（--panel-bg）和对话框（--sheet-bg）的不透明度。这三种文字面板的不透明度由 theme-mode.js 按
- * “模糊、盖纱之后最坏的背景”算出下限：小字（--sheet-muted）和链接（--sheet-accent）对比度不低于 4.5，c-theme.test.js 逐档核对。
- * 系统关掉透明效果时，纱和所有玻璃退回实色。遮罩不做模糊：外层一旦有 backdrop-filter 或 opacity，
+ * 玻璃透明度（设置页“外观”）一个滑块管全部：theme-mode.js 把三档底色、饱和、对比、亮度写成 --a1 / --a2 / --a3 / --sat / --con / --bri，
+ * 看图器空白处那层纱（.viewer::after）的模糊（--veil-blur）和浓淡（--veil-a）也跟着它走。
+ * 系统关掉透明效果时，纱和所有文字面板退回实色。遮罩不做模糊：外层一旦有 backdrop-filter 或 opacity，
  * 里面的玻璃就取不到页面，所以遮罩的淡入淡出走背景色。对话框里的面只有一种：
  *   凹面（--well）  半透明，所以在浅色、深色、玻璃、页面上都自然。输入框、拖放区、作品摘要、状态说明都用它
  *   虚线（--dash）  表示“东西可以放到这里”：拖放区、添加标签
- *   群青（--accent-wash + --focus-ring）  拖入、输入焦点这类“正在起作用”的状态
+ *   点睛（--accent-wash + --focus-ring）  拖入、输入焦点这类“正在起作用”的状态
  *   红（--danger-wash）  只给错误说明
  */
 
-/* ===================== 浅色 ===================== */
+/* ===================== 浅色 · 美术馆中性（也是三套共用的玻璃配方） ===================== */
 html[data-look="quiet"] {
     color-scheme: light;
-    --paper: #f6f6f5;
-    --paper-2: #ebebe9;
-    --card: #ffffff;
-    --ink: #1b1b1a;
-    --ink-2: #474745;
-    --muted: #6a6a65;
-    --faint: #84847e;
-    --line: #e2e2df;
-    --accent: #3550d4;
-    --accent-text: #3550d4;
-    --accent-hi: #5a72e6;
-    --accent-soft: #e9edfc;
-    --danger: #c0362c;
+    --paper: #fbfbfa; --paper-2: #f2f2f0; --card: #ffffff; --ink: #111112; --ink-2: #404040; --muted: #6c6c6c;
+    --faint: #8b8b8b; --line: #e4e4e3; --accent: #2f4dd4; --accent-text: #2f4dd4; --accent-hi: #5971dd; --accent-soft: #e7eaf6;
+    --sheet-muted: #5a5a5a; --sheet-accent: #2f4dd4; --hover-edge: #8b8b8b; --btn-hover-bg: #f4f4f4; --btn-hover-edge: #cccccc; --btn-press-bg: #ececec;
+    --ink-rgb: 17 17 18; --tint: 255 255 255; --accent-rgb: 47 77 212; --panel-rgb: 255 255 255; --veil-rgb: 240 240 240;
+    --danger: #b83e34;
+    --danger-rgb: 184 62 52;
     --warn: #8a5a17;
     --r-card: 8px;
-    --masthead-glass: rgba(246, 246, 245, max(var(--gl-floor-mast, 0), min(1, calc(.76 * var(--glass-k, 1)))));
-    --stack-rim: rgba(255, 255, 255, .95);
-    --art-edge: 0 0 0 1px rgba(0, 0, 0, .06);
-    --art-shadow: var(--art-edge);
-    --art-shadow-hover: var(--art-edge), 0 2px 4px rgba(0, 0, 0, .05), 0 18px 32px -18px rgba(0, 0, 0, .34);
-    --gl-bg: rgba(255, 255, 255, max(var(--gl-floor-s, 0), min(1, calc(.7 * var(--glass-k, 1)))));
-    --gl-bg-hover: rgba(255, 255, 255, max(var(--gl-floor-sh, 0), min(1, calc(.88 * var(--glass-k, 1)))));
-    --gl-bg-panel: rgba(255, 255, 255, max(var(--gl-floor-panel, 0), min(1, calc(.82 * var(--glass-k, 1)))));
-    --gl-bg-bar: rgba(255, 255, 255, max(var(--gl-floor-bar, 0), min(1, calc(.76 * var(--glass-k, 1)))));
-    --gl-blur-s: blur(12px) saturate(1.08);
-    --gl-blur-l: blur(24px) saturate(1.08);
-    --gl-line: 0 0 0 1px rgba(0, 0, 0, .07);
-    --gl-inset: inset 0 1px 0 rgba(255, 255, 255, .8);
-    /* 四档中性阴影（V2）：每档都是“贴地短影 + 柔和远影”两层，纯黑低透明度，不带色偏
+    /* 玻璃参数的缺省值：theme-mode.js 在首屏前按滑块写到 <html> 的行内样式上，盖过这里 */
+    --k: .5;
+    --a1: .45;
+    --a2: .5;
+    --a3: .55;
+    --sat: 205%;
+    --con: 1.08;
+    --bri: 1.08;
+    /* 水晶光学：镜面高光、四层折光亮边、顶部光泽；越透光泽越亮 */
+    --spec: rgb(255 255 255 / .92);
+    --spec-low: rgb(255 255 255 / .3);
+    --rim-hi: rgb(255 255 255 / .96);
+    --rim-mid: rgb(255 255 255 / .4);
+    --rim-lo: rgb(255 255 255 / .06);
+    --sheen: rgb(255 255 255 / calc(.28 + .14 * var(--k)));
+    --sheen-2: rgb(255 255 255 / calc(.12 + .1 * var(--k)));
+    --gl-text-shadow: 0 .5px 1px rgb(255 255 255 / calc(.2 + .5 * var(--k)));
+    --drop-s: 0 .5px 1px rgb(0 0 0 / .08), 0 4px 14px -6px rgb(0 0 0 / .18);
+    --drop: 0 .5px 1px rgb(0 0 0 / .07), 0 10px 28px -10px rgb(0 0 0 / .2);
+    --drop-l: 0 1px 2px rgb(0 0 0 / .05), 0 24px 60px -20px rgb(0 0 0 / .28);
+    --gl-line: 0 0 0 .5px rgb(0 0 0 / .06);
+    /* 三档玻璃（深浅色共用，颜色和强度都来自上面的令牌） */
+    --gl-blur-s: blur(12px) saturate(var(--sat)) contrast(var(--con)) brightness(var(--bri));
+    --gl-blur-l: blur(15px) saturate(var(--sat)) contrast(var(--con)) brightness(var(--bri));
+    --gl-blur-panel: blur(18px) saturate(var(--sat)) contrast(var(--con)) brightness(var(--bri));
+    --gl-sheen: linear-gradient(180deg, var(--sheen) 0, transparent 7px), radial-gradient(120% 70% at 18% -10%, var(--sheen), transparent 60%),
+        linear-gradient(180deg, var(--sheen), transparent 46%), radial-gradient(80% 60% at 100% 112%, var(--sheen-2), transparent 62%);
+    --gl-bg: var(--gl-sheen), rgb(var(--tint) / var(--a1));
+    --gl-bg-hover: var(--gl-sheen), rgb(var(--tint) / min(1, calc(var(--a1) + .14)));
+    --gl-bg-bar: var(--gl-sheen), rgb(var(--tint) / var(--a2));
+    --gl-bg-panel: var(--gl-sheen), rgb(var(--tint) / var(--a3));
+    --masthead-glass: rgb(var(--tint) / var(--a2));
+    --panel-bg: var(--gl-sheen), rgb(var(--panel-rgb) / var(--a3));
+    --sheet-bg: var(--gl-sheen), rgb(var(--panel-rgb) / var(--a3));
+    --gl-rim: linear-gradient(145deg, var(--rim-hi) 0%, var(--rim-mid) 18%, var(--rim-lo) 42%, var(--rim-lo) 62%, var(--rim-mid) 88%, var(--rim-hi) 100%);
+    --gl-inset: inset 0 1px .5px var(--spec), inset 0 -1px 1px var(--spec-low);
+    /* 会滚动的面板（对话框、信息栏）画不了 ::before 亮边（会跟着内容滚走），用四道内阴影围出同样的亮边 */
+    --gl-edge: var(--gl-inset), inset 1px 0 .5px var(--rim-mid), inset -1px 0 .5px var(--rim-lo);
+    /* 四档中性阴影：每档都是“贴地短影 + 柔和远影”两层，纯黑低透明度，不带色偏
        1 细线 / 分段按钮滑块   2 浮在作品上的小控件   3 浮层、操作条、提示条   4 对话框 */
     --sh-1: 0 1px 2px rgba(0, 0, 0, .06);
-    --sh-2: 0 1px 2px rgba(0, 0, 0, .07), 0 8px 22px -10px rgba(0, 0, 0, .26);
-    --sh-3: 0 2px 6px rgba(0, 0, 0, .05), 0 26px 52px -20px rgba(0, 0, 0, .3);
-    --sh-4: 0 4px 12px rgba(0, 0, 0, .06), 0 36px 72px -24px rgba(0, 0, 0, .34);
-    --gl-drop: var(--sh-2);
-    --gl-drop-hover: 0 2px 4px rgba(0, 0, 0, .07), 0 14px 30px -12px rgba(0, 0, 0, .3);
-    --gl-drop-panel: var(--sh-3);
+    --sh-2: var(--drop-s);
+    --sh-3: var(--drop);
+    --sh-4: var(--drop-l);
+    --gl-drop: var(--drop-s);
+    --gl-drop-hover: var(--drop);
+    --gl-drop-panel: var(--drop);
     --gl-press: inset 0 1px 3px rgba(0, 0, 0, .14);
-    --gl-rim: linear-gradient(150deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .2) 32%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .35));
-    --gl-text-shadow: none;
-    --gl-fill-hover: rgba(0, 0, 0, .05);
-    --gl-sep: rgba(0, 0, 0, .07);
-    --gl-sep-strong: rgba(0, 0, 0, .14);
-    --gl-field: rgba(255, 255, 255, .7);
-    --gl-field-bg: rgba(0, 0, 0, .045);
-    --gl-field-bg-hover: rgba(0, 0, 0, .065);
-    --well: rgba(0, 0, 0, .035);
-    --well-hover: rgba(0, 0, 0, .06);
-    --well-edge: inset 0 0 0 1px rgba(0, 0, 0, .05);
-    --dash: rgba(0, 0, 0, .2);
+    --gl-fill-hover: rgb(var(--ink-rgb) / .05);
+    --gl-sep: rgb(var(--ink-rgb) / .09);
+    --gl-sep-strong: rgb(var(--ink-rgb) / .16);
+    --gl-field: rgb(var(--ink-rgb) / .045);
+    --gl-field-bg: rgb(var(--ink-rgb) / .045);
+    --gl-field-bg-hover: rgb(var(--ink-rgb) / .08);
+    --stack-rim: rgb(var(--tint) / .95);
+    --art-edge: 0 0 0 .5px rgb(0 0 0 / .06), 0 1px 2px rgb(0 0 0 / .05);
+    --art-shadow: var(--art-edge);
+    --art-shadow-hover: 0 0 0 .5px rgb(0 0 0 / .06), 0 2px 4px rgb(0 0 0 / .06), 0 22px 40px -20px rgb(0 0 0 / .45);
+    --well: rgb(var(--ink-rgb) / .035);
+    --well-hover: rgb(var(--ink-rgb) / .06);
+    --well-edge: inset 0 0 0 1px rgb(var(--ink-rgb) / .05);
+    --dash: rgb(var(--ink-rgb) / .2);
     --scrim: rgba(0, 0, 0, .3);
-    --panel-rgb: 255 255 255;
-    --veil-rgb: 239 239 237;
-    --panel-bg: rgb(var(--panel-rgb) / var(--glass-panel-a, .4));
-    --sheet-bg: rgb(var(--panel-rgb) / var(--glass-sheet-a, .82));
-    --sheet-muted: #52524e;
-    --sheet-accent: #2b42bf;
-    --hover-edge: #84847e;
-    /* 按钮的面：悬停是“面略加深、描边轻加深”，不是亮起一圈灰框（D4） */
+    /* 按钮的面：悬停是“面略加深、描边轻加深”，不是亮起一圈灰框 */
     --btn-lift: 0 1px 2px rgba(0, 0, 0, .04);
-    --btn-hover-bg: #f3f3f2;
-    --btn-hover-edge: #d3d3cf;
     --btn-hover-lift: 0 1px 2px rgba(0, 0, 0, .06), 0 3px 8px -3px rgba(0, 0, 0, .08);
-    --btn-press-bg: #ececea;
-    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--sh-4);
-    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
-    --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
-    --danger-wash: color-mix(in srgb, var(--danger) 10%, transparent);
+    --sheet-shadow: var(--gl-edge), var(--gl-line), var(--drop-l);
+    --focus-ring: 0 0 0 3px rgb(var(--accent-rgb) / .2);
+    --accent-wash: rgb(var(--accent-rgb) / .09);
+    --danger-wash: rgb(var(--danger-rgb) / .1);
+    /* 现代轻无衬线（默认排版） */
+    --sans: "Segoe UI Variable Text", "SF Pro Text", -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+    --display: "Segoe UI Variable Display", "SF Pro Display", -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+    --num: "Segoe UI Variable Text", "SF Pro Text", -apple-system, "Helvetica Neue", sans-serif;
+    --title-w: 350;
+    --title-track: -.015em;
+    --small-track: .01em;
 }
 
-/* ===================== 深色 ===================== */
+/* ===================== 深色 · 美术馆中性（熏黑水晶） ===================== */
 html[data-look="quiet"][data-mode="dark"] {
     color-scheme: dark;
-    --paper: #111111;
-    --paper-2: #1f1f1f;
-    --card: #1a1a1a;
-    --ink: #ededeb;
-    --ink-2: #c6c6c2;
-    --muted: #9c9c95;
-    --faint: #7f7f78;
-    --line: #2c2c2b;
-    --accent: #93a6ff;
-    --accent-text: #a8b7ff;
-    --accent-hi: #a8b7ff;
-    --accent-soft: #22263f;
-    --danger: #f08072;
+    --paper: #0e0f10; --paper-2: #161719; --card: #1a1b1d; --ink: #ededeb; --ink-2: #c0c1bf; --muted: #848584;
+    --faint: #676868; --line: #292a2a; --accent: #8fa6ff; --accent-text: #8fa6ff; --accent-hi: #8fa6ff; --accent-soft: #232736;
+    --sheet-muted: #989998; --sheet-accent: #8fa6ff; --hover-edge: #676868; --btn-hover-bg: #232426; --btn-hover-edge: #3b3b3c; --btn-press-bg: #2b2c2d;
+    --ink-rgb: 237 237 235; --tint: 26 27 29; --accent-rgb: 143 166 255; --panel-rgb: 26 27 29; --veil-rgb: 11 11 12;
+    --danger: #e8786c;
+    --danger-rgb: 232 120 108;
     --warn: #d9b26a;
-    --masthead-glass: rgba(17, 17, 17, max(var(--gl-floor-mast, 0), min(1, calc(.72 * var(--glass-k, 1)))));
-    --stack-rim: rgba(0, 0, 0, .55);
-    --art-edge: 0 0 0 1px rgba(255, 255, 255, .05);
-    --art-shadow: var(--art-edge);
-    --art-shadow-hover: var(--art-edge), 0 20px 36px -18px rgba(0, 0, 0, .85);
-    --gl-bg: rgba(38, 38, 38, max(var(--gl-floor-s, 0), min(1, calc(.62 * var(--glass-k, 1)))));
-    --gl-bg-hover: rgba(52, 52, 52, max(var(--gl-floor-sh, 0), min(1, calc(.72 * var(--glass-k, 1)))));
-    --gl-bg-panel: rgba(34, 34, 34, max(var(--gl-floor-panel, 0), min(1, calc(.84 * var(--glass-k, 1)))));
-    --gl-bg-bar: rgba(34, 34, 34, max(var(--gl-floor-bar, 0), min(1, calc(.78 * var(--glass-k, 1)))));
-    --gl-line: 0 0 0 1px rgba(0, 0, 0, .5);
-    --gl-inset: inset 0 1px 0 rgba(255, 255, 255, .09);
-    /* 深色：纯黑、更高透明度，层次才看得见 */
+    --spec: rgb(255 255 255 / .4);
+    --spec-low: rgb(255 255 255 / .1);
+    --rim-hi: rgb(255 255 255 / .52);
+    --rim-mid: rgb(255 255 255 / .18);
+    --rim-lo: rgb(255 255 255 / .03);
+    --sheen: rgb(255 255 255 / calc(.08 + .05 * var(--k)));
+    --sheen-2: rgb(255 255 255 / calc(.04 + .04 * var(--k)));
+    --gl-text-shadow: 0 1px 2px rgb(0 0 0 / .45);
+    --drop-s: 0 .5px 1px rgb(0 0 0 / .4), 0 4px 14px -4px rgb(0 0 0 / .5);
+    --drop: 0 .5px 1px rgb(0 0 0 / .4), 0 12px 34px -10px rgb(0 0 0 / .6);
+    --drop-l: 0 1px 2px rgb(0 0 0 / .4), 0 28px 70px -18px rgb(0 0 0 / .7);
+    --gl-line: 0 0 0 .5px rgb(0 0 0 / .45);
+    /* 深色顶栏压在任意作品上：保留一层轻熏黑底，导航文字才读得清 */
+    --masthead-glass: rgb(var(--tint) / min(.9, calc(var(--a2) + .2)));
     --sh-1: 0 1px 2px rgba(0, 0, 0, .4);
-    --sh-2: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 22px -10px rgba(0, 0, 0, .7);
-    --sh-3: 0 2px 6px rgba(0, 0, 0, .35), 0 26px 52px -20px rgba(0, 0, 0, .8);
-    --sh-4: 0 4px 12px rgba(0, 0, 0, .4), 0 36px 72px -24px rgba(0, 0, 0, .85);
-    --gl-drop: var(--sh-2);
-    --gl-drop-hover: 0 2px 4px rgba(0, 0, 0, .35), 0 14px 30px -12px rgba(0, 0, 0, .75);
-    --gl-drop-panel: var(--sh-3);
     --gl-press: inset 0 1px 3px rgba(0, 0, 0, .4);
-    --gl-rim: linear-gradient(150deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .06) 32%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .1));
-    --gl-fill-hover: rgba(255, 255, 255, .07);
-    --gl-sep: rgba(255, 255, 255, .07);
-    --gl-sep-strong: rgba(255, 255, 255, .14);
-    --gl-field: rgba(255, 255, 255, .05);
-    --gl-field-bg: rgba(255, 255, 255, .06);
-    --gl-field-bg-hover: rgba(255, 255, 255, .09);
-    --well: rgba(255, 255, 255, .04);
-    --well-hover: rgba(255, 255, 255, .065);
-    --well-edge: inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .03);
-    --dash: rgba(255, 255, 255, .2);
+    --gl-fill-hover: rgb(var(--ink-rgb) / .07);
+    --gl-sep: rgb(var(--ink-rgb) / .1);
+    --gl-sep-strong: rgb(var(--ink-rgb) / .18);
+    --gl-field: rgb(var(--ink-rgb) / .07);
+    --gl-field-bg: rgb(var(--ink-rgb) / .07);
+    --gl-field-bg-hover: rgb(var(--ink-rgb) / .12);
+    --stack-rim: rgba(0, 0, 0, .55);
+    --art-edge: 0 0 0 .5px rgb(255 255 255 / .06);
+    --art-shadow-hover: 0 0 0 .5px rgb(255 255 255 / .08), 0 24px 44px -18px rgb(0 0 0 / .9);
+    --well: rgb(var(--ink-rgb) / .045);
+    --well-hover: rgb(var(--ink-rgb) / .07);
+    --well-edge: inset 0 0 0 1px rgb(var(--ink-rgb) / .06), inset 0 1px 0 rgb(var(--ink-rgb) / .03);
+    --dash: rgb(var(--ink-rgb) / .2);
     --scrim: rgba(0, 0, 0, .42);
-    --panel-rgb: 28 28 28;
-    --veil-rgb: 12 12 12;
-    --panel-bg: rgb(var(--panel-rgb) / var(--glass-panel-a, .48));
-    --sheet-bg: rgb(var(--panel-rgb) / var(--glass-sheet-a, .78));
-    --sheet-muted: #a8a8a1;
-    --sheet-accent: #a8b7ff;
-    --hover-edge: #7f7f78;
-    /* 深色次按钮顶边一道 4.5% 高光：有厚度，不是平涂色块（V4） */
+    /* 深色次按钮顶边一道 4.5% 高光：有厚度，不是平涂色块 */
     --btn-lift: inset 0 1px 0 rgba(255, 255, 255, .045);
-    --btn-hover-bg: #222222;
-    --btn-hover-edge: #3a3a38;
     --btn-hover-lift: inset 0 1px 0 rgba(255, 255, 255, .06), 0 2px 6px -2px rgba(0, 0, 0, .5);
-    --btn-press-bg: #282828;
-    --sheet-shadow: var(--gl-inset), var(--gl-line), var(--sh-4);
-    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
-    --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
-    --danger-wash: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+/* ===================== 另外两套配色：只换颜色，玻璃配方沿用上面 ===================== */
+/* 温润画纸 & 暖炭：米白画纸、暖炭墨色、陶土点睛 */
+html[data-look="quiet"][data-palette="paper"] {
+    --paper: #f7f5f0; --paper-2: #eeeae2; --card: #fcfaf6; --ink: #24201b; --ink-2: #4e4b46; --muted: #6c6863;
+    --faint: #898681; --line: #e2e0db; --accent: #c4623f; --accent-text: #a15034; --accent-hi: #d08165; --accent-soft: #f2e6de;
+    --sheet-muted: #595550; --sheet-accent: #a15034; --hover-edge: #898681; --btn-hover-bg: #f2f0ec; --btn-hover-edge: #cdcac5; --btn-press-bg: #ebe9e4;
+    --ink-rgb: 36 32 27; --tint: 252 250 246; --accent-rgb: 196 98 63; --panel-rgb: 252 250 246; --veil-rgb: 238 235 230;
+}
+html[data-look="quiet"][data-palette="paper"][data-mode="dark"] {
+    --paper: #171614; --paper-2: #1f1d1a; --card: #24221f; --ink: #ece6dc; --ink-2: #c1bcb4; --muted: #8e8a84;
+    --faint: #706d68; --line: #312f2c; --accent: #db8462; --accent-text: #db8462; --accent-hi: #db8462; --accent-soft: #362820;
+    --sheet-muted: #a49f98; --sheet-accent: #db8462; --hover-edge: #706d68; --btn-hover-bg: #2d2b28; --btn-hover-edge: #42403c; --btn-press-bg: #34322e;
+    --ink-rgb: 236 230 220; --tint: 36 34 31; --accent-rgb: 219 132 98; --panel-rgb: 36 34 31; --veil-rgb: 17 17 15;
+}
+/* 冷岩灰 & 鼠尾草：偏冷的岩灰画布、墨绿墨色、鼠尾草点睛 */
+html[data-look="quiet"][data-palette="sage"] {
+    --paper: #f4f5f2; --paper-2: #e9ece6; --card: #fafbf8; --ink: #1a1f1c; --ink-2: #464a47; --muted: #666a67;
+    --faint: #858885; --line: #dee0dd; --accent: #6b8473; --accent-text: #586c5e; --accent-hi: #899d8f; --accent-soft: #e6eae5;
+    --sheet-muted: #535754; --sheet-accent: #586c5e; --hover-edge: #858885; --btn-hover-bg: #f0f1ee; --btn-hover-edge: #c8cac7; --btn-press-bg: #e8e9e6;
+    --ink-rgb: 26 31 28; --tint: 250 251 248; --accent-rgb: 107 132 115; --panel-rgb: 250 251 248; --veil-rgb: 234 235 232;
+}
+html[data-look="quiet"][data-palette="sage"][data-mode="dark"] {
+    --paper: #121513; --paper-2: #191d1a; --card: #1c201d; --ink: #e2e8e4; --ink-2: #b8beba; --muted: #848986;
+    --faint: #676c69; --line: #2b2e2c; --accent: #8faa98; --accent-text: #8faa98; --accent-hi: #8faa98; --accent-soft: #262d28;
+    --sheet-muted: #999e9b; --sheet-accent: #8faa98; --hover-edge: #676c69; --btn-hover-bg: #252926; --btn-hover-edge: #3c3f3d; --btn-press-bg: #2c302d;
+    --ink-rgb: 226 232 228; --tint: 28 32 29; --accent-rgb: 143 170 152; --panel-rgb: 28 32 29; --veil-rgb: 14 16 14;
+}
+
+/* ===================== 排版：画集编排（细衬线标题 + 几何无衬线 + 等宽数字） ===================== */
+html[data-look="quiet"][data-type="editorial"] {
+    --sans: "Avenir Next", "Avenir", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+    --display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", serif;
+    --num: "Avenir Next", "Bahnschrift", "DIN Alternate", "Segoe UI Variable Text", "Helvetica Neue", sans-serif;
+    --title-w: 400;
+    --title-track: -.02em;
+    --small-track: .02em;
 }
 
 /* ===================== 骨架 ===================== */
@@ -170,14 +205,17 @@ html[data-look="quiet"] body { background: var(--paper); }
 /* ===================== 排版（V5） ===================== */
 /* 等宽数字只给“会变的数”：计数、页码、时间、尺寸。正文和标题里的数字用比例字形，字距才匀 */
 html[data-look="quiet"] :is(.bb-count, .result-count, .scopes sup, .mast-nav sup, .mark, .sv-num, .sv-count, .sv-zoom, .x-pager, .x-stage-count,
-    .x-side-meta, .trash-times, .trash-badge, .info-files, .app-head-count, .bt-count, .pk-meta, .sg-meta, .import-list small, .set-progress p, #x-count) { font-variant-numeric: tabular-nums; }
+    .x-side-meta, .trash-times, .trash-badge, .info-files, .app-head-count, .bt-count, .pk-meta, .sg-meta, .import-list small, .set-progress p, #x-count) { font-family: var(--num); font-variant-numeric: tabular-nums lining-nums; }
 /* 说明性的小字用 --muted（对比 ≥ 4.5）；--faint 只留给占位文字、快捷键提示和不可用项 */
 html[data-look="quiet"] :is(.sg-label, .sg-meta, .sg-kind, .pk-meta, .pk-hint, .pk-section, .pk-empty, .wall-end, .fjoin, .ed-hint,
     .ed-picker .handle, .info-files dt, .info-empty, .scopes sup, .st-pending, .batch-note) { color: var(--muted); }
-/* 20px 以上的标题用 Display 光学尺寸，西文和数字更挺 */
-html[data-look="quiet"] :is(.app-head h1, .set-section h2, .x-side-author, .x-connect h2) { font-family: var(--display); }
+/* 标题（16px 及以上）用排版预设的标题字体和轻字重：现代是 Display 光学尺寸 350，画集编排是细衬线 400。全站字重不超过 500，不用大粗体 */
+html[data-look="quiet"] :is(.app-head h1, .set-section h2, .sheet h2, .ed-head h2, .sv-cap-text h2, .empty-title, .info-author, .x-side-author) { font-family: var(--display); font-weight: var(--title-w); letter-spacing: var(--title-track); }
+html[data-look="quiet"] :is(.x-connect h2, .set-subhead, .tidy h3) { font-family: var(--display); }
+/* 12px 的标签与说明稍放开字距 */
+html[data-look="quiet"] :is(.sg-label, .pk-section, .sc-group, .glass-label, .mark, .trash-badge) { letter-spacing: var(--small-track); }
 /* 导航上的数量：12px 等宽胶囊，比蓝色上标安静 */
-html[data-look="quiet"] .mast-nav sup { display: inline-block; min-width: 18px; height: 18px; margin-left: 5px; padding: 0 5px; border-radius: 999px; color: var(--ink-2); background: var(--well); box-shadow: var(--well-edge); font: 600 12px/18px var(--sans); text-align: center; vertical-align: 1px; }
+html[data-look="quiet"] .mast-nav sup { display: inline-block; min-width: 18px; height: 18px; margin-left: 5px; padding: 0 5px; border-radius: 999px; color: var(--ink-2); background: var(--well); box-shadow: var(--well-edge); font: 500 12px/18px var(--num); text-align: center; vertical-align: 1px; }
 html[data-look="quiet"] .mast-nav sup:empty { display: none; }
 html[data-look="quiet"] ::selection { color: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); }
 html[data-look="quiet"] :is(input, textarea) { caret-color: var(--accent); }
@@ -211,21 +249,42 @@ html[data-look="quiet"] .text-btn:hover:not([aria-pressed="true"]),
 html[data-look="quiet"] .text-btn[aria-expanded="true"] { color: var(--ink); background: var(--gl-fill-hover); }
 html[data-look="quiet"] .text-btn[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
 html[data-look="quiet"] .scopes button { font-size: 14px; }
-html[data-look="quiet"] .scopes button[aria-current="true"] { font-weight: 600; }
+html[data-look="quiet"] .scopes button[aria-current="true"] { font-weight: 500; }
 html[data-look="quiet"] .scopes sup { font: 400 12px var(--sans); }
-/* 只在文字和小图标上用群青，保证小字对比度 */
+/* 只在文字和小图标上用点睛色，保证小字对比度 */
 html[data-look="quiet"] :is(.link, .info-source, .ed-tag, .fchip, .pk-create, .st-success, .text-btn.has-value, .piece-author:hover, .info-author:hover, .info-tags button:hover, .sg-chip:hover, .sg-chip.is-active, .ed-tag-add:hover) { color: var(--accent-text); }
 html[data-look="quiet"] .st-duplicate { color: var(--warn); }
 
-/* 顶栏：滚动后是玻璃；向下浏览时收起，把屏幕让给作品，向上滚动或有焦点时回来 */
-html[data-look="quiet"] .masthead { background: var(--paper); transition: transform .45s var(--fx-gentle), box-shadow .25s, background-color .25s; }
-html[data-look="quiet"].fx-masthead .masthead { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
-html[data-look="quiet"].fx-masthead .masthead.is-scrolled { background: var(--masthead-glass); -webkit-backdrop-filter: blur(24px) saturate(1.08); backdrop-filter: blur(24px) saturate(1.08); box-shadow: 0 1px 0 var(--gl-sep); }
-html[data-look="quiet"] .masthead.is-tucked:not(:focus-within) { transform: translateY(-100%); box-shadow: none; }
+/*
+ * 顶栏（V2）：贴边一体化的通透玻璃。在页顶时与画布融为一体；向下滚动，玻璃随滚动浮现，底缘 28px 柔焦渐隐，
+ * 不画 1px 分隔线，也不再给搜索框套第二层玻璃框。向下浏览时收起，把屏幕让给作品，向上滚动或有焦点时回来。
+ * 玻璃画在 ::before 上而不是顶栏本身：搜索建议也是玻璃，祖先一旦带 backdrop-filter，它就取不到页面。
+ * 浮现由页面滚动直接驱动（滚动驱动动画，只动 opacity，不动模糊）；内核不认或系统要求减少动效时，玻璃常驻
+ */
+html[data-look="quiet"] .masthead,
+html[data-look="quiet"].fx-masthead .masthead,
+html[data-look="quiet"].fx-masthead .masthead.is-scrolled { isolation: isolate; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; text-shadow: var(--gl-text-shadow); transition: transform .45s var(--fx-gentle); }
+html[data-look="quiet"] .masthead::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -28px;
+    z-index: -1;
+    background: var(--masthead-glass);
+    -webkit-backdrop-filter: var(--gl-blur-l);
+    backdrop-filter: var(--gl-blur-l);
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+    pointer-events: none;
+}
+@supports (animation-timeline: scroll()) {
+    html[data-look="quiet"] .masthead::before { animation: ia-mast-glass linear both; animation-timeline: scroll(root); animation-range: 0px 32px; }
+}
+@keyframes ia-mast-glass { from { opacity: 0; } }
+html[data-look="quiet"] .masthead.is-tucked:not(:focus-within) { transform: translateY(-100%); }
 html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox { border-radius: 8px; background: var(--gl-field-bg); box-shadow: none; }
 html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox::before { content: none; }
 html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox:hover { background: var(--gl-field-bg-hover); }
-html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox:focus-within { background: var(--card); box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+html[data-look="quiet"].fx-masthead.fx-mat-glass .omnibox:focus-within { background: var(--gl-field-bg-hover); box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) {
     html[data-look="quiet"] .masthead.is-tucked:not(:focus-within) { transform: none; }
 }
@@ -235,7 +294,7 @@ html[data-look="quiet"] .piece-open { box-shadow: var(--art-shadow); }
 html[data-look="quiet"].fx-wall .piece-open { background-color: color-mix(in srgb, var(--fx-tone, var(--paper-2)) 42%, var(--paper-2)); }
 html[data-look="quiet"].fx-wall body:not(.is-selecting) .piece:hover .piece-open {
     transform: translateY(-2px);
-    box-shadow: var(--art-edge), 0 2px 4px rgba(0, 0, 0, .05), 0 18px 32px -18px color-mix(in srgb, var(--fx-tone, #1b1b1a) 88%, #000);
+    box-shadow: var(--art-edge), 0 2px 4px rgba(0, 0, 0, .06), 0 22px 40px -20px color-mix(in srgb, var(--fx-tone, #111112) 88%, #000);
 }
 html[data-look="quiet"].fx-wall .piece:hover .piece-title { color: var(--ink); }
 html[data-look="quiet"] .piece.is-selected .piece-open { background: var(--accent-soft); box-shadow: 0 0 0 2.5px var(--accent); }
@@ -246,37 +305,42 @@ html[data-look="quiet"][data-mode="dark"] .piece.is-selected .piece-check {
 }
 
 /* ===================== 玻璃 ===================== */
-/* 浮动玻璃里的次要字和链接（V1）：换成按下限核对过的颜色——次要字用 --ink-2，链接用 --sheet-accent。
-   层次靠字号和字重，不靠更浅的灰；--faint 只留给占位文字和不可用项 */
+/* 浮动玻璃里的次要字和链接（V1）：次要字用 --ink-2，链接用 --sheet-accent。
+   层次靠字号和字重，不靠更浅的灰；--faint 只留给占位文字和不可用项。玻璃上的字都带 --gl-text-shadow（深色是一层微影） */
 html[data-look="quiet"] :is(.masthead, .batchbar, .toast, .pk, .suggest, .sv-menu, .sv-top) { --muted: var(--ink-2); --accent-text: var(--sheet-accent); }
-html[data-look="quiet"].fx-wall.fx-mat-glass .mark { color: var(--ink); font: 400 12px/22px var(--sans); }
+html[data-look="quiet"] :is(.batchbar, .toast, .pk, .suggest, .sv-menu, .sv-notice, .sheet, .sv-info, .sv-editor, .x-side, .x-stage-count),
+html[data-look="quiet"].fx-wall.fx-mat-glass :is(.mark, .piece-edit) { text-shadow: var(--gl-text-shadow); }
+html[data-look="quiet"] :is(.btn-ink, .btn-danger, .bb-primary, .sv-btn-strong, .text-btn[aria-pressed="true"]) { text-shadow: none; }
+html[data-look="quiet"].fx-wall.fx-mat-glass .mark { color: var(--ink); font: 400 12px/22px var(--num); }
 html[data-look="quiet"].fx-popover.fx-mat-glass :is(.pk, .suggest, .sv-menu) { border-radius: 12px; }
-html[data-look="quiet"].fx-popover.fx-mat-glass .toast { border-radius: 8px; color: var(--ink); background: var(--gl-bg-panel); box-shadow: var(--gl-inset), var(--gl-line), var(--gl-drop-panel); }
+html[data-look="quiet"].fx-popover.fx-mat-glass .toast { border-radius: 12px; color: var(--ink); background: var(--gl-bg-bar); box-shadow: var(--gl-inset), var(--gl-line), var(--gl-drop-panel); }
 html[data-look="quiet"].fx-popover.fx-mat-glass .toast::before { background: var(--gl-rim); }
+/*
+ * 白底亮图上的角标（V2 内容自适应熏黑）：深色水晶压在高亮白底作品上会被提成一块灰，字就看不清。
+ * c-gallery.js 用作品已有的主色（缩略图 8×8 平均色）判定亮图并挂 .is-bright，只给它的玻璃角标追加熏黑底；彩图上照旧全透
+ */
+html[data-look="quiet"][data-mode="dark"] .piece.is-bright :is(.mark, .piece-edit) { background: rgb(var(--tint) / min(.92, calc(var(--a1) + .42))); }
+html[data-look="quiet"][data-mode="dark"] .piece.is-bright .piece-edit:hover { background: rgb(var(--tint) / min(.96, calc(var(--a1) + .5))); }
+html[data-look="quiet"][data-mode="dark"] .piece.is-bright:not(.is-selected) .piece-check { background-color: rgb(0 0 0 / .42); }
 
 /* ===================== 看图器 ===================== */
-/* 跟随深浅色；工具是同一配方的中性玻璃。环境光取作品主色，铺在作品背后。
+/* 跟随深浅色与配色；工具是中档水晶（返回、工具胶囊、翻页圆钮），“更多”菜单是厚档。环境光取作品主色，铺在作品背后。
    图片右键菜单（.ctx-menu）挂在 body 上，也用这一组玻璃：作品墙和看图器上看起来一样 */
 html[data-look="quiet"] :is(.viewer, .ctx-menu) {
-    --v-bg: #efefed;
+    --v-bg: rgb(var(--veil-rgb));
     --amb: 24%;
-    --gd-bg: rgba(255, 255, 255, max(var(--gd-floor, 0), min(1, calc(.64 * var(--glass-k, 1)))));
-    --gd-bg-panel: rgba(255, 255, 255, max(var(--gd-floor-panel, 0), min(1, calc(.84 * var(--glass-k, 1)))));
-    --gd-edge: inset 0 1px 0 rgba(255, 255, 255, .8), 0 0 0 1px rgba(0, 0, 0, .07);
-    --gd-drop: 0 1px 2px rgba(0, 0, 0, .07), 0 12px 28px -12px rgba(0, 0, 0, .28);
-    --gd-blur: blur(20px) saturate(1.08);
+    --gd-bg: var(--gl-bg-bar);
+    --gd-bg-panel: var(--gl-bg-panel);
+    --gd-edge: var(--gl-inset), var(--gl-line);
+    --gd-drop: var(--drop);
+    --gd-blur: var(--gl-blur-l);
     --gd-rim: var(--gl-rim);
     color: var(--ink);
 }
 html[data-look="quiet"][data-mode="dark"] :is(.viewer, .ctx-menu) {
-    --v-bg: #0c0c0c;
     --amb: 38%;
-    --gd-bg: rgba(38, 38, 38, max(var(--gd-floor, 0), min(1, calc(.58 * var(--glass-k, 1)))));
-    --gd-bg-panel: rgba(28, 28, 28, max(var(--gd-floor-panel, 0), min(1, calc(.72 * var(--glass-k, 1)))));
-    --gd-edge: inset 0 1px 0 rgba(255, 255, 255, .09), 0 0 0 1px rgba(0, 0, 0, .5);
-    --gd-drop: 0 12px 30px -10px rgba(0, 0, 0, .7);
 }
-/* 环境光只铺在作品那一块，不伸到信息栏、编辑面板底下（它们的对比度下限按“没有光晕”算）。--veil-o 是纱的进出动画 */
+/* 环境光只铺在作品那一块，不伸到信息栏、编辑面板底下。--veil-o 是纱的进出动画 */
 @property --veil-o { syntax: "<number>"; inherits: true; initial-value: 1; }
 html[data-look="quiet"] .viewer::before {
     content: "";
@@ -311,7 +375,7 @@ html[data-look="quiet"][data-mode="dark"] .sv-canvas img { box-shadow: 0 0 0 1px
 
 html[data-look="quiet"] .viewer .sv-btn:not(.sv-btn-strong),
 html[data-look="quiet"].fx-viewer.fx-mat-glass .sv-top-right .sv-btn:not(.sv-btn-strong),
-html[data-look="quiet"].fx-viewer.fx-mat-glass #sv-back { color: var(--ink-2); text-shadow: none; }
+html[data-look="quiet"].fx-viewer.fx-mat-glass #sv-back { color: var(--ink-2); text-shadow: var(--gl-text-shadow); }
 html[data-look="quiet"] .viewer .sv-btn:not(.sv-btn-strong):is(:hover, [aria-pressed="true"], [aria-expanded="true"]),
 html[data-look="quiet"] #sv-back:hover { color: var(--ink); }
 html[data-look="quiet"].fx-viewer .sv-top-right .sv-btn[aria-pressed="true"] { color: var(--ink); background: var(--gl-fill-hover); }
@@ -337,21 +401,25 @@ html[data-look="quiet"].fx-popover.fx-mat-glass .sv-menu a[aria-disabled="true"]
 html[data-look="quiet"].fx-popover.fx-mat-glass .sv-menu kbd { border-color: var(--gl-sep-strong); color: var(--muted); }
 
 /* ===================== 信息栏、编辑、对话框 ===================== */
-/* 文字面板：小字和链接用在最坏背景上核对过对比度的颜色；不透明度见文件头 */
+/*
+ * 文字面板：厚档水晶。小字用比页面上更深一档的 --sheet-muted，链接用 --sheet-accent。
+ * 信息栏和编辑面板不再贴边，而是在看图器右侧留出的那一栏里悬浮（四周 10px），18px 圆角，四层折光亮边 + 顶部高光带
+ */
 html[data-look="quiet"] :is(.sheet, .sv-editor, .sv-info) { --muted: var(--sheet-muted); --faint: var(--sheet-muted); --accent-text: var(--sheet-accent); }
-html[data-look="quiet"] .sv-info { color: var(--ink); background: var(--panel-bg); -webkit-backdrop-filter: var(--gd-blur); backdrop-filter: var(--gd-blur); box-shadow: -1px 0 0 var(--gl-sep); }
+html[data-look="quiet"] .sv-info { top: 10px; right: 10px; bottom: 10px; width: max(0px, calc(var(--info) - 10px)); border-radius: 18px; color: var(--ink); background: var(--panel-bg); -webkit-backdrop-filter: var(--gl-blur-panel); backdrop-filter: var(--gl-blur-panel); box-shadow: var(--gl-edge), var(--gl-line), var(--drop-l); }
 html[data-look="quiet"] .info-tags button { border: 0; border-radius: 8px; background: var(--gl-fill-hover); }
-html[data-look="quiet"] .sv-editor { background: var(--panel-bg); -webkit-backdrop-filter: var(--gl-blur-l); backdrop-filter: var(--gl-blur-l); box-shadow: -1px 0 0 var(--line), -24px 0 48px -12px rgba(0, 0, 0, .16); }
-html[data-look="quiet"][data-mode="dark"] .sv-editor { box-shadow: -1px 0 0 var(--line), -24px 0 48px -12px rgba(0, 0, 0, .6); }
+html[data-look="quiet"] .sv-editor { top: 10px; right: 10px; bottom: 10px; width: 410px; overflow: hidden; border-radius: 18px; background: var(--panel-bg); -webkit-backdrop-filter: var(--gl-blur-panel); backdrop-filter: var(--gl-blur-panel); box-shadow: var(--gl-edge), var(--gl-line), var(--drop-l); }
+html[data-look="quiet"] .ed-actions { border-top-color: var(--gl-sep); }
+@media (max-width: 1080px) {
+    html[data-look="quiet"] .sv-editor { width: 350px; }
+}
 html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .ed-picker, .set-field input) { border-color: transparent; border-radius: 8px; background: var(--well); box-shadow: var(--well-edge); }
 html[data-look="quiet"] .ed-picker:hover { border-color: transparent; background: var(--well-hover); }
 html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .set-field input):focus { border-color: var(--accent); background: var(--card); box-shadow: var(--focus-ring); }
 html[data-look="quiet"] :is(.ed-tag, .ed-tag-add) { border-radius: 8px; }
 html[data-look="quiet"] .ed-tag-add { border-color: var(--dash); }
 html[data-look="quiet"] .ed-dirty { border-radius: 8px; color: var(--ink-2); background: var(--well); }
-/* 看图器上的对话框背后多了一层纱，可以更透 */
-html[data-look="quiet"]:has(#viewer:not([hidden])) { --sheet-bg: rgb(var(--panel-rgb) / var(--glass-sheet-va, .7)); }
-html[data-look="quiet"] .sheet { border-radius: 16px; background: var(--sheet-bg); -webkit-backdrop-filter: var(--gl-blur-l); backdrop-filter: var(--gl-blur-l); box-shadow: var(--sheet-shadow); }
+html[data-look="quiet"] .sheet { border-radius: 18px; background: var(--sheet-bg); -webkit-backdrop-filter: var(--gl-blur-panel); backdrop-filter: var(--gl-blur-panel); box-shadow: var(--sheet-shadow); }
 html[data-look="quiet"] .sheet-backdrop { background: var(--scrim); transition: background-color .2s ease-out, display .2s allow-discrete; }
 @starting-style { html[data-look="quiet"] .sheet-backdrop { background-color: transparent; } }
 html[data-look="quiet"] .sheet-backdrop[hidden] { opacity: 1; background-color: transparent; transition-duration: .14s; }

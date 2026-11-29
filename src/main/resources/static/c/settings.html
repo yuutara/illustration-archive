@@ -175,8 +175,45 @@
 
     <section class="set-section" id="look">
         <h2>外观</h2>
+        <h3 class="set-subhead look-head" id="palette-heading">主题色系</h3>
+        <div class="look-cards" role="radiogroup" aria-labelledby="palette-heading">
+            <label class="look-card" data-swatch="neutral">
+                <input class="visually-hidden" id="palette-neutral" type="radio" name="palette" value="neutral">
+                <span class="look-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="look-name">美术馆中性</span>
+                <small>纯粹中性灰，群青点睛</small>
+            </label>
+            <label class="look-card" data-swatch="paper">
+                <input class="visually-hidden" id="palette-paper" type="radio" name="palette" value="paper">
+                <span class="look-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="look-name">画纸暖炭</span>
+                <small>温润画纸，陶土点睛</small>
+            </label>
+            <label class="look-card" data-swatch="sage">
+                <input class="visually-hidden" id="palette-sage" type="radio" name="palette" value="sage">
+                <span class="look-bar" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="look-name">岩灰鼠尾草</span>
+                <small>冷岩灰，鼠尾草点睛</small>
+            </label>
+        </div>
+        <h3 class="set-subhead look-head" id="type-heading">文字排版</h3>
+        <div class="look-cards look-types" role="radiogroup" aria-labelledby="type-heading">
+            <label class="look-card">
+                <input class="visually-hidden" id="type-modern" type="radio" name="type" value="modern">
+                <span class="look-sample look-sample-modern" aria-hidden="true">Aa 插画</span>
+                <span class="look-name">现代轻无衬线</span>
+                <small>标题与正文都是轻盈的无衬线</small>
+            </label>
+            <label class="look-card">
+                <input class="visually-hidden" id="type-editorial" type="radio" name="type" value="editorial">
+                <span class="look-sample look-sample-editorial" aria-hidden="true">Aa 插画</span>
+                <span class="look-name">画集编排</span>
+                <small>细衬线标题，像一本画集；装有思源宋体时中文最好看</small>
+            </label>
+        </div>
+        <h3 class="set-subhead look-head">玻璃透明度</h3>
         <div class="set-glass">
-            <label class="glass-label" for="glass">玻璃透明度</label>
+            <label class="glass-label visually-hidden" for="glass">玻璃透明度</label>
             <div class="glass-row">
                 <span class="glass-end">更实</span>
                 <input id="glass" type="range" min="0" max="100" step="1" aria-describedby="glass-note">
@@ -184,11 +221,12 @@
                 <button class="link" id="glass-reset" type="button">恢复默认</button>
             </div>
             <div class="glass-preview" aria-hidden="true">
-                <span class="glass-sample">搜索作品、作者、标签</span>
+                <span class="glass-sample glass-mid">搜索作品、作者、标签</span>
                 <span class="glass-sample glass-pill">3 页</span>
+                <span class="glass-sample glass-thick">信息面板</span>
             </div>
         </div>
-        <p class="set-note" id="glass-note">调整应用里所有的玻璃，以及看图器背后作品墙的模糊和浓淡。对话框、编辑面板和信息栏里的字始终看得清：背后越透，这些面板会按背景自动加厚一点。只保存在这台电脑上。</p>
+        <p class="set-note" id="glass-note">一个滑块调整应用里所有的水晶玻璃（图上的小角标、顶栏和工具条、信息栏和对话框三档一起变），以及看图器背后作品墙的模糊和浓淡。越往右越通透：深色模式下玻璃会同时压暗一点，白底作品上的字依然清楚。主题色系、文字排版和透明度都只保存在这台电脑上。</p>
         <p class="set-note" id="glass-off" hidden>Windows 的“透明效果”已关闭，所有玻璃都显示为实色，这个滑块暂时不起作用。到 Windows 设置 → 个性化 → 颜色 打开“透明效果”后即可调整。</p>
     </section>
 

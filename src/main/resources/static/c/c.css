@@ -46,7 +46,7 @@
 .close-option:hover { background: var(--well-hover); }
 .close-option:active { transform: scale(.99); transition-duration: .08s; }
 .close-option .icon { margin-top: 2px; color: var(--muted); }
-.close-option b { font: 600 14px/1.5 var(--sans); }
+.close-option b { font: 500 14px/1.5 var(--sans); }
 .close-option small { grid-column: 2; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .sheet-small .close-warning { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; color: var(--danger); background: var(--danger-wash); font-size: 13px; }
 .close-remember { display: flex; align-items: center; gap: 8px; margin-right: auto; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -150,7 +150,7 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .imp-action:empty { display: none; }
 .imp-action .link { font-size: 13px; }
 .st-uploading { color: var(--ink-2); }
-.st-unknown { color: var(--danger); font-weight: 600; }
+.st-unknown { color: var(--danger); font-weight: 500; }
 .import-list li.is-uploading .thumb { animation: c-pulse 1.1s ease-in-out infinite alternate; }
 @keyframes c-pulse { from { opacity: 1; } to { opacity: .45; } }
 .import-bar { height: 3px; margin: 14px 0 0; border-radius: 2px; background: var(--gl-fill-hover); overflow: hidden; }
@@ -201,7 +201,7 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .del-cover.is-stack::after { transform: translate(9px, -8px) rotate(8deg); opacity: .7; }
 .del-work-text { min-width: 0; }
 .sheet-small .del-work p { margin: 0; }
-.sheet-small .del-name { display: -webkit-box; overflow: hidden; color: var(--ink); font: 600 14px/1.4 var(--sans); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.sheet-small .del-name { display: -webkit-box; overflow: hidden; color: var(--ink); font: 500 14px/1.4 var(--sans); -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .sheet-small .del-meta { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .sheet-small .del-text { margin-top: 16px; color: var(--ink-2, var(--ink)); }
 .sheet-small .del-draft { margin-top: 8px; color: var(--accent-text, var(--accent)); font-size: 13px; }
@@ -224,7 +224,7 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .sv-menu #sv-delete::before { content: ""; position: absolute; top: -4px; left: 10px; right: 10px; height: 1px; background: var(--line); }
 
 /* 看图器：信息里的作者和标签可以点，回到图库只看它 */
-.info-author { margin: 0; font: 600 16px/1.4 var(--display); text-align: left; }
+.info-author { margin: 0; font: 500 16px/1.4 var(--display); text-align: left; }
 .sv-menu a[aria-disabled="true"] { pointer-events: none; }
 .sv-menu button:disabled { color: var(--faint); cursor: not-allowed; }
 /* 图片右键菜单（应用窗口，c-image-menu.js）：与看图器“更多”同一种菜单，贴着指针出现，盖过看图器 */
@@ -249,8 +249,6 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 }
 .sv-notice a { color: var(--accent-text, var(--accent)); }
 
-/* 深色：顶栏滚动后的分隔线（原型里由 themes.css 提供） */
-html[data-mode="dark"] .masthead.is-scrolled { box-shadow: 0 1px 0 var(--line); }
 .theme-toggle .icon { width: 17px; height: 17px; }
 .sheet-note { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
 .sheet-note a { color: var(--accent-text, var(--accent)); }
@@ -265,7 +263,7 @@ html[data-mode="dark"] .masthead.is-scrolled { box-shadow: 0 1px 0 var(--line); 
 .is-desktop :is(.wordmark, #legacy-link) { display: none; }
 .mast-nav a { position: relative; isolation: isolate; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 14px; text-decoration: none; white-space: nowrap; transition: color .12s, background-color .12s; }
 .mast-nav a:hover { color: var(--ink); background: var(--gl-fill-hover, var(--paper-2)); }
-.mast-nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.mast-nav a[aria-current="page"] { color: var(--ink); font-weight: 500; }
 .mast-nav a[aria-current="page"]:hover { background: none; }
 /* 当前页胶囊（D1）：一块安静的底，标出“你在这里”；跨页时它从上一页的位置滑过来（motion.css） */
 .nav-pill { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--gl-fill-hover, var(--paper-2)); box-shadow: var(--well-edge, none); pointer-events: none; }
@@ -279,7 +277,7 @@ html[data-mode="dark"] .masthead.is-scrolled { box-shadow: 0 1px 0 var(--line); 
 .piece-open { position: relative; }
 
 /* ---------------- 看图器 · AI 翻译 ---------------- */
-.ai-section h4.ai-page-title { margin: 14px 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.ai-section h4.ai-page-title { margin: 14px 0 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .ai-group + .ai-group { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--gl-sep, var(--line)); }
 .ai-group:first-of-type h4.ai-page-title { margin-top: 6px; }
 .ai-cards { display: grid; gap: 8px; }
