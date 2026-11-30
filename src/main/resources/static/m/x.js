@@ -367,8 +367,20 @@
             if (done) done();
         };
     }
+    // 结束未完成的拖动：先清掉 drag 防重入，再去掉 is-dragging、释放指针捕获
+    function cancelDrag() {
+        const g = drawer.drag;
+        if (!g) return;
+        drawer.drag = null;
+        const sheet = sheetOf();
+        sheet.classList.remove('is-dragging');
+        if (typeof sheet.releasePointerCapture === 'function') {
+            try { sheet.releasePointerCapture(g.id); } catch (ignored) { /* 指针已经松开 */ }
+        }
+    }
     function openDrawer() {
         const back = $('mx-confirm');
+        cancelDrag();
         stopGlide();
         drawer.final = false;
         drawer.closing = false;
@@ -381,6 +393,7 @@
     }
     function finishDrawer() {
         const back = $('mx-confirm');
+        cancelDrag();
         drawer.closing = false;
         back.hidden = true;
         back.style.pointerEvents = '';
@@ -396,6 +409,7 @@
     }
     // 收起：剩下的路越短、甩得越快就越快走完（160–420ms）
     function closeDrawer(velocity = 0) {
+        cancelDrag();
         drawer.closing = true;
         if (drawer.final) $('mx-confirm').style.pointerEvents = 'none';
         const remain = Math.max(0, sheetHeight() + 24 - drawer.y);
@@ -417,6 +431,7 @@
     function closeConfirm(accepted, velocity = 0, catchable = false) {
         if (!isPhoneWidth()) {
             // 宽屏：先给出答案再退场；已定案不再二次响应
+            cancelDrag();
             const resolve = confirmResolver;
             if (!resolve) return;
             confirmResolver = null;
@@ -461,7 +476,10 @@
         try { sheetEl.setPointerCapture(e.pointerId); } catch (ignored) { /* 指针已经松开 */ }
         sheetEl.classList.add('is-dragging');
     });
+    // 已定案、正在收起或已隐藏：迟到的指针事件只清理拖动，不再改位置、不再回弹或改答案
+    const drawerGone = () => drawer.final || drawer.closing || $('mx-confirm').hidden;
     sheetEl.addEventListener('pointermove', (e) => {
+        if (drawerGone()) { cancelDrag(); return; }
         const g = drawer.drag;
         if (!g || e.pointerId !== g.id) return;
         const raw = g.base + (e.clientY - g.startY);
@@ -472,6 +490,7 @@
         while (g.samples.length > 2 && t - g.samples[0].t > 100) g.samples.shift();
     });
     function releaseDrawer(e, cancelled) {
+        if (drawerGone()) { cancelDrag(); return; }
         const g = drawer.drag;
         if (!g || e.pointerId !== g.id) return;
         drawer.drag = null;

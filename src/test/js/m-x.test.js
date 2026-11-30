@@ -567,6 +567,51 @@ test("cancelling the drawer locks out confirm immediately, and a closing drag ca
     assert.deepEqual(writeUrls(), []);
 }));
 
+test("answering the drawer mid-drag ends the drag; late pointer events cannot cancel the exit or spring it back", () => withAnimations(async (animations, finish) => {
+    const app = setupWithAnswer([itemOf(1), itemOf(2), itemOf(3)]);
+    const writeUrls = () => app.requests.filter((r) => r.url === "/api/x-import/inbox/skip" || r.url === "/api/x-import/inbox/import");
+    const skips = () => app.requests.filter((r) => r.url === "/api/x-import/inbox/skip");
+    const backdrop = app.element("mx-confirm"), sheet = app.element("mx-sheet");
+    const captured = new Set(), released = [];
+    sheet.setPointerCapture = (id) => captured.add(id);
+    sheet.releasePointerCapture = (id) => { released.push(id); captured.delete(id); };
+    const springs = () => sheetAnims(animations, app).filter((a) => a.frames[1].transform === "translateY(0px)");
+    await openArchiveRestConfirm(app);
+
+    for (const [button, writes] of [["mx-confirm-cancel", 0], ["mx-confirm-ok", 1]]) {
+        if (backdrop.hidden) { app.element("mx-archive-rest").click(); await settle(); }
+        assert.equal(backdrop.hidden, false);
+        finish(sheetAnims(animations, app).at(-1));
+        released.length = 0;
+        sheet.listeners.get("pointerdown")(pointer(400));
+        sheet.listeners.get("pointermove")(pointer(430));
+        assert.match(sheet.className, /\bis-dragging\b/);
+        assert.ok(captured.has(1));
+        app.element(button).click();
+        assert.doesNotMatch(sheet.className, /\bis-dragging\b/, `${button}: drag class cleared at once`);
+        assert.deepEqual(released, [1], `${button}: pointer capture released at once`);
+        const away = sheetAnims(animations, app).at(-1);
+        assert.equal(away.frames[1].transform, "translateY(344px)");
+        const springsBefore = springs().length, transform = sheet.style.transform;
+        sheet.listeners.get("pointermove")(pointer(450));
+        sheet.listeners.get("pointerup")(pointer(450));
+        sheet.listeners.get("pointercancel")(pointer(450));
+        assert.equal(away.cancelled, false, `${button}: late pointer events do not cancel the exit`);
+        assert.equal(springs().length, springsBefore, `${button}: no spring back to the top`);
+        assert.equal(sheet.style.transform, transform, `${button}: late moves do not move the drawer`);
+        assert.equal(sheetAnims(animations, app).at(-1), away);
+        await settle();
+        assert.equal(skips().length, writes, `${button}: answered exactly once`);
+        if (!writes) assert.deepEqual(writeUrls(), [], "cancel: nothing is written");
+        finish(away);
+        await settle();
+        assert.equal(backdrop.hidden, true, `${button}: the drawer is gone after its exit`);
+        assert.equal(backdrop.style.pointerEvents, "");
+        assert.equal(skips().length, writes);
+        if (!writes) assert.deepEqual(writeUrls(), []);
+    }
+}));
+
 test("reduced motion still tracks the finger, but lands without springs and ignores flicks", () => withAnimations(async (animations) => {
     const clock = { now: 1000 };
     const app = setupMobileX({ items: [itemOf(1), itemOf(2), itemOf(3)], clock, reduced: true, answer: (url, options) => skipAnswer(app)(url, options) });
