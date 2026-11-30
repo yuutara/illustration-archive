@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { motionStub } = require("./helpers/motion");
 
-const readStatic = (...parts) => readFileSync(path.resolve(__dirname, "../../main/resources/static", ...parts), "utf8");
+const readStatic = (...parts) => readFileSync(path.resolve(__dirname, "../../main/resources/static", ...parts), "utf8").replace(/\r\n/g, "\n");
 const modelSource = readStatic("c", "c-x-model.js");
 const mobileXJs = readStatic("m", "x.js");
 const mobileXHtml = readStatic("m", "x.html");
@@ -516,6 +516,57 @@ test("a quick flick down cancels even a short pull; the button row never starts 
     assert.equal(app.requests.some((r) => r.url === "/api/x-import/inbox/skip"), false, "cancelled: nothing is sent");
 }));
 
+test("cancelling the drawer locks out confirm immediately, and a closing drag cannot confirm either", () => withAnimations(async (animations, finish) => {
+    const app = setupWithAnswer([itemOf(1), itemOf(2), itemOf(3)]);
+    const writeUrls = () => app.requests.filter((r) => r.url === "/api/x-import/inbox/skip" || r.url === "/api/x-import/inbox/import");
+    const backdrop = app.element("mx-confirm"), sheet = app.element("mx-sheet");
+
+    // 1. 点取消按钮后，退场动画期间再点确认按钮不得提交，且抽屉不可再抓回
+    await openArchiveRestConfirm(app);
+    finish(sheetAnims(animations, app).at(-1));
+    app.element("mx-confirm-cancel").click();
+    assert.equal(backdrop.style.pointerEvents, "none", "explicit cancel locks interactions at once");
+    const cancelAway = sheetAnims(animations, app).at(-1);
+    app.element("mx-confirm-ok").click();
+    sheet.listeners.get("pointerdown")(pointer(500));
+    assert.equal(cancelAway.cancelled, false, "explicit cancel cannot be caught back");
+    await settle();
+    assert.deepEqual(writeUrls(), [], "clicking OK after Cancel submits nothing");
+    finish(cancelAway);
+    assert.equal(backdrop.hidden, true);
+
+    // 2. 点遮罩取消后，退场期间点确认同样不得提交
+    app.element("mx-archive-rest").click();
+    await settle();
+    assert.equal(backdrop.hidden, false);
+    finish(sheetAnims(animations, app).at(-1));
+    backdrop.listeners.get("click")({ target: backdrop });
+    assert.equal(backdrop.style.pointerEvents, "none");
+    const backdropAway = sheetAnims(animations, app).at(-1);
+    app.element("mx-confirm-ok").click();
+    await settle();
+    assert.deepEqual(writeUrls(), [], "clicking OK after backdrop cancel submits nothing");
+    finish(backdropAway);
+    assert.equal(backdrop.hidden, true);
+
+    // 3. 下滑触发收起时，未抓回前直接点确认也不得提交
+    app.element("mx-archive-rest").click();
+    await settle();
+    assert.equal(backdrop.hidden, false);
+    finish(sheetAnims(animations, app).at(-1));
+    sheet.listeners.get("pointerdown")(pointer(400));
+    sheet.listeners.get("pointermove")(pointer(550));
+    sheet.listeners.get("pointerup")(pointer(550));
+    const dragAway = sheetAnims(animations, app).at(-1);
+    app.element("mx-confirm-ok").click();
+    await settle();
+    assert.deepEqual(writeUrls(), [], "tapping OK mid-dismiss without catching submits nothing");
+    finish(dragAway);
+    await settle();
+    assert.equal(backdrop.hidden, true);
+    assert.deepEqual(writeUrls(), []);
+}));
+
 test("reduced motion still tracks the finger, but lands without springs and ignores flicks", () => withAnimations(async (animations) => {
     const clock = { now: 1000 };
     const app = setupMobileX({ items: [itemOf(1), itemOf(2), itemOf(3)], clock, reduced: true, answer: (url, options) => skipAnswer(app)(url, options) });
@@ -573,6 +624,37 @@ test("the undo toast can be swiped down or right; its countdown pauses while hel
     bar.children.find((c) => c.tag === "button").click();
     await settle();
     assert.equal(app.requests.length, before, "a swiped-away toast takes its undo with it");
+}));
+
+test("replacing the mobile toast mid-swipe cancels the stale exit so the new undo stays visible and clickable", () => withAnimations(async (animations, finish) => {
+    const app = setupWithAnswer([itemOf(1), itemOf(2), itemOf(3)]);
+    const bar = await skippedWithUndo(app);
+    bar.listeners.get("pointerdown")(pointer(700));
+    bar.listeners.get("pointermove")(pointer(760));
+    bar.listeners.get("pointerup")(pointer(760));
+    const away = animations.filter((a) => a.el === bar).at(-1);
+    const staleFinish = away.onfinish;
+    assert.equal(bar.style.pointerEvents, "none");
+
+    // 第一条撤销提示还在滑走时，再跳过下一条弹出新的撤销提示
+    app.gridCards()[0].querySelector(".mx-check").click();
+    app.element("mx-skip").click();
+    await settle();
+    assert.equal(away.cancelled, true, "old swipe animation is cancelled");
+    assert.equal(bar.hidden, false);
+    assert.equal(bar.style.pointerEvents, "", "new toast is clickable again");
+
+    // 即使旧退场回调晚到，也不得把新的撤销条藏掉
+    if (staleFinish) staleFinish.call(away);
+    finish(away);
+    assert.equal(bar.hidden, false, "new undo toast stays visible");
+    const undoBtn = bar.children.find((c) => c.tag === "button");
+    assert.ok(undoBtn, "new undo button is still present");
+    undoBtn.click();
+    await settle();
+    const unskip = app.requests.find((r) => r.url === "/api/x-import/inbox/unskip");
+    assert.ok(unskip, "clicking the new undo button still restores the second skipped item");
+    assert.deepEqual(unskip.body, { itemIds: [2], skipToken: "tok9" });
 }));
 
 test("pulling the toast up only rubber-bands; tapping its button never starts a drag", () => withAnimations(async () => {

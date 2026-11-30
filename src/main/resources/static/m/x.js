@@ -159,14 +159,29 @@
     // 提示条：从下方升起；已经在显示时换文字，只让新内容轻轻浮上来，不重新弹一次
     const TOAST_IN = [{ opacity: 0, transform: 'translateY(14px) scale(.96)' }, { opacity: 1, transform: 'none' }];
     const TOAST_OUT = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px) scale(.98)' }];
-    const hideToast = () => leave($('mx-toast'), [[$('mx-toast'), TOAST_OUT]], 160);
 
     /*
      * 可划走的提示条（和桌面 CMotion.toast 同一套手感）：手指按住 1:1 向下或向右拖，反方向是越拉越费力的橡皮筋；
      * 拖动期间暂停自动消失和 10 秒撤销倒计时线；拖够 45px 或甩得够快就滑走（撤销随之失效），否则弹回、接着倒计时。
      * 减少动效时仍然跟手，只是松手不再滑走 / 弹回的过程，直接到位，也不看甩动速度
      */
-    const toastClock = { deadline: 0, remaining: 0, drag: null };
+    const toastClock = { deadline: 0, remaining: 0, drag: null, anim: null, swiping: false, gen: 0 };
+    function stopToastAnim(bar) {
+        if (toastClock.anim) {
+            const anim = toastClock.anim;
+            toastClock.anim = null;
+            anim.onfinish = null;
+            if (typeof anim.cancel === 'function') anim.cancel();
+        }
+        toastClock.swiping = false;
+        bar.style.pointerEvents = '';
+    }
+    const hideToast = () => {
+        const bar = $('mx-toast');
+        toastClock.gen++;
+        stopToastAnim(bar);
+        leave(bar, [[bar, TOAST_OUT]], 160);
+    };
     function expireToast() {
         state.undo = null;
         hideToast();
@@ -196,19 +211,33 @@
     function swipeToast(bar, axis, from) {
         clearTimeout(state.undoTimer);
         state.undo = null;
+        const gen = ++toastClock.gen;
+        stopToastAnim(bar);
         const done = () => { bar.hidden = true; clearToastDrag(bar); };
         if (!canAnimate(bar) || reduceMotion()) { done(); return; }
         const far = axis === 'x' ? `translateX(${(bar.offsetWidth || 320) + 40}px)` : `translateY(${(bar.offsetHeight || 44) + 60}px)`;
+        toastClock.swiping = true;
         bar.style.pointerEvents = 'none';
-        bar.animate([from, { transform: far, opacity: 0 }], { duration: 200, easing: EASE_EXIT, fill: 'forwards' }).onfinish = function () {
+        const anim = bar.animate([from, { transform: far, opacity: 0 }], { duration: 200, easing: EASE_EXIT, fill: 'forwards' });
+        toastClock.anim = anim;
+        anim.onfinish = () => {
+            if (toastClock.gen !== gen || toastClock.anim !== anim) return;
+            toastClock.anim = null;
+            toastClock.swiping = false;
             bar.style.pointerEvents = '';
             done();
-            this.cancel();
+            if (typeof anim.cancel === 'function') anim.cancel();
         };
     }
     function snapToast(bar, from) {
+        stopToastAnim(bar);
         clearToastDrag(bar);
-        if (canAnimate(bar) && !reduceMotion()) bar.animate([from, { transform: 'none', opacity: 1 }], { duration: 450, easing: EASE_POP });
+        if (canAnimate(bar) && !reduceMotion()) {
+            const gen = toastClock.gen;
+            const anim = bar.animate([from, { transform: 'none', opacity: 1 }], { duration: 450, easing: EASE_POP });
+            toastClock.anim = anim;
+            anim.onfinish = () => { if (toastClock.gen === gen && toastClock.anim === anim) toastClock.anim = null; };
+        }
         resumeToast();
     }
 
@@ -216,13 +245,16 @@
         clearTimeout(state.undoTimer);
         state.undo = undo || null;
         const bar = $('mx-toast');
+        toastClock.gen++;
+        const wasSwiping = toastClock.swiping;
+        stopToastAnim(bar);
         toastClock.drag = null;
         clearToastDrag(bar);
         if (!text) {
             hideToast();
             return;
         }
-        const replacing = !bar.hidden && !leaving.has(bar);
+        const replacing = !bar.hidden && !leaving.has(bar) && !wasSwiping;
         bar.replaceChildren();
         bar.appendChild(el('span', null, text));
         bar.classList.toggle('has-timer', !!undo);
@@ -243,7 +275,8 @@
 
     const toastBar = $('mx-toast');
     toastBar.addEventListener('pointerdown', (e) => {
-        if (e.button > 0 || toastBar.hidden || leaving.has(toastBar) || (e.target.closest && e.target.closest('button'))) return;
+        if (e.button > 0 || toastBar.hidden || leaving.has(toastBar) || toastClock.swiping || (e.target.closest && e.target.closest('button'))) return;
+        stopToastAnim(toastBar);
         toastClock.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: now(), axis: null, d: 0 };
         try { toastBar.setPointerCapture(e.pointerId); } catch (ignored) { /* 指针已经松开 */ }
         pauseToast();
@@ -281,7 +314,7 @@
      *   不写透明度——抽屉就在遮罩里面，改透明度会把抽屉一起淡掉）；往上超出时套橡皮筋 rubberband(over, 高度, 0.55)；
      *   松手时下拉超过抽屉高度的 38%，或者往下甩得够快，就滑走取消，否则弹回。收起途中可以再次抓住，拉回来接着选。
      *   按钮区标了 data-no-drag，点按钮不会变成拖动。
-     * 点“确认”立刻给出答案、请求不等动画，抽屉随后滑走、不能再抓；取消（按钮、点遮罩、下滑）要等抽屉真正收起才算数。
+     * 点“确认”或“取消”（按钮、点遮罩）立刻给出答案并锁死交互，抽屉随后滑走、不能再抓；下滑 / 快甩收起时允许中途抓回，但滑走期间禁止确认，彻底滑走后定案为取消。
      * 减少动效时照样跟手，但松手直接到位：没有回弹、不看甩动速度
      */
     const isPhoneWidth = () => !(window.matchMedia && window.matchMedia('(min-width: 720px)').matches);
@@ -302,7 +335,10 @@
         $('mx-confirm').style.backgroundColor = dimColor(dim);
     }
     function stopGlide() {
-        if (drawer.anim) drawer.anim.cancel();
+        if (drawer.anim) {
+            drawer.anim.onfinish = null;
+            drawer.anim.cancel();
+        }
         if (drawer.fade) drawer.fade.cancel();
         drawer.anim = drawer.fade = null;
     }
@@ -320,17 +356,20 @@
         paintDrawer(y, dim);
         const sheet = sheetOf();
         if (!ms || !canAnimate(sheet) || reduceMotion()) { if (done) done(); return; }
-        drawer.anim = sheet.animate([{ transform: `translateY(${from.y}px)` }, { transform: `translateY(${y}px)` }], { duration: ms, easing });
+        const anim = sheet.animate([{ transform: `translateY(${from.y}px)` }, { transform: `translateY(${y}px)` }], { duration: ms, easing });
+        drawer.anim = anim;
         drawer.fade = canAnimate($('mx-confirm'))
             ? $('mx-confirm').animate([{ backgroundColor: dimColor(from.dim) }, { backgroundColor: dimColor(dim) }], { duration: ms, easing })
             : null;
-        drawer.anim.onfinish = () => {
+        anim.onfinish = () => {
+            if (drawer.anim !== anim) return;
             drawer.anim = drawer.fade = null;
             if (done) done();
         };
     }
     function openDrawer() {
         const back = $('mx-confirm');
+        stopGlide();
         drawer.final = false;
         drawer.closing = false;
         back.style.pointerEvents = '';
@@ -375,24 +414,38 @@
         return new Promise((resolve) => { confirmResolver = resolve; });
     }
 
-    function closeConfirm(accepted, velocity = 0) {
+    function closeConfirm(accepted, velocity = 0, catchable = false) {
         if (!isPhoneWidth()) {
-            // 宽屏：先给出答案再退场
+            // 宽屏：先给出答案再退场；已定案不再二次响应
             const resolve = confirmResolver;
+            if (!resolve) return;
             confirmResolver = null;
-            if (resolve) resolve(accepted);
+            resolve(accepted);
             leave($('mx-confirm'), [[$('mx-confirm'), FADE_OUT], [sheetOf(), SHEET_SHRINK]], 180);
             return;
         }
+        if (drawer.final) return;
         if (accepted) {
-            // 确认：立刻给出答案，请求不等动画；抽屉随后滑走，途中不能再抓
+            // 确认：只有在未进入关闭流程时才生效；立刻给出答案，请求不等动画，抽屉随后滑走且不能再抓
+            if (drawer.closing) return;
             const resolve = confirmResolver;
             confirmResolver = null;
             drawer.final = true;
             if (resolve) resolve(true);
-        } else if (drawer.closing) {
+            closeDrawer(velocity);
             return;
         }
+        if (!catchable) {
+            // 显式取消（点取消按钮或遮罩）：立刻定案为取消并锁死交互，防止退场途中仍能点击确认提交
+            const resolve = confirmResolver;
+            confirmResolver = null;
+            drawer.final = true;
+            if (resolve) resolve(false);
+            closeDrawer(velocity);
+            return;
+        }
+        if (drawer.closing) return;
+        // 下滑 / 快甩关闭：允许中途抓回打断，真正滑走后由 finishDrawer 定案为取消；滑走期间仍禁止确认
         closeDrawer(velocity);
     }
 
@@ -429,7 +482,7 @@
         const reduced = reduceMotion();
         const far = g.raw > sheetHeight() * 0.38 && velocity > -0.1;
         const flung = !reduced && velocity > 0.45 && g.raw > 0;
-        if (!cancelled && (far || flung)) closeConfirm(false, Math.max(velocity, 0));
+        if (!cancelled && (far || flung)) closeConfirm(false, Math.max(velocity, 0), true);
         else glide(0, 1, reduced ? 0 : 560, EASE_BOUNCE);
     }
     sheetEl.addEventListener('pointerup', (e) => releaseDrawer(e, false));

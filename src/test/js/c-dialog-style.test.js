@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
-const read = (name) => readFileSync(path.join(dir, name), "utf8");
+const read = (name) => readFileSync(path.join(dir, name), "utf8").replace(/\r\n/g, "\n");
 
 const theme = read("theme-quiet.css");
 const block = (selector) => {

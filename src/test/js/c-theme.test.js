@@ -12,14 +12,16 @@ function theme({ transitions = false, reduced = false, saved = null, glass = nul
     const root = { dataset: {}, classes, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) }, style: { setProperty: (name, value) => { style[name] = value; } } };
     const pending = [];
     const finishes = [];
+    const aborts = [];
     const calls = [];
     const stored = {};
     const document = { documentElement: root };
     if (transitions) document.startViewTransition = (change) => {
         pending.push(change);
-        let finish;
-        const finished = new Promise((resolve) => { finish = resolve; });
+        let finish, abort;
+        const finished = new Promise((resolve, reject) => { finish = resolve; abort = reject; });
         finishes.push(finish);
+        aborts.push(abort);
         return { finished };
     };
     const window = { iaDesktop: (action, value) => calls.push([action, value]), innerWidth: 1200, innerHeight: 800 };
@@ -30,7 +32,7 @@ function theme({ transitions = false, reduced = false, saved = null, glass = nul
         matchMedia: (query) => (query.includes("reduced-transparency") ? transparency : { matches: query.includes("reduced-motion") ? reduced : false }),
         localStorage: { getItem: (key) => saves[key] ?? null, setItem: (key, value) => { stored[key] = value; } }
     });
-    return { root, style, pending, finishes, calls, stored, transparency, CTheme: window.CTheme };
+    return { root, style, pending, finishes, aborts, calls, stored, transparency, CTheme: window.CTheme };
 }
 
 test("the saved mode applies right away, before the first paint", () => {
@@ -238,6 +240,35 @@ test("picking a palette reveals it in a circle from the card, and saves it", asy
     assert.equal(pending.length, 1, "the same or an unknown palette does nothing");
 });
 
+test("rapid palette/theme switches keep the active reveal class until the latest transition finishes", async () => {
+    const { root, pending, finishes, aborts, CTheme } = theme({ transitions: true });
+    const cardA = { getBoundingClientRect: () => ({ left: 100, top: 200, width: 120, height: 60 }) };
+    const cardB = { getBoundingClientRect: () => ({ left: 260, top: 200, width: 120, height: 60 }) };
+    CTheme.setPalette("paper", cardA);
+    CTheme.setPalette("sage", cardB);
+    assert.equal(pending.length, 2);
+    assert.ok(root.classes.has("ia-theme-vt"));
+    // 旧过渡先被浏览器中止 / 结束时，不能提前删掉新过渡还在用的圆扩类
+    aborts[0](new Error("AbortError"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(root.classes.has("ia-theme-vt"), true, "the newer transition still owns the reveal class");
+    pending[1]();
+    assert.equal(root.dataset.palette, "sage");
+    finishes[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(root.classes.has("ia-theme-vt"), false, "cleared only after the latest transition settles");
+
+    // 如果后一次切换没有起跳点，也立刻清掉上一次遗留的类
+    CTheme.set("dark", cardA);
+    assert.equal(root.classes.has("ia-theme-vt"), true);
+    CTheme.setType("editorial");
+    assert.equal(root.classes.has("ia-theme-vt"), false);
+    finishes[2]();
+    finishes[3]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(root.classes.has("ia-theme-vt"), false);
+});
+
 test("picking a type switches the fonts and saves it; without view transitions it changes at once", () => {
     const { root, stored, CTheme } = theme();
     CTheme.setType("editorial");
@@ -251,7 +282,7 @@ test("picking a type switches the fonts and saves it; without view transitions i
 /* ---------- 样式表：三套配色 × 浅 / 深，三档玻璃 ---------- */
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
-const quiet = readFileSync(path.join(dir, "theme-quiet.css"), "utf8");
+const quiet = readFileSync(path.join(dir, "theme-quiet.css"), "utf8").replace(/\r\n/g, "\n");
 const blockOf = (selector) => {
     const i = quiet.indexOf(selector + " {");
     assert.notEqual(i, -1, selector);

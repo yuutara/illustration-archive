@@ -346,6 +346,35 @@ test("toast: hovering pauses it, and a new message replaces the old without firi
     assert.equal(first, 0);
 });
 
+test("toast: replacing a toast mid-swipe cancels the old exit and never hides or dismisses the new toast", () => {
+    const w = makeWorld();
+    const t = w.el("div");
+    let oldHide = 0, newHide = 0;
+    w.M.toast(t, "第一条", 2400, () => { oldHide++; });
+    t.dispatch("pointerdown", { clientX: 100, clientY: 100 });
+    t.dispatch("pointermove", { clientX: 100, clientY: 160 });
+    t.dispatch("pointerup", { clientX: 100, clientY: 160 });
+    const fly = w.animations.at(-1);
+    const staleFinish = fly.onfinish;
+    assert.equal(t.style.pointerEvents, "none", "swiping-out toast stops taking pointer input");
+    // 旧提示条尚未退完时来了新提示条（例如新的撤销提示）
+    w.M.toast(t, "第二条", 2400, () => { newHide++; });
+    assert.equal(fly.cancelled, true, "the stale swipe animation is cancelled");
+    assert.equal(t.hidden, false);
+    assert.equal(t.textContent, "第二条");
+    assert.equal(t.style.pointerEvents, "", "the new toast is interactive again");
+    // 即使旧动画已排队回调晚到，也不得隐藏新提示条或触发它的 onHide
+    if (staleFinish) staleFinish.call(fly);
+    fly.finish();
+    assert.equal(t.hidden, false);
+    assert.equal(t.textContent, "第二条");
+    assert.equal(oldHide, 0);
+    assert.equal(newHide, 0);
+    w.advance(2500);
+    assert.equal(t.hidden, true);
+    assert.equal(newHide, 1, "the new toast closes only on its own timer");
+});
+
 /* ---------------- 非对称长按确认 ---------------- */
 
 test("hold: fills linearly only while held, confirms once at 1.2 s, and lets go fast", () => {
@@ -394,4 +423,28 @@ test("hold: Space or Enter held on the keyboard works the same, and the default 
     disabled.dispatch("pointerdown");
     w.advance(1300);
     assert.equal(done, 1, "a disabled button cannot be held");
+});
+
+test("hold: a fresh press during release decay resets progress to zero and never accumulates two short presses", () => {
+    const w = makeWorld();
+    const btn = w.el("button");
+    let done = 0;
+    w.M.hold(btn, () => { done++; });
+    // 第一次短按 900ms 后松手，仅隔 20ms（200ms 退回动画尚留有超过一半余量）再按 600ms
+    btn.dispatch("pointerdown");
+    w.advance(900);
+    btn.dispatch("pointerup");
+    w.advance(20);
+    assert.ok(Number(btn.style["--hold"]) > 0.4, "residual progress is still decaying before the second press");
+    btn.dispatch("pointerdown");
+    assert.equal(btn.style["--hold"], "0.0000", "a new press starts cleanly from zero");
+    w.advance(600);
+    assert.equal(done, 0, "two short presses must never sum up to trigger a destructive action");
+    assert.ok(Number(btn.style["--hold"]) < 0.6, "second press fills linearly from zero");
+    btn.dispatch("pointerup");
+    // 连续按满 1.2s 仍然正常确认
+    w.advance(20);
+    btn.dispatch("pointerdown");
+    w.advance(1250);
+    assert.equal(done, 1);
 });

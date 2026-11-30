@@ -224,7 +224,7 @@ test("while thinking, a shimmering status line walks through the stages on the l
 });
 
 test("the thinking styles: monochrome shimmer through the text, cross-blur cards, and calm under reduced motion", () => {
-    const css = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/c.css"), "utf8");
+    const css = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/c.css"), "utf8").replace(/\r\n/g, "\n");
     assert.match(css, /\.ai-line > span \{[^}]*color: transparent;[^}]*background-clip: text;[^}]*animation: ai-shimmer/);
     assert.match(css, /@keyframes ai-card-in \{ from \{ opacity: 0; filter: blur\(6px\); transform: translateY\(8px\); \} \}/);
     assert.match(css, /animation-delay: calc\(60ms \+ var\(--i, 0\) \* 85ms\)/);

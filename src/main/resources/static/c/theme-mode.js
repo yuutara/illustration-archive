@@ -116,8 +116,10 @@
      * 系统要求减少动效时退回 120ms 的普通淡入淡出（ia-theme-fade）。两种都会在过渡期间收起顶栏与导航胶囊的
      * view-transition-name，整页作为一张快照切换，不和跨页导航的胶囊滑动（D1）互相打架。没有 from 时是默认的交叉淡入。
      */
+    let transitionSeq = 0;
     function transition(change, from) {
         if (!document.startViewTransition) { change(); return; }
+        const seq = ++transitionSeq;
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
         const cls = reduced ? 'ia-theme-fade' : 'ia-theme-vt';
         const r = !reduced && from && typeof from.getBoundingClientRect === 'function' ? from.getBoundingClientRect() : null;
@@ -128,12 +130,14 @@
             root.style.setProperty('--vt-y', y + 'px');
             root.style.setProperty('--vt-r', Math.ceil(Math.hypot(Math.max(x, w - x), Math.max(y, h - y))) + 'px');
         }
+        if (root.classList) root.classList.remove('ia-theme-vt', 'ia-theme-fade');
         const marked = (reduced || (r && r.width)) && root.classList;
         if (marked) root.classList.add(cls);
         const t = document.startViewTransition(change);
         // 连点时上一段过渡会被跳过，它的 ready 会以 AbortError 落空：吞掉，换配色本身照样完成
         if (t && t.ready) t.ready.catch(() => {});
-        const done = () => { if (marked) root.classList.remove(cls); };
+        // 只有仍是当前最新一次过渡时才移除样式类，避免旧过渡的回调提前清掉新过渡的圆扩动画
+        const done = () => { if (transitionSeq === seq && marked) root.classList.remove(cls); };
         if (t && t.finished) t.finished.then(done, done);
         else done();
     }
@@ -438,9 +442,21 @@
     const rubber = (over, dim = 120, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
 
     function bindToast(el) {
-        const t = { timer: 0, remaining: 0, since: 0, hover: false, drag: null };
+        const t = { timer: 0, remaining: 0, since: 0, hover: false, drag: null, anim: null, swiping: false, gen: 0 };
         const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        t.stopAnim = () => {
+            if (t.anim) {
+                const anim = t.anim;
+                t.anim = null;
+                anim.onfinish = null;
+                if (typeof anim.cancel === 'function') anim.cancel();
+            }
+            t.swiping = false;
+            el.style.pointerEvents = '';
+        };
         t.close = () => {
+            t.gen++;
+            t.stopAnim();
             clearTimeout(t.timer);
             t.timer = 0;
             el.hidden = true;
@@ -465,12 +481,13 @@
             t.since = now();
             t.timer = setTimeout(t.close, t.remaining);
         };
-        t.clear = () => { el.style.translate = ''; el.style.opacity = ''; el.style.transition = ''; };
+        t.clear = () => { el.style.translate = ''; el.style.opacity = ''; el.style.transition = ''; el.style.pointerEvents = ''; };
         if (typeof el.addEventListener !== 'function') return t;
         el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; t.hover = true; t.pause(); });
         el.addEventListener('pointerleave', () => { t.hover = false; t.resume(); });
         el.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0 || (e.target.closest && e.target.closest('button, a'))) return;
+            if (e.button !== 0 || el.hidden || t.swiping || (e.target.closest && e.target.closest('button, a'))) return;
+            t.stopAnim();
             t.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: now(), axis: null, d: 0 };
             try { el.setPointerCapture(e.pointerId); } catch (err) { /* 指针已经松开 */ }
             t.pause();
@@ -499,12 +516,30 @@
                 const far = g.axis === 'x' ? `${el.offsetWidth + 40}px 0` : `0 ${el.offsetHeight + 60}px`;
                 const done = () => { t.close(); t.clear(); };
                 if (!live(el)) { done(); return; }
-                el.animate([from, { translate: far, opacity: 0 }], { duration: 220, easing: OUT, fill: 'forwards' }).onfinish = function () { done(); this.cancel(); };
+                const gen = t.gen;
+                t.swiping = true;
+                el.style.pointerEvents = 'none';
+                const anim = el.animate([from, { translate: far, opacity: 0 }], { duration: 220, easing: OUT, fill: 'forwards' });
+                t.anim = anim;
+                anim.onfinish = () => {
+                    if (t.gen !== gen || t.anim !== anim) return;
+                    t.anim = null;
+                    t.swiping = false;
+                    done();
+                    if (typeof anim.cancel === 'function') anim.cancel();
+                };
                 return;
             }
             const settle = () => { t.clear(); t.resume(); };
             if (!live(el) || !g.axis) { settle(); return; }
-            el.animate([from, { translate: '0 0', opacity: 1 }], { duration: 450, easing: BOUNCY }).onfinish = settle;
+            const gen = t.gen;
+            const anim = el.animate([from, { translate: '0 0', opacity: 1 }], { duration: 450, easing: BOUNCY });
+            t.anim = anim;
+            anim.onfinish = () => {
+                if (t.gen !== gen || t.anim !== anim) return;
+                t.anim = null;
+                settle();
+            };
             el.style.translate = '0 0';
             el.style.opacity = '1';
         };
@@ -516,6 +551,8 @@
     // onHide：这一条提示消失时（到时、被划走）调用一次；被下一条顶替时不调用
     function toast(el, text, ms, onHide = null) {
         const t = el._toast || (el._toast = bindToast(el));
+        t.gen++;
+        t.stopAnim();
         t.drag = null;
         t.clear();
         t.onHide = onHide;
@@ -532,7 +569,7 @@
         const stop = () => { cancelAnimationFrame(frame); frame = 0; };
         // 蓄力是匀速的（linear）：进度条就是“还要按多久”
         const fill = (time) => {
-            progress = Math.min(1, progress + (time - last) / ms);
+            progress = Math.min(1, progress + Math.max(0, time - last) / ms);
             last = time;
             paint();
             if (progress < 1) { frame = requestAnimationFrame(fill); return; }
@@ -547,6 +584,9 @@
             pressing = true;
             btn.classList.add('is-holding');
             stop();
+            // 每次重新按下必须从 0 重新蓄满，不能继承上一次松手尚未退完的余量
+            progress = 0;
+            paint();
             last = performance.now();
             frame = requestAnimationFrame(fill);
         };
@@ -559,7 +599,7 @@
             if (!live(btn)) { progress = 0; paint(); return; }
             const from = progress, t0 = performance.now();
             const back = (time) => {
-                const x = Math.min(1, (time - t0) / 200);
+                const x = Math.min(1, Math.max(0, (time - t0) / 200));
                 progress = from * Math.pow(1 - x, 3);
                 paint();
                 frame = x < 1 ? requestAnimationFrame(back) : 0;
