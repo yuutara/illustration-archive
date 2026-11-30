@@ -77,17 +77,18 @@ const IDS = [
     "trash-grid", "trash-pager", "trash-prev", "trash-next", "trash-page",
     "trash-bar", "trash-selected", "trash-clear-btn", "trash-restore-btn", "trash-purge-btn",
     "trash-confirm", "trash-confirm-title", "trash-confirm-text", "trash-confirm-error",
-    "trash-confirm-cancel", "trash-confirm-ok", "toast"
+    "trash-confirm-cancel", "trash-confirm-ok", "toast", "theme-toggle"
 ];
 
 const settle = () => new Promise((r) => setTimeout(r, 0)).then(() => new Promise((r) => setTimeout(r, 0)));
 
-function setup({ desktop = true, handler } = {}) {
+function setup({ desktop = true, handler, mode = "light" } = {}) {
     const document = { activeElement: null, listeners: new Map() };
     const make = (tag, id) => { const n = new Node(tag, id); n.ownerDocument = document; return n; };
     const ids = Object.fromEntries(IDS.map((id) => [id, make("div", id)]));
     ids["trash-confirm"].hidden = true;
     ids["trash-bar"].hidden = true;
+    ids["theme-toggle"].appendChild(make("use", null));
     document.getElementById = (id) => ids[id];
     document.createElement = (tag) => make(tag, null);
     document.createDocumentFragment = () => make("#fragment", null);
@@ -95,9 +96,11 @@ function setup({ desktop = true, handler } = {}) {
 
     const calls = [];
     let refreshedTrash = 0;
+    const themeSets = [];
     const window = {
         UiCapabilities: { desktop },
         AppShell: { refreshTrash: () => { refreshedTrash++; } },
+        CTheme: { get: () => mode, set: (next, from) => { mode = next; themeSets.push([next, from]); } },
         addEventListener() {},
         CMotion: motionStub({ timer: () => 1, clear() { } })
     };
@@ -112,13 +115,29 @@ function setup({ desktop = true, handler } = {}) {
     };
     vm.createContext(context);
     vm.runInContext(trashSource, context);
-    return { ids, calls, window, document, motion: window.CMotion, refreshedTrash: () => refreshedTrash };
+    return { ids, calls, window, document, motion: window.CMotion, refreshedTrash: () => refreshedTrash, themeSets };
 }
 
 test("trash.html stays wired cleanly for desktop navigation", () => {
     assert.match(trashHtml, /href="\/c\/trash\.html" aria-current="page"/);
     assert.match(trashHtml, /src="c-trash\.js" defer/);
     assert.match(trashHtml, /role="alertdialog"/);
+});
+
+test("the theme button toggles light / dark and keeps its icon and pressed state in sync", () => {
+    assert.match(trashHtml, /id="theme-toggle"[^>]*>\s*<svg class="icon" aria-hidden="true"><use href="#i-moon"\/>/);
+    assert.match(trashHtml, /<symbol id="i-sun"/);
+
+    const env = setup({ mode: "dark", handler: () => ({ ok: true, json: async () => ({ items: [], totalItems: 0, totalPages: 0 }) }) });
+    const button = env.ids["theme-toggle"], icon = button.querySelector("use");
+    assert.equal(button.getAttribute("aria-pressed"), "true", "a saved dark theme shows as pressed on load");
+    assert.equal(icon.getAttribute("href"), "#i-sun");
+
+    button.click();
+    assert.deepEqual(env.themeSets, [["light", button]], "switches from the button so the reveal starts there");
+    assert.equal(button.getAttribute("aria-pressed"), "false");
+    assert.equal(icon.getAttribute("href"), "#i-moon");
+    assert.equal(button.title, "切换到深色");
 });
 
 test("server mode shows desktop-only notice without calling /api/trash", async () => {

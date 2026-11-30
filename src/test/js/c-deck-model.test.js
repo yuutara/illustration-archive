@@ -197,6 +197,14 @@ test("at rest the pose matches the page's hover position, so settling does not n
     assert.match(hover, /\[data-depth="2"\] \{ transform: translate\(-3px, -3px\) rotate\(-1\.8deg\); \}/);
 });
 
+test("a selected stack tucks its back pages behind the card, so they stay inside the selection ring", () => {
+    const css = read("fx.css");
+    const rule = css.match(/\.fx-stack \.piece\.is-selected \.fx-layers img\[data-depth\] \{([^}]*)\}/);
+    assert.ok(rule, "selected state overrides the resting depth-1/2 tilt");
+    assert.match(rule[1], /transform: none;/);
+    assert.match(rule[1], /box-shadow: none;/, "the drop shadow would also spill past the 3px ring");
+});
+
 test("while dragging no CSS transition smooths the cards, so they stay under the hand", () => {
     const css = read("fx.css");
     const hover = css.match(/html:not\(\.fx-reduce\)\.fx-stack \.fx-layers img \{ transition: transform/);

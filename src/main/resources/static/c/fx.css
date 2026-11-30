@@ -219,6 +219,8 @@
 .fx-layers img:not([data-depth]) { visibility: hidden; }
 .fx-layers img[data-depth="1"] { z-index: 2; transform: translate(2px, -2px) rotate(1.2deg); filter: brightness(.97); }
 .fx-layers img[data-depth="2"] { z-index: 1; transform: translate(-2px, -2px) rotate(-1.2deg); filter: brightness(.97); }
+/* 选中时绿框只有 3px，倾斜的后层角会露到框外：收回到卡片正后方、去掉投影，取消选中再按原过渡展开 */
+.fx-stack .piece.is-selected .fx-layers img[data-depth] { transform: none; box-shadow: none; }
 /* 换牌途中：整叠由脚本逐帧摆放；图片按钮变透明、只保留点击区域，顶牌由牌堆里同一页的那张来画。
    优先级要高过下面悬停用的过渡，否则每一帧都被再平滑一遍，牌追不上手 */
 html:not(.fx-reduce).fx-stack .piece.fx-decking .fx-layers img { visibility: visible; transition: none; }

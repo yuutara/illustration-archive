@@ -494,6 +494,19 @@
         window.addEventListener('pagehide', () => releaseVideos($('trash-grid')));
     }
 
+    function syncTheme() {
+        const dark = window.CTheme.get() === 'dark';
+        const button = $('theme-toggle');
+        button.setAttribute('aria-pressed', String(dark));
+        button.title = dark ? '切换到浅色' : '切换到深色';
+        button.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    }
+    $('theme-toggle').addEventListener('click', () => {
+        window.CTheme.set(window.CTheme.get() === 'dark' ? 'light' : 'dark', $('theme-toggle'));
+        syncTheme();
+    });
+    syncTheme();
+
     window.CTrash = {
         state,
         formatDateTime,
