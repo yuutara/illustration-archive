@@ -1,7 +1,7 @@
 # 项目地图
 
 > 给项目主人看的一页，用大白话回答“我们在哪、接下来做什么、什么在等我”。约 60 行，技术细节不放这里。
-> 最后更新：2026-11-30。
+> 最后更新：2026-12-01。
 
 ## 目标
 
@@ -69,5 +69,5 @@
 | 2026-11-06 | 测出常规启动时间后，用 Remotion 做一段等长的启动动画，风格待定 | 挂在 R4.7 后面 |
 | 2026-11-06 | 全局玻璃（看图器空白处透到作品墙等）+ 二级界面更 Q 弹的果冻感 | 已排为 R4.2 材质与动效，方案见 [DESKTOP_POC](DESKTOP_POC.md#材质与动效r422026-11-06) |
 | 2026-11-06 | 整个窗口透到桌面壁纸（Windows 11 云母效果） | 先不做；R4.2 签收时再看，单独出原型 |
-| 2026-11-11 | 界面动效参考：[Emil Kowalski 的设计指南](https://github.com/emilkowalski/skills)、[Transitions.dev 的 CSS 示例](https://github.com/Jakubantalik/transitions.dev) | 已落入桌面 `/c/` 与手机 `/m/`（含 V2 水灵水晶玻璃、3 套配色与 2 套排版、桌面招牌交互、手机端抽屉与提示条物理手势，JS 541/541），待 Codex 独立复核与最终手感确认 |
+| 2026-11-11 | 界面动效参考：[Emil Kowalski 的设计指南](https://github.com/emilkowalski/skills)、[Transitions.dev 的 CSS 示例](https://github.com/Jakubantalik/transitions.dev) | 已落入桌面 `/c/` 与手机 `/m/`（V2 玻璃、3 套配色、2 套排版、桌面动效及手机抽屉与提示条手势），独立 Review 已签收（`f1ce0ff`），待用户 B 级确认 |
 | 2026-11-15 | 评估免费但识别更准、速度更快的视觉 AI | 已试 Gemini 4 Hydrogen，R4.6 按手动翻译收口，结束模型对照 |
