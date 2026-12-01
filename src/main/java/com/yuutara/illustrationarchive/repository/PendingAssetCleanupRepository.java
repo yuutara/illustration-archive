@@ -1,16 +1,12 @@
 package com.yuutara.illustrationarchive.repository;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Statement;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -20,49 +16,31 @@ import java.util.List;
 @Repository
 public class PendingAssetCleanupRepository {
 
-	private static final String[] GENERATED_ID = {"id"};
-
 	private final JdbcTemplate jdbcTemplate;
 
 	public PendingAssetCleanupRepository(JdbcTemplate jdbcTemplate) {
 		this.jdbcTemplate = jdbcTemplate;
 	}
 
-	public List<PendingCleanupEntry> enqueueAll(List<AssetFile> files, Instant createdAt) {
-		if (files == null || files.isEmpty()) {
-			return List.of();
-		}
+	public void enqueueAll(List<AssetFile> files, Instant createdAt) {
+		if (files.isEmpty()) return;
 		LocalDateTime utc = LocalDateTime.ofInstant(createdAt.truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
-		List<PendingCleanupEntry> entries = new ArrayList<>(files.size());
-		for (AssetFile file : files) {
-			KeyHolder keyHolder = new GeneratedKeyHolder();
-			jdbcTemplate.update(connection -> {
-				var ps = connection.prepareStatement(
-						"INSERT INTO pending_asset_cleanup (storage_key, mime_type, created_at) VALUES (?, ?, ?)",
-						GENERATED_ID);
-				ps.setString(1, file.storageKey());
-				ps.setString(2, file.mimeType());
-				ps.setObject(3, utc);
-				return ps;
-			}, keyHolder);
-			Number key = keyHolder.getKey();
-			if (key == null) {
-				throw new IllegalStateException("Failed to obtain generated id for pending asset cleanup.");
-			}
-			entries.add(new PendingCleanupEntry(key.longValue(), file.storageKey(), file.mimeType()));
-		}
-		return List.copyOf(entries);
+		jdbcTemplate.batchUpdate("INSERT INTO pending_asset_cleanup (storage_key, mime_type, created_at) VALUES (?, ?, ?)",
+				files, 100, (ps, file) -> {
+					ps.setString(1, file.storageKey());
+					ps.setString(2, file.mimeType());
+					ps.setObject(3, utc);
+				});
 	}
 
-	public List<PendingCleanupEntry> findAllOrdered() {
-		return jdbcTemplate.query(
-				"SELECT id, storage_key, mime_type FROM pending_asset_cleanup ORDER BY id ASC",
-				(rs, rowNum) -> new PendingCleanupEntry(
-						rs.getLong("id"),
-						rs.getString("storage_key"),
-						rs.getString("mime_type")
-				)
-		);
+	public long findMaxId() {
+		return jdbcTemplate.queryForObject("SELECT COALESCE(MAX(id), 0) FROM pending_asset_cleanup", Long.class);
+	}
+
+	public List<PendingCleanupEntry> findBatchAfter(long afterId, long maxId, int limit) {
+		return jdbcTemplate.query("SELECT id, storage_key, mime_type FROM pending_asset_cleanup WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
+				(rs, row) -> new PendingCleanupEntry(rs.getLong(1), rs.getString(2), rs.getString(3)),
+				afterId, maxId, limit);
 	}
 
 	public int count() {

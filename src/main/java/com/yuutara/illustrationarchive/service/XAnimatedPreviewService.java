@@ -28,6 +28,7 @@ public class XAnimatedPreviewService {
 	private final Supplier<HttpClient> client;
 	private final String photoCdnBaseUrl;
 	private final String videoCdnBaseUrl;
+	private final Duration bodyTimeout;
 
 	@Autowired
 	public XAnimatedPreviewService(XLikeMediaRepository media,
@@ -46,6 +47,12 @@ public class XAnimatedPreviewService {
 
 	private XAnimatedPreviewService(XLikeMediaRepository media, Supplier<HttpClient> client,
 			String photoCdnBaseUrl, String videoCdnBaseUrl) {
+		this(media, client, photoCdnBaseUrl, videoCdnBaseUrl, DeadlineInputStream.DEFAULT);
+	}
+
+	XAnimatedPreviewService(XLikeMediaRepository media, Supplier<HttpClient> client,
+			String photoCdnBaseUrl, String videoCdnBaseUrl, Duration bodyTimeout) {
+		this.bodyTimeout = bodyTimeout;
 		this.media = media;
 		this.client = client;
 		this.photoCdnBaseUrl = photoCdnBaseUrl;
@@ -114,7 +121,7 @@ public class XAnimatedPreviewService {
 				.header("Accept", acceptHeader).GET().build();
 		try {
 			var upstream = client.get().send(request, HttpResponse.BodyHandlers.ofInputStream());
-			InputStream body = upstream.body();
+			InputStream body = new DeadlineInputStream(upstream.body(), bodyTimeout);
 			try {
 				// A complete 200 response only; never expose redirects, error bodies or partial content.
 				String contentType = upstream.headers().firstValue("Content-Type").orElse("")

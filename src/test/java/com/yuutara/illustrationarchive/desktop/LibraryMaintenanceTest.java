@@ -338,6 +338,47 @@ class LibraryMaintenanceTest {
 	}
 
 	@Test
+	void backupStopsWithoutReopeningWhenPoolClosureIsUnconfirmed() throws Exception {
+		saveTo = backups.resolve("unconfirmed.zip");
+		server.refuseStop = true;
+		try {
+			assertTrue(maintenance.backup());
+			var result = outcome();
+			assertTrue(result.stuck(), result.message());
+			assertFalse(result.libraryOpen());
+			assertFalse(Files.exists(saveTo));
+		} finally {
+			server.refuseStop = false;
+		}
+	}
+
+	@Test
+	void unconfirmedPoolShutdownLeavesBothLibrariesAndJournalForRecovery() throws Exception {
+		importPng("red.png", Color.RED);
+		saveTo = backups.resolve("pool.zip");
+		assertTrue(maintenance.backup());
+		assertTrue(outcome().succeeded());
+		maintenance.check(saveTo);
+		String id = awaitReady();
+		server.afterStart = held -> {
+			server.refuseStop = held;
+			server.countOffset = held ? 1 : 0;
+		};
+		try {
+			maintenance.restore(id);
+			var result = outcome();
+			assertTrue(result.stuck(), result.message());
+			assertFalse(result.libraryOpen());
+			Path operation = home.resolve("recovery").resolve(id);
+			assertTrue(Files.exists(operation.resolve("journal.properties")));
+			assertTrue(Files.exists(operation.resolve("previous/data/archive.mv.db")));
+			assertTrue(Files.exists(home.resolve("data/archive.mv.db")));
+		} finally {
+			server.refuseStop = false;
+		}
+	}
+
+	@Test
 	void aRestoredLibraryThatDoesNotCheckOutIsRolledBackWithoutHavingServedARequest() throws Exception {
 		importPng("red.png", Color.RED);
 		importPng("blue.png", Color.BLUE);
@@ -762,6 +803,7 @@ class LibraryMaintenanceTest {
 		final AtomicInteger failNextStarts = new AtomicInteger();
 		/** Added to every count, as if the restored library held something other than the backup. */
 		volatile long countOffset;
+		volatile boolean refuseStop;
 		/** Runs right after each start, before the maintenance goes on: the moment another tab could send a request. */
 		volatile java.util.function.Consumer<Boolean> afterStart = held -> { };
 		volatile DesktopServer.Running running;
@@ -783,6 +825,7 @@ class LibraryMaintenanceTest {
 
 		@Override
 		public boolean stop() {
+			if (refuseStop) return false;
 			DesktopServer.Running current = running;
 			running = null;
 			return current == null || DesktopServer.stop(current);

@@ -93,7 +93,7 @@ public class XLikeSyncService {
 		XApiClient.XUser reader = null;
 		try {
 			XApiClient.XUser user = client.resolveUser();
-			if (!ownsProgress(user)) {
+			if (!ownsProgress(user, attempt)) {
 				recent.reason = "ACCOUNT_MISMATCH"; recent.partial = true; history.reason = "SKIPPED_AFTER_FAILURE";
 				return report(recent, history, usage.limits);
 			}
@@ -151,14 +151,17 @@ public class XLikeSyncService {
 	 * refused account changes nothing but the note of who was refused. Progress with no recorded owner refuses
 	 * everyone: it may well be this account's, but only the user can know that.
 	 */
-	private boolean ownsProgress(XApiClient.XUser user) {
-		String owner = syncState.loadAccount().map(XLikeSyncStateRepository.Account::ownerId).orElse(null);
-		if (!user.id().equals(owner) && syncState.hasProgress()) {
-			syncState.observeAccount(user.id(), user.username());
-			return false;
+	private boolean ownsProgress(XApiClient.XUser user, String attempt) {
+		synchronized (evidence) {
+			if (!java.util.Objects.equals(attempt, evidence.xAttempt())) return false;
+			String owner = syncState.loadAccount().map(XLikeSyncStateRepository.Account::ownerId).orElse(null);
+			if (!user.id().equals(owner) && syncState.hasProgress()) {
+				syncState.observeAccount(user.id(), user.username());
+				return false;
+			}
+			syncState.bindAccount(user.id());
+			return true;
 		}
-		syncState.bindAccount(user.id());
-		return true;
 	}
 
 	/** The user says progress with no recorded owner is this account's. A recorded owner cannot be overruled this way. */
@@ -366,18 +369,19 @@ public class XLikeSyncService {
 			syncState.markInvalid(size);
 			throw new XApiException("Saved X Likes continuation has no token. Reset it explicitly before continuing history.", null);
 		}
+		String attempt = evidence.xAttempt();
 		XApiClient.XUser user = client.resolveUser();
 		// Recent mode neither reads nor writes saved progress; this mode continues it, and "complete" is part of it.
-		if (continuationMode && !ownsProgress(user)) {
+		if (continuationMode && !ownsProgress(user, attempt)) {
 			throw new XApiException("The saved X Likes progress does not belong to this account.", null);
 		}
 		if (complete) return new XLikeSyncSummary(0, 0, 0, 0, 0, 0, false, false, false);
 		var limits = new XLikeSyncBudget(size, limit, limit, size * limit, size * limit);
 		Scan result = scan(user.id(), size, token, limit, continuationMode, new XLikeSyncBudget.Usage(limits), false);
+		boolean invalidToken = "INVALID_TOKEN".equals(result.reason);
+		// Standalone scans throw on fetch/save failures. Only a limit or an invalid cursor leaves more pages.
 		return new XLikeSyncSummary(result.saved, result.savedFetched, result.added, result.existing,
-				result.pending, result.unsupported, result.hasMore,
-				result.hasMore && result.saved == limit && !"INVALID_TOKEN".equals(result.reason),
-				"INVALID_TOKEN".equals(result.reason));
+				result.pending, result.unsupported, result.hasMore, result.hasMore && !invalidToken, invalidToken);
 	}
 
 	/** Shared page engine for the combined button and the explicit Recent/History endpoints. */
@@ -389,7 +393,6 @@ public class XLikeSyncService {
 	private Scan scan(String userId, int size, String token, int phasePages, boolean history,
 			XLikeSyncBudget.Usage usage, boolean reportFailures, XLikeSyncStateRepository.RecentState checkpoint) {
 		Scan result = new Scan();
-		result.nextToken = token;
 		result.hasMore = token != null;
 		int initialPages = usage.pages;
 		int initialReserved = usage.reserved;
@@ -404,22 +407,28 @@ public class XLikeSyncService {
 					result.partial = true; break;
 				}
 				String stop = usage.stopBefore(size);
-				if (stop != null) { result.reason = stop; break; }
+				if (stop != null) {
+					if (!reportFailures && result.saved == 0) throw new XApiException("X Likes request budget reached: " + stop, null);
+					result.reason = stop;
+					break;
+				}
 				XLikePage page;
 				try {
-					if (reportFailures) {
-						page = client.fetchRecentLikes(userId, size, token, () -> usage.reserve(size));
-					} else {
-						usage.reserve(size);
-						page = fetchPage(userId, size, token, history);
-					}
+					page = client.fetchRecentLikes(userId, size, token, () -> usage.reserve(size));
 				} catch (XLikeSyncBudget.LimitReached failure) {
+					if (!reportFailures) throw new XApiException("X Likes request budget reached: " + failure.reason, null);
 					result.reason = failure.reason;
 					result.partial = true;
 					result.scanKnown = false;
 					break;
 				} catch (XApiException failure) {
-					if (!reportFailures) throw failure;
+					if (!reportFailures) {
+						if (history && token != null && Integer.valueOf(400).equals(failure.upstreamStatus())) {
+							syncState.markInvalid(size);
+							throw new XApiException("X rejected the saved pagination token. Reset the continuation explicitly; the Likes gap may be incomplete.", 400);
+						}
+						throw failure;
+					}
 					if (failure.scannedCount() == null) result.scanKnown = false;
 					else result.scanned += failure.scannedCount();
 					result.upstreamStatus = failure.upstreamStatus();
@@ -464,7 +473,7 @@ public class XLikeSyncService {
 				if (checkpoint != null) {
 					checkpoint = nextCheckpoint;
 					if (!"ACTIVE".equals(checkpoint.status())) { completeRecentScan(result, checkpoint); break; }
-					token = checkpoint.nextToken(); result.nextToken = token;
+					token = checkpoint.nextToken();
 					result.hasMore = true;
 					if (result.saved == phasePages) {
 						String reached = usage.stopBefore(size);
@@ -474,7 +483,7 @@ public class XLikeSyncService {
 				}
 				result.hasMore = page.hasMore();
 				if (!result.hasMore) {
-					if (history) { if (reportFailures) syncState.markComplete(size); else syncState.clear(); }
+					if (history) syncState.markComplete(size);
 					result.reason = "NATURAL_END";
 					break;
 				}
@@ -488,7 +497,6 @@ public class XLikeSyncService {
 				}
 				if (history) syncState.advance(next, size);
 				token = next;
-				result.nextToken = next;
 				if (result.saved == phasePages) result.reason = history ? "PAGE_BUDGET" : "RECENT_WINDOW";
 			}
 		} catch (RuntimeException failure) {
@@ -505,7 +513,7 @@ public class XLikeSyncService {
 	private static final class Scan {
 		int requested, reserved, saved, savedFetched, scanned, added, existing, trashedExisting, pending, unsupported;
 		boolean scanKnown = true, hasMore, partial;
-		String reason = "NOT_STARTED", nextToken;
+		String reason = "NOT_STARTED";
 		XLikePage firstPage;
 		Integer upstreamStatus;
 		void add(Scan other) {
@@ -518,18 +526,6 @@ public class XLikeSyncService {
 		XLikeSyncReport.Phase report() {
 			return new XLikeSyncReport.Phase(requested, saved, scanned, reserved, added, existing,
 					savedFetched - pending - unsupported, unsupported, scanKnown, hasMore, reason, upstreamStatus);
-		}
-	}
-
-	private XLikePage fetchPage(String userId, int size, String token, boolean continuationMode) {
-		try {
-			return client.fetchRecentLikes(userId, size, token);
-		} catch (XApiException e) {
-			if (continuationMode && token != null && Integer.valueOf(400).equals(e.upstreamStatus())) {
-				syncState.markInvalid(size);
-				throw new XApiException("X rejected the saved pagination token. Reset the continuation explicitly; the Likes gap may be incomplete.", 400);
-			}
-			throw e;
 		}
 	}
 
@@ -546,6 +542,10 @@ public class XLikeSyncService {
 
 	public XLikeInboxPage inbox(Integer requestedPage, Integer requestedSize) {
 		return page(requestedPage, requestedSize, items::countPending, items::findPendingPage, this::progress);
+	}
+
+	public XLikeInboxPage mobileInbox(Integer requestedPage, Integer requestedSize) {
+		return page(requestedPage, requestedSize, items::countPending, items::findPendingPage, () -> null);
 	}
 
 	/** Skipped items, most recently skipped first, so a skip made by mistake is found at the top. */

@@ -350,6 +350,57 @@ class XLikeCombinedSyncTest {
 	}
 
 	@Test
+	void standaloneSyncReturnsTheSavedPageWhenIts401RetryUsesTheLastRequest() throws Exception {
+		for (boolean history : List.of(false, true)) {
+			var f = new Fixture();
+			f.state("resume-here", 5, "ACTIVE");
+			f.reply(401, "{}");
+			f.reply(page(ids(1, 5), "next-page"));
+			var result = history ? f.service.syncContinuation(5, 2) : f.service.syncRecent(5, 2);
+
+			assertEquals(2, f.likesRequests().size());
+			assertEquals(f.likesRequests().getFirst().uri(), f.likesRequests().getLast().uri());
+			assertEquals(1, result.pagesFetched());
+			assertEquals(5, result.newCount());
+			assertEquals(5, f.stored.size());
+			assertTrue(result.hasMore());
+			assertTrue(result.stoppedByMaxPages());
+			assertFalse(result.stoppedByInvalidToken());
+			assertEquals(history ? "next-page" : "resume-here", f.saved.nextToken());
+		}
+	}
+
+	@Test
+	void standaloneRetryDeniedInsideALaterPageStillFailsAndKeepsTheLastSavedCursor() throws Exception {
+		var f = new Fixture();
+		f.state("resume-here", 5, "ACTIVE");
+		f.reply(page(ids(1, 5), "retry-this-page"));
+		f.reply(401, "{}");
+
+		var failure = assertThrows(XApiException.class, () -> f.service.syncContinuation(5, 2));
+		assertTrue(failure.getMessage().contains("PAGE_BUDGET"));
+		assertEquals(2, f.likesRequests().size());
+		assertEquals(5, f.stored.size());
+		assertEquals("retry-this-page", f.saved.nextToken());
+	}
+
+	@Test
+	void legacyRoutesReserveEveryHttpAttemptAndPreserveHistoryOnBudgetExhaustion() throws Exception {
+		for (boolean history : List.of(false, true)) {
+			var f = new Fixture();
+			f.state("resume-here", 5, "ACTIVE");
+			f.reply(401, "{}");
+			var failure = assertThrows(XApiException.class, () -> {
+				if (history) f.service.syncContinuation(5, 1);
+				else f.service.syncRecent(5, 1);
+			});
+			assertTrue(failure.getMessage().contains("PAGE_BUDGET"));
+			assertEquals(1, f.likesRequests().size());
+			assertEquals("resume-here", f.saved.nextToken());
+		}
+	}
+
+	@Test
 	void credentialRetryConsumesBudgetAndCannotSendAnUnbudgetedSecondRequest() throws Exception {
 		for (int pages : List.of(1, 2)) {
 			var f = new Fixture(new XLikeSyncBudget(5, 1, pages, 10, 50));

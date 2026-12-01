@@ -164,10 +164,13 @@ public class XAuthorizationService {
 	public synchronized boolean disconnect() {
 		abandonAttempt();
 		failure = null;
-		boolean revoked = tokens.disconnect();
-		forgetObservedAccount();
-		evidence.loginChanged();
-		return revoked;
+		XTokenCredentialStore.Credentials removed;
+		synchronized (evidence) {
+			removed = tokens.removeLogin();
+			forgetObservedAccount();
+			evidence.loginChanged();
+		}
+		return removed == null || (!removed.clientId().isBlank() && tokens.revoke(removed));
 	}
 
 	/** A refused account is a fact about the old credentials. If this fails, the next sync simply looks again. */
@@ -204,9 +207,11 @@ public class XAuthorizationService {
 	/** @return false when this login was abandoned during the exchange, so the tokens must not be used */
 	private synchronized boolean install(Attempt current, XTokenCredentialStore.Credentials issued) {
 		if (attempt != current) return false;
-		tokens.install(issued);
-		forgetObservedAccount();
-		evidence.loginChanged();
+		synchronized (evidence) {
+			tokens.install(issued);
+			forgetObservedAccount();
+			evidence.loginChanged();
+		}
 		finish(current, null);
 		return true;
 	}

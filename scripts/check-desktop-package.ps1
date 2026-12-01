@@ -14,7 +14,7 @@ $forbiddenName = '^(application-local.*\.properties|desktop\.properties|settings
 # library jars have packages with these names.
 $forbiddenFolder = '^(app[\\/])?(config|data|media|storage|logs|window|\.maven|\.git)([\\/]|$)'
 # A value here would be a credential built into the app; application.properties only names environment variables.
-$forbiddenValue = '^\s*(x\.oauth\.client-(id|secret)|gemini\.api-key|spring\.datasource\.password)\s*=\s*(?!\$\{[A-Z0-9_]+(:)?\}\s*$).+'
+$forbiddenValue = '^\s*(?<key>x\.oauth\.client-(id|secret)|gemini\.api-key|spring\.datasource\.password|storage\.s3\.(access-key|secret-key))(?>\s*[=:]|\s+)(?!\s*\$\{[A-Z0-9_]+:?\}\s*$)\s*\S.*'
 
 $root = (Resolve-Path $Image).Path.TrimEnd('\')
 $problems = [System.Collections.Generic.List[string]]::new()
@@ -77,7 +77,7 @@ foreach ($file in $files) {
             if ($Sentinel -and (Test-Bytes $bytes $Sentinel)) { $problems.Add("sentinel in: $relative!$($entry.FullName)") }
             if ($entry.Name -like 'application*.properties') {
                 foreach ($line in [Text.Encoding]::UTF8.GetString($bytes) -split "`r?`n") {
-                    if ($line -match $forbiddenValue) { $problems.Add("value: $relative!$($entry.FullName): $($line -replace '=.*', '=...')") }
+                    if ($line -match $forbiddenValue) { $problems.Add("value: $relative!$($entry.FullName): $($Matches['key'])") }
                 }
             }
         }

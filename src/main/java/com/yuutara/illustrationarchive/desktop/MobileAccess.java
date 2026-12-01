@@ -205,6 +205,11 @@ public class MobileAccess {
 		}
 	}
 
+	int desktopPort() {
+		var server = tomcatOrNull();
+		return server == null ? -1 : server.getPort();
+	}
+
 	/** The bound LAN port while the connector is really listening, or -1. */
 	public int port() {
 		Connector current = connector;

@@ -18,7 +18,6 @@ import java.io.OutputStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Iterator;
@@ -44,25 +43,15 @@ public class ThumbnailService implements ThumbnailStorage {
 		Path sourcePath = fileStorageService.resolveStoragePath(storageKey);
 		String format = imageFormat(sourcePath);
 		String thumbnailKey = thumbnailStorageKey(storageKey);
-		Path thumbnailPath = fileStorageService.resolveStoragePath(thumbnailKey);
-
-		if (Files.exists(thumbnailPath, LinkOption.NOFOLLOW_LINKS)) {
-			if (Files.isRegularFile(thumbnailPath, LinkOption.NOFOLLOW_LINKS)) {
-				return thumbnailKey;
-			}
-			throw new FileStorageException("Thumbnail path exists and is not a regular file.");
-		}
-
-		if (!Files.isRegularFile(sourcePath)) {
-			throw new FileStorageException("Stored file does not exist or is not a regular file.");
-		}
-
-		BufferedImage originalImage = readImage(sourcePath);
 		Path temporaryFile = null;
 		try {
-			Files.createDirectories(thumbnailPath.getParent());
-			temporaryFile = Files.createTempFile(thumbnailPath.getParent(), ".thumbnail-", ".tmp");
+			if (fileStorageService.existing(thumbnailKey) != null) return thumbnailKey;
+			sourcePath = fileStorageService.existing(storageKey);
+			if (sourcePath == null) throw new FileStorageException("Stored file does not exist or is not a regular file.");
 
+			BufferedImage originalImage = readImage(sourcePath);
+			Path thumbnailPath = fileStorageService.destination(thumbnailKey);
+			temporaryFile = Files.createTempFile(thumbnailPath.getParent(), ".thumbnail-", ".tmp");
 			if (originalImage.getWidth() <= MAX_DIMENSION && originalImage.getHeight() <= MAX_DIMENSION) {
 				Files.copy(sourcePath, temporaryFile, StandardCopyOption.REPLACE_EXISTING);
 			} else {
@@ -70,11 +59,14 @@ public class ThumbnailService implements ThumbnailStorage {
 				writeImage(resizedImage, format, temporaryFile);
 			}
 
-			try {
-				Files.move(temporaryFile, thumbnailPath);
-				temporaryFile = null;
-			} catch (FileAlreadyExistsException exception) {
-				return thumbnailKey;
+			synchronized (StorageKeyLocks.forKey(storageKey)) {
+				if (fileStorageService.existing(storageKey) == null) return null;
+				try {
+					Files.move(temporaryFile, fileStorageService.destination(thumbnailKey));
+					temporaryFile = null;
+				} catch (FileAlreadyExistsException alreadyPublished) {
+					return thumbnailKey;
+				}
 			}
 			return thumbnailKey;
 		} catch (ThumbnailGenerationException | FileStorageException exception) {
@@ -82,7 +74,7 @@ public class ThumbnailService implements ThumbnailStorage {
 		} catch (IOException exception) {
 			throw new FileStorageException("Failed to write thumbnail file.", exception);
 		} finally {
-			deleteTemporaryFile(temporaryFile);
+			fileStorageService.deleteTemporaryFile(temporaryFile);
 		}
 	}
 
@@ -96,11 +88,12 @@ public class ThumbnailService implements ThumbnailStorage {
 		rejectParentPathSegments(storageKey);
 		fileStorageService.resolveStoragePath(storageKey);
 		String thumbnailKey = thumbnailStorageKey(storageKey);
-		Path thumbnailPath = fileStorageService.resolveStoragePath(thumbnailKey);
-		if (Files.notExists(thumbnailPath, LinkOption.NOFOLLOW_LINKS)) {
-			throw new ThumbnailNotFoundException();
+		try {
+			if (fileStorageService.existing(thumbnailKey) == null) throw new ThumbnailNotFoundException();
+			return fileStorageService.load(thumbnailKey);
+		} catch (IOException failure) {
+			throw new FileStorageException("Failed to locate thumbnail.", failure);
 		}
-		return fileStorageService.load(thumbnailKey);
 	}
 
 	private String thumbnailStorageKey(String storageKey) {
@@ -217,14 +210,4 @@ public class ThumbnailService implements ThumbnailStorage {
 		}
 	}
 
-	private void deleteTemporaryFile(Path temporaryFile) {
-		if (temporaryFile == null) {
-			return;
-		}
-		try {
-			Files.deleteIfExists(temporaryFile);
-		} catch (IOException ignored) {
-			// Preserve the original thumbnail failure, matching FileStorageService cleanup behavior.
-		}
-	}
 }

@@ -38,6 +38,7 @@ import java.util.Set;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class LocalAccessFilter extends OncePerRequestFilter {
 
+	public static final String MOBILE_LANE_ATTRIBUTE = LocalAccessFilter.class.getName() + ".mobileLane";
 	public static final String SESSION_PATH = "/desktop/session";
 	/** Where the control window's "打开图库" lands once the session cookie is set; the old gallery stays at "/". */
 	public static final String LANDING_PATH = "/c/";
@@ -67,10 +68,11 @@ public class LocalAccessFilter extends OncePerRequestFilter {
 			throws ServletException, IOException {
 		String host = request.getHeader(HttpHeaders.HOST);
 		if (isPhoneLane(request)) {
+			request.setAttribute(MOBILE_LANE_ATTRIBUTE, true);
 			phoneRequest(request, response, chain, host);
 			return;
 		}
-		if (!isLocalHost(host, request.getLocalPort())) {
+		if (request.getLocalPort() <= 0 || request.getLocalPort() != mobile.desktopPort() || !isLocalHost(host, request.getLocalPort())) {
 			reject(response);
 			return;
 		}

@@ -118,11 +118,11 @@ final class LibraryRestore {
 	 */
 	static <T> Prepared<T> prepare(Path home, Filler<T> filler) throws MaintenanceException {
 		Path recovery = recoveryFolder(home);
-		String id = ID_TIME.format(LocalDateTime.now()) + "-" + HexFormat.of().toHexDigits((short) RANDOM.nextInt());
-		Path operation = recovery.resolve(id);
+		Path operation = null;
 		boolean ready = false;
 		try {
-			Files.createDirectory(operation);
+			operation = OwnedDirectory.create(recovery, () -> ID_TIME.format(LocalDateTime.now()) + "-"
+					+ HexFormat.of().toHexDigits((short) RANDOM.nextInt()));
 			Journal journal = new Journal(operation);
 			journal.write(State.PREPARING, 0);
 			Path incoming = Files.createDirectory(operation.resolve("incoming"));
@@ -130,11 +130,11 @@ final class LibraryRestore {
 			T value = filler.fill(incoming);
 			journal.write(State.READY, 0);
 			ready = true;
-			return new Prepared<>(id, value);
+			return new Prepared<>(operation.getFileName().toString(), value);
 		} catch (IOException failed) {
 			throw new MaintenanceException("准备替换图库时出错：" + LibraryBackup.reason(failed), failed);
 		} finally {
-			if (!ready) {
+			if (operation != null && !ready) {
 				deleteTree(operation);
 			}
 		}

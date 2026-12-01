@@ -29,6 +29,7 @@ public class XPhotoDownloadService {
 	private final Supplier<HttpClient> httpClient;
 	private final FileStorage fileStorageService;
 	private final String photoCdnBaseUrl;
+	private final Duration bodyTimeout;
 
 	@Autowired
 	public XPhotoDownloadService(FileStorage fileStorageService,
@@ -45,6 +46,11 @@ public class XPhotoDownloadService {
 	}
 
 	private XPhotoDownloadService(Supplier<HttpClient> httpClient, FileStorage fileStorageService, String photoCdnBaseUrl) {
+		this(httpClient, fileStorageService, photoCdnBaseUrl, DeadlineInputStream.DEFAULT);
+	}
+
+	XPhotoDownloadService(Supplier<HttpClient> httpClient, FileStorage fileStorageService, String photoCdnBaseUrl, Duration bodyTimeout) {
+		this.bodyTimeout = bodyTimeout;
 		this.httpClient = httpClient;
 		this.fileStorageService = fileStorageService;
 		this.photoCdnBaseUrl = photoCdnBaseUrl;
@@ -68,7 +74,7 @@ public class XPhotoDownloadService {
 		StoredFile storedFile = null;
 		try {
 			HttpResponse<InputStream> response = httpClient.get().send(request, HttpResponse.BodyHandlers.ofInputStream());
-			try (InputStream body = response.body()) {
+			try (InputStream body = new DeadlineInputStream(response.body(), bodyTimeout)) {
 				int status = response.statusCode();
 				if (status < 200 || status >= 300) {
 					throw new XPhotoDownloadException("X photo CDN request failed with HTTP " + status + ".", status);

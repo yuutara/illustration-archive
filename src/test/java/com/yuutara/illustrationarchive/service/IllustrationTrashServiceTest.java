@@ -77,6 +77,64 @@ class IllustrationTrashServiceTest {
 	}
 
 	@Test
+	void clearSnapshotsRowsAndTheirGenerationAcrossBatchBoundaries() throws Exception {
+		var paused = new java.util.concurrent.CountDownLatch(1);
+		var resume = new java.util.concurrent.CountDownLatch(1);
+		var interleaved = new IllustrationTrashDatabaseService(trashRepository, cleanupRepository) {
+			@Override public PurgeBatch purgeAllBatch(List<TrashRepository.TrashedSnapshot> batch, Instant now) {
+				var tx = new org.springframework.transaction.support.TransactionTemplate(
+						new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
+				PurgeBatch result = tx.execute(status -> super.purgeAllBatch(batch, now));
+				if (batch.getFirst().id() == 1) {
+					paused.countDown();
+					try {
+						assertTrue(resume.await(5, java.util.concurrent.TimeUnit.SECONDS));
+					} catch (InterruptedException failure) {
+						throw new AssertionError(failure);
+					}
+				}
+				return result;
+			}
+		};
+		var service = new IllustrationTrashService(trashRepository, interleaved, cleanupRepository,
+				fileStorage, thumbnailStorage, null, clock);
+		for (long i = 1; i <= 52; i++) seedWork(i, i + ".png", "image/png", "sha-" + i);
+		service.moveToTrash(java.util.stream.LongStream.rangeClosed(1, 51).boxed().toList());
+		try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+			var clearing = executor.submit(service::purgeAll);
+			try {
+				assertTrue(paused.await(5, java.util.concurrent.TimeUnit.SECONDS));
+				service.restoreFromTrash(List.of(51L));
+				service.moveToTrash(List.of(51L, 52L)); // intentionally the same millisecond
+			} finally {
+				resume.countDown();
+			}
+			var cleared = clearing.get(5, java.util.concurrent.TimeUnit.SECONDS);
+			assertEquals(51, cleared.requestedCount());
+			assertEquals(50, cleared.purgedCount());
+			assertEquals(List.of(51L, 52L), trashRepository.snapshotTrashed().stream().map(TrashRepository.TrashedSnapshot::id).toList());
+			verify(fileStorage, never()).delete("51.png");
+			verify(fileStorage, never()).delete("52.png");
+		}
+	}
+
+	@Test
+	void failedBacklogIsTriedOnceAcrossMultipleExpirationBatches() {
+		var service = new IllustrationTrashService(trashRepository, databaseService, cleanupRepository,
+				fileStorage, thumbnailStorage, null, clock);
+		cleanupRepository.enqueueAll(List.of(new PendingAssetCleanupRepository.AssetFile("busy", "image/gif")), clock.instant());
+		org.mockito.Mockito.doThrow(new IllegalStateException("busy")).when(fileStorage).delete("busy");
+		for (long i = 1; i <= 101; i++) seedWork(i, i + ".png", "image/png", "sha-" + i);
+		service.moveToTrash(java.util.stream.LongStream.rangeClosed(1, 101).boxed().toList());
+		clock.advance(Duration.ofDays(31));
+		var result = service.purgeExpiredAndCleanup(() -> false);
+		assertEquals(101, result.purgedWorks());
+		assertEquals(101, result.cleanedFiles());
+		assertEquals(1, result.pendingFileCleanups());
+		verify(fileStorage).delete("busy");
+	}
+
+	@Test
 	void thirtyDayExpirationPurgesOnlyItemsAtOrBeyondRetentionBoundary() {
 		seedWork(1L, "a.png", "image/png", "sha-a");
 		seedWork(2L, "b.mp4", "video/mp4", "sha-b");

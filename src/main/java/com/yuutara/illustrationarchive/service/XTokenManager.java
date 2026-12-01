@@ -136,12 +136,8 @@ public class XTokenManager {
 		}
 	}
 
-	/**
-	 * Local tokens go first, so a failed network call can never leave the account connected on this machine.
-	 *
-	 * @return false when the local tokens are gone but X could not be told to revoke them
-	 */
-	public synchronized boolean disconnect() {
+	/** Removes local credentials. The caller can revoke them after releasing the login generation lock. */
+	public synchronized XTokenCredentialStore.Credentials removeLogin() {
 		XTokenCredentialStore.Credentials current = credentials;
 		if (current == null && store.exists()) {
 			try {
@@ -154,8 +150,7 @@ public class XTokenManager {
 		credentials = null;
 		refreshedWithoutExpiry = false;
 		pendingPersistence = false;
-		if (current == null || current.clientId().isBlank()) return current == null;
-		return revoke(current);
+		return current;
 	}
 
 	/** @return false when X could not be told; the tokens are then simply unused until they expire */

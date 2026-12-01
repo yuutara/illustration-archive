@@ -455,10 +455,8 @@ final class LibraryMaintenance {
 	}
 
 	private Outcome runBackup(Path target) {
-		String refused = quiesce();
-		if (refused != null) {
-			return new Outcome(Kind.BACKUP, false, refused, null, server.running());
-		}
+		Outcome refused = quiesce(Kind.BACKUP);
+		if (refused != null) return refused;
 		LibraryBackup.Manifest written = null;
 		String problem = null;
 		try {
@@ -483,10 +481,8 @@ final class LibraryMaintenance {
 	private Outcome runSwitch(Pending confirmed) {
 		Kind switching = confirmed.kind();
 		String verb = switching == Kind.IMPORT ? "导入" : "恢复";
-		String refused = quiesce();
-		if (refused != null) {
-			return new Outcome(switching, false, refused, null, server.running());
-		}
+		Outcome refused = quiesce(switching);
+		if (refused != null) return refused;
 		stage("正在替换图库…", -1, false);
 		Path previous;
 		try {
@@ -510,8 +506,10 @@ final class LibraryMaintenance {
 		}
 		log.warn("The library switched in did not open: {}", problem);
 		stage(verb + "后的图库没能打开，正在退回" + verb + "前的图库…", -1, false);
-		if (server.running()) {
-			server.stop();
+		if (server.running() && !stopConfirmed()) {
+			log.error("Cannot verify pool shutdown before rollback. Recovery journal retained for next startup.");
+			return new Outcome(switching, false, "无法确认数据库已关闭，已保留当前图库、原图库和恢复记录。请退出后重新启动。",
+					previous, false, true);
 		}
 		try {
 			LibraryRestore.rollBack(home, confirmed.id());
@@ -524,6 +522,15 @@ final class LibraryMaintenance {
 		return new Outcome(switching, false, verb + "后的图库没能打开（" + problem + "），已退回" + verb + "前的图库"
 				+ (reopenProblem == null ? "，可以继续使用。" : "。\n但" + verb + "前的图库也没能打开：" + reopenProblem), null,
 				server.running());
+	}
+
+	private boolean stopConfirmed() {
+		try {
+			return server.stop();
+		} catch (RuntimeException failure) {
+			log.error("Could not confirm database pool shutdown.", failure);
+			return false;
+		}
 	}
 
 	private static String succeeded(Kind switched, Path previous) {
@@ -567,7 +574,7 @@ final class LibraryMaintenance {
 	 *
 	 * @return why not, or null once the database is closed
 	 */
-	private String quiesce() {
+	private Outcome quiesce(Kind operation) {
 		if (!server.running()) {
 			return null;
 		}
@@ -582,20 +589,18 @@ final class LibraryMaintenance {
 		}
 		if (!idle || cancel) {
 			gate.open();
-			return cancel ? "已取消，图库没有任何改动。"
-					: "还有操作在进行（例如同步或导入），等了 " + DRAIN_TIMEOUT.toSeconds() + " 秒仍未结束。图库没有任何改动，请稍后再试。";
+			return new Outcome(operation, false, cancel ? "已取消，图库没有任何改动。"
+					: "还有操作在进行（例如同步或导入），等了 " + DRAIN_TIMEOUT.toSeconds() + " 秒仍未结束。图库没有任何改动，请稍后再试。", null, true);
 		}
 		// Checked again here, not only before the file dialog: a login started meanwhile in another tab. With the
 		// gate closed no new one can start, so this answer holds until the server stops.
 		if (server.loginInProgress()) {
 			gate.open();
-			return "X 授权正在进行，请先完成或取消后再试。图库没有任何改动。";
+			return new Outcome(operation, false, "X 授权正在进行，请先完成或取消后再试。图库没有任何改动。", null, true);
 		}
 		stage("正在关闭图库…", -1, false);
-		if (!server.stop()) {
-			String reopenProblem = reopen();
-			return "没能确认数据库已经关闭，所以没有继续，图库没有任何改动。"
-					+ (reopenProblem == null ? "" : "\n\n但图库没能重新打开：" + reopenProblem);
+		if (!stopConfirmed()) {
+			return new Outcome(operation, false, "没能确认数据库已经关闭，已停止操作。请退出后重新启动。", null, false, true);
 		}
 		return null;
 	}

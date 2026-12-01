@@ -1,6 +1,8 @@
 package com.yuutara.illustrationarchive.controller;
 
 import com.yuutara.illustrationarchive.dto.XLikeInboxPage;
+import com.yuutara.illustrationarchive.desktop.LocalAccessFilter;
+import jakarta.servlet.http.HttpServletRequest;
 import com.yuutara.illustrationarchive.dto.XLikeSyncSummary;
 import com.yuutara.illustrationarchive.dto.XLikeSyncReport;
 import com.yuutara.illustrationarchive.service.XApiException;
@@ -76,7 +78,8 @@ public class XImportController {
 
 	@GetMapping("/inbox")
 	public XLikeInboxPage inbox(@RequestParam(required = false) Integer page,
-			@RequestParam(required = false) Integer size) {
+			@RequestParam(required = false) Integer size, HttpServletRequest request) {
+		if (Boolean.TRUE.equals(request.getAttribute(LocalAccessFilter.MOBILE_LANE_ATTRIBUTE))) return syncService.mobileInbox(page, size);
 		return syncService.inbox(page, size);
 	}
 

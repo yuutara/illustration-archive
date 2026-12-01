@@ -4,7 +4,7 @@ import com.yuutara.illustrationarchive.dto.TrashMoveResult;
 import com.yuutara.illustrationarchive.dto.TrashRestoreResult;
 import com.yuutara.illustrationarchive.repository.PendingAssetCleanupRepository;
 import com.yuutara.illustrationarchive.repository.PendingAssetCleanupRepository.AssetFile;
-import com.yuutara.illustrationarchive.repository.PendingAssetCleanupRepository.PendingCleanupEntry;
+import com.yuutara.illustrationarchive.repository.TrashRepository.TrashedSnapshot;
 import com.yuutara.illustrationarchive.repository.TrashRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,13 +64,11 @@ public class IllustrationTrashDatabaseService {
 	public PurgeBatch purgeByIds(List<Long> ids, Instant now) {
 		List<Long> ordered = sortDistinct(ids);
 		List<Long> purgedIds = new ArrayList<>();
-		List<PendingCleanupEntry> entries = new ArrayList<>();
 		for (List<Long> chunk : chunks(ordered)) {
 			PurgeBatch part = purgeLockedIds(trashRepository.lockTrashedIds(chunk), now);
 			purgedIds.addAll(part.purgedIds());
-			entries.addAll(part.cleanupEntries());
 		}
-		return new PurgeBatch(List.copyOf(purgedIds), List.copyOf(entries));
+		return new PurgeBatch(List.copyOf(purgedIds));
 	}
 
 	@Transactional
@@ -79,18 +77,18 @@ public class IllustrationTrashDatabaseService {
 	}
 
 	@Transactional
-	public PurgeBatch purgeAllBatch(int limit, Instant now) {
-		return purgeLockedIds(trashRepository.lockAllTrashedIds(limit), now);
+	public PurgeBatch purgeAllBatch(List<TrashedSnapshot> batch, Instant now) {
+		return purgeLockedIds(trashRepository.lockSnapshot(batch), now);
 	}
 
 	private PurgeBatch purgeLockedIds(List<Long> lockedIds, Instant now) {
 		if (lockedIds.isEmpty()) {
-			return new PurgeBatch(List.of(), List.of());
+			return new PurgeBatch(List.of());
 		}
 		List<AssetFile> files = trashRepository.findAssetFilesByIllustrationIds(lockedIds);
-		List<PendingCleanupEntry> cleanupEntries = cleanupRepository.enqueueAll(files, now);
+		cleanupRepository.enqueueAll(files, now);
 		trashRepository.deleteTrashedByIds(lockedIds);
-		return new PurgeBatch(List.copyOf(lockedIds), cleanupEntries);
+		return new PurgeBatch(List.copyOf(lockedIds));
 	}
 
 	private static List<Long> sortDistinct(List<Long> ids) {
@@ -105,6 +103,6 @@ public class IllustrationTrashDatabaseService {
 		return parts;
 	}
 
-	public record PurgeBatch(List<Long> purgedIds, List<PendingCleanupEntry> cleanupEntries) {
+	public record PurgeBatch(List<Long> purgedIds) {
 	}
 }

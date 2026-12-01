@@ -481,6 +481,9 @@ class TrashDesktopIntegrationTest {
 
 		assertTrue(DesktopLauncher.drainBeforeShutdown(running, Duration.ofSeconds(5), () -> false));
 		assertFalse(gate.tryEnterBackground(), "gate closes before DB pool shutdown");
+		running.context().close();
+		assertTrue(DesktopLauncher.drainBeforeShutdown(running, Duration.ZERO, () -> false),
+				"a retained handle to a closed context must allow disposal to continue");
 	}
 
 	@Test

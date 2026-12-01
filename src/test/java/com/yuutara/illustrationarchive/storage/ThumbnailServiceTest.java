@@ -31,6 +31,33 @@ class ThumbnailServiceTest {
 	}
 
 	@Test
+	void cleanupDuringEncodingPreventsPublishingAnOrphan() throws Exception {
+		String key = "2026-09/race.png";
+		writeImage(key, 1200, 800, "png", Color.BLUE);
+		var ready = new java.util.concurrent.CountDownLatch(1);
+		var storage = new FileStorageService(storageRoot.toString()) {
+			@Override Path destination(String path) throws IOException {
+				Path destination = super.destination(path);
+				ready.countDown();
+				return destination;
+			}
+		};
+		try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+			java.util.concurrent.Future<String> published;
+			synchronized (StorageKeyLocks.forKey(key)) {
+				published = executor.submit(() -> new ThumbnailService(storage).generateThumbnail(key));
+				assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS), "preparing the thumbnail must not need the publication lock");
+				thumbnailService.deleteThumbnail(key);
+				fileStorageService.delete(key);
+			}
+			org.junit.jupiter.api.Assertions.assertNull(published.get(5, java.util.concurrent.TimeUnit.SECONDS));
+			try (var paths = Files.walk(storageRoot)) {
+				assertTrue(paths.noneMatch(Files::isRegularFile));
+			}
+		}
+	}
+
+	@Test
 	void resizesLandscapeJpegWithoutChangingAspectRatio() throws IOException {
 		String storageKey = "2026-09/landscape.jpg";
 		writeImage(storageKey, 3000, 2000, "jpeg", Color.BLUE);

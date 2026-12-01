@@ -258,10 +258,10 @@ public final class DesktopLauncher {
 	private DesktopServer.Running launch(boolean held) {
 		DesktopServer.Running started = DesktopServer.start(home, choosePort(port), false, accessToken,
 				Map.of(MaintenanceGate.START_CLOSED_PROPERTY, Boolean.toString(held)));
+		running = started;
 		port = started.port();
 		started.context().getBean(DesktopActivation.class).onShow(() -> display.asyncExec(this::activate));
 		started.context().getBean(MaintenanceController.class).connect(maintenance);
-		running = started;
 		rememberEntry(started);
 		return started;
 	}
@@ -462,13 +462,21 @@ public final class DesktopLauncher {
 		@Override
 		public boolean stop() {
 			DesktopServer.Running current = running;
-			running = null;
 			forgetEntry();
-			return current == null || DesktopServer.stop(current);
+			if (current == null) return false;
+			try {
+				if (!DesktopServer.stop(current)) return false;
+			} catch (RuntimeException failure) {
+				org.slf4j.LoggerFactory.getLogger(DesktopLauncher.class).error("Database pool shutdown was not confirmed.", failure);
+				return false;
+			}
+			running = null;
+			return true;
 		}
 
 		@Override
 		public void start(boolean held) {
+			if (running != null) throw new IllegalStateException("上一个图库服务尚未确认关闭。");
 			launch(held);
 		}
 
@@ -680,7 +688,7 @@ public final class DesktopLauncher {
 
 	static boolean drainBeforeShutdown(DesktopServer.Running current, java.time.Duration timeout,
 			java.util.function.BooleanSupplier cancelled) {
-		if (current == null) {
+		if (current == null || !current.context().isActive()) {
 			return true;
 		}
 		TrashPurgeScheduler scheduler = current.context().getBeanProvider(TrashPurgeScheduler.class).getIfAvailable();

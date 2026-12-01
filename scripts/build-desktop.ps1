@@ -1,3 +1,4 @@
+#requires -Version 7.0
 # Builds the Windows desktop app as a self-contained app image (no auto-update yet; build-installer.ps1 packs it).
 # Output: dist\IllustrationArchive\IllustrationArchive.exe plus a zip of that folder.
 # Tests are not run here; run them separately (see docs/DESKTOP_POC.md).
@@ -20,6 +21,76 @@ if ($AppVersion -notmatch '^\d{1,5}(\.\d{1,5}){1,3}$' -or ($AppVersion -split '\
 }
 
 $root = Split-Path -Parent $PSScriptRoot
+# Canonical names for existing ancestors, including junctions and short names.
+if (-not ('IAImagePath' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.ComponentModel;
+using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class IAImagePath {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle h, StringBuilder name, uint size, uint flags);
+    public static string Resolve(string path) {
+        using (var h = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (h.IsInvalid) {
+                int error = Marshal.GetLastWin32Error();
+                if (error != 2 && error != 3) throw new Win32Exception(error);
+                string parent = Path.GetDirectoryName(path);
+                if (parent == null) throw new DirectoryNotFoundException(path);
+                return Path.Combine(Resolve(parent), Path.GetFileName(path));
+            }
+            var name = new StringBuilder(32768);
+            uint length = GetFinalPathNameByHandle(h, name, (uint)name.Capacity, 0);
+            if (length == 0 || length >= name.Capacity) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return name.ToString();
+        }
+    }
+}
+"@
+}
+
+function Assert-ImageTarget([string]$Image) {
+    $actual = [IAImagePath]::Resolve($Image).TrimEnd('\') + '\'
+    $parent = [IAImagePath]::Resolve((Split-Path -Parent $Image)).TrimEnd('\')
+    if ($actual -ne "$parent\IllustrationArchive\") { throw 'Build image is a redirected target.' }
+    $imagePath = $Image.TrimEnd('\') + '\'
+    foreach ($library in @((Join-Path $env:LOCALAPPDATA 'IllustrationArchive'),
+                           (Join-Path $env:LOCALAPPDATA 'IllustrationArchivePoC'),
+                           $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME)) {
+        if (!$library) { continue }
+        $libraryPath = [IO.Path]::GetFullPath($library).TrimEnd('\') + '\'
+        if ($imagePath.StartsWith($libraryPath, [StringComparison]::OrdinalIgnoreCase) -or
+            $libraryPath.StartsWith($imagePath, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Build image overlaps a library directory.'
+        }
+        $data = [IAImagePath]::Resolve([IO.Path]::GetFullPath($library)).TrimEnd('\') + '\'
+        if ($actual.StartsWith($data, [StringComparison]::OrdinalIgnoreCase) -or
+            $data.StartsWith($actual, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Build image overlaps a library directory.'
+        }
+    }
+    if (Test-Path -LiteralPath $Image) {
+        foreach ($marker in 'data\archive.mv.db', 'media', 'config\settings.properties', 'instance.lock') {
+            if (Test-Path -LiteralPath (Join-Path $Image $marker)) { throw 'Build image contains library data.' }
+        }
+        foreach ($marker in 'IllustrationArchive.exe', 'app\.jpackage.xml') {
+            if (!(Test-Path -LiteralPath (Join-Path $Image $marker) -PathType Leaf)) { throw 'Not a jpackage image.' }
+        }
+        if (Get-ChildItem -LiteralPath $Image -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1) {
+            throw 'Build image contains a redirected file or directory.'
+        }
+    }
+}
+
+$OutputDir = [IO.Path]::GetFullPath($OutputDir, (Get-Location).Path)
+$image = Join-Path $OutputDir 'IllustrationArchive'
+Assert-ImageTarget $image
 $java = Join-Path $JavaHome 'bin\java.exe'
 $jlink = Join-Path $JavaHome 'bin\jlink.exe'
 $jpackage = Join-Path $JavaHome 'bin\jpackage.exe'
@@ -73,8 +144,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
 
     $dist = $OutputDir
-    $image = Join-Path $dist 'IllustrationArchive'
-    Remove-Item $image -Recurse -Force -ErrorAction SilentlyContinue
+    Assert-ImageTarget $image
+    if (Test-Path -LiteralPath $image) { Remove-Item -LiteralPath $image -Recurse -Force }
     New-Item -ItemType Directory $dist -Force | Out-Null
 
     # The flag switches main() to the desktop launcher. There is no application class data archive: JDK 21 checks

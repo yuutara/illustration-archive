@@ -95,6 +95,27 @@ class XLikeSyncServiceTest {
 	}
 
 	@Test
+	void loginReplacedDuringUserLookupCannotRecordOrBindThePreviousAccount() {
+		var client = mock(XApiClient.class);
+		var state = mock(XLikeSyncStateRepository.class);
+		var service = service(client, mock(XLikePersistenceService.class), state);
+		var generation = new AtomicReference<>("before");
+		service.setEvidence(new IntegrationEvidence() {
+			@Override public String xAttempt() { return generation.get(); }
+		});
+		when(client.resolveUser()).thenAnswer(call -> {
+			generation.set("after");
+			return new XApiClient.XUser("9", "fixture");
+		});
+		when(state.hasProgress()).thenReturn(true);
+		assertEquals("ACCOUNT_MISMATCH", service.sync().recent().stopReason());
+		generation.set("before");
+		assertThrows(XApiException.class, () -> service.syncContinuation(5, 1));
+		verify(state, org.mockito.Mockito.never()).observeAccount(anyString(), anyString());
+		verify(state, org.mockito.Mockito.never()).bindAccount(anyString());
+	}
+
+	@Test
 	void invalidSizeStopsBeforeAnyNetworkOrDatabaseAccess() {
 		XApiClient client = mock(XApiClient.class);
 		XLikePersistenceService persistence = mock(XLikePersistenceService.class);
@@ -113,7 +134,7 @@ class XLikeSyncServiceTest {
 		XApiClient client = mock(XApiClient.class);
 		XLikePersistenceService persistence = mock(XLikePersistenceService.class);
 		XLikePage page = new XLikePage(List.of(), false, null);
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(page);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(page);
 		when(persistence.saveOrderedPage(eq(page), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 2, 1, 1, 1, 0, false, false, false));
 
 		XLikeSyncSummary summary = service(client, persistence).syncRecent(null, null);
@@ -124,7 +145,7 @@ class XLikeSyncServiceTest {
 		assertEquals(1, summary.existingCount());
 		assertFalse(summary.hasMore());
 		assertFalse(summary.stoppedByMaxPages());
-		verify(client).fetchRecentLikes("999", 5, null);
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
 		verify(client).resolveUser();
 		verifyNoMoreInteractions(client);
 	}
@@ -137,8 +158,8 @@ class XLikeSyncServiceTest {
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
 		XLikePage first = new XLikePage(List.of(), true, "second");
 		XLikePage second = new XLikePage(List.of(), false, null);
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(first);
-		when(client.fetchRecentLikes("999", 5, "second")).thenReturn(second);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(first);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("second"), any(Runnable.class))).thenReturn(second);
 		when(persistence.saveOrderedPage(eq(first), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 3, 2, 1, 2, 1, true, false, false));
 		when(persistence.saveOrderedPage(eq(second), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 2, 1, 1, 1, 0, false, false, false));
 
@@ -155,7 +176,7 @@ class XLikeSyncServiceTest {
 		assertFalse(summary.stoppedByInvalidToken());
 		assertNull(memory.saved.get());
 		assertTrue(memory.seen.isEmpty());
-		verify(client).fetchRecentLikes("999", 5, "second");
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq("second"), any(Runnable.class));
 	}
 
 	@Test
@@ -178,11 +199,11 @@ class XLikeSyncServiceTest {
 		XLikeCandidate first = photoCandidate("1");
 		XLikeCandidate second = photoCandidate("2");
 		XLikeCandidate later = photoCandidate("3");
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(
 				new XLikePage(List.of(first), true, "last-page"),
 				new XLikePage(List.of(first, second), false, null),
 				new XLikePage(List.of(later, first), false, null));
-		when(client.fetchRecentLikes("999", 5, "last-page"))
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("last-page"), any(Runnable.class)))
 				.thenReturn(new XLikePage(List.of(second), false, null));
 		XLikeSyncService service = new XLikeSyncService(client,
 				new XLikePersistenceService(items, media, mock(XLikeSyncStateRepository.class)), items, media, memory.repo, 5, 3, new XLikeSyncBudget(25, 2, 6, 100, 50));
@@ -215,7 +236,7 @@ class XLikeSyncServiceTest {
 		assertFalse(withNewLike.hasMore());
 		assertEquals("history-page", memory.saved.get().nextToken());
 		assertEquals(Set.of("history-page"), memory.seen);
-		verify(client, times(3)).fetchRecentLikes("999", 5, null);
+		verify(client, times(3)).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
 		verify(media).insert(1L, first.media().get(0));
 		verify(media).insert(2L, second.media().get(0));
 		verify(media).insert(3L, later.media().get(0));
@@ -231,8 +252,8 @@ class XLikeSyncServiceTest {
 				Instant.parse("2026-09-25T09:00:00Z"), XLikeStatus.PENDING,
 				List.of(new XLikeMedia("p1", 0, "photo", "https://img/1", 1, 1)));
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(new XLikePage(List.of(candidate), true, "next"));
-		when(client.fetchRecentLikes("999", 5, "next")).thenReturn(new XLikePage(List.of(candidate), false, null));
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(new XLikePage(List.of(candidate), true, "next"));
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("next"), any(Runnable.class))).thenReturn(new XLikePage(List.of(candidate), false, null));
 		when(items.insertIfAbsent(eq(candidate), anyLong())).thenReturn(7L, null);
 		when(items.findStatusByPostId("11")).thenReturn(XLikeStatus.PENDING);
 		XLikeSyncService service = new XLikeSyncService(client,
@@ -255,8 +276,8 @@ class XLikeSyncServiceTest {
 		XLikePersistenceService persistence = mock(XLikePersistenceService.class);
 		XLikePage first = new XLikePage(List.of(), true, "second");
 		XLikePage second = new XLikePage(List.of(), true, "third");
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(first);
-		when(client.fetchRecentLikes("999", 5, "second")).thenReturn(second);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(first);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("second"), any(Runnable.class))).thenReturn(second);
 		when(persistence.saveOrderedPage(eq(first), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 1, 1, 0, 1, 0, true, false, false));
 		when(persistence.saveOrderedPage(eq(second), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 1, 1, 0, 1, 0, true, false, false));
 
@@ -265,8 +286,8 @@ class XLikeSyncServiceTest {
 		assertEquals(2, summary.pagesFetched());
 		assertTrue(summary.hasMore());
 		assertTrue(summary.stoppedByMaxPages());
-		verify(client).fetchRecentLikes("999", 5, null);
-		verify(client).fetchRecentLikes("999", 5, "second");
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq("second"), any(Runnable.class));
 		verify(client).resolveUser();
 		verifyNoMoreInteractions(client);
 	}
@@ -279,7 +300,7 @@ class XLikeSyncServiceTest {
 		memory.repo.advance("saved-history", 5);
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
 		XLikePage first = page(1, 5, "latest-page-2");
-		when(client.fetchRecentLikes("999", 6, null)).thenReturn(first);
+		when(client.fetchRecentLikes(eq("999"), eq(6), eq(null), any(Runnable.class))).thenReturn(first);
 		when(persistence.saveOrderedPage(eq(first), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 5, 0, 5, 0, 0, true, false, false));
 
 		XLikeSyncSummary summary = service(client, persistence, memory.repo).syncRecent(6, 1);
@@ -289,20 +310,20 @@ class XLikeSyncServiceTest {
 		assertEquals("saved-history", memory.saved.get().nextToken());
 		assertEquals(5, memory.saved.get().maxResults());
 		assertEquals(Set.of("saved-history"), memory.seen);
-		verify(client).fetchRecentLikes("999", 6, null);
+		verify(client).fetchRecentLikes(eq("999"), eq(6), eq(null), any(Runnable.class));
 		verify(client).resolveUser();
 		verifyNoMoreInteractions(client);
 	}
 
 	@Test
-	void continuationClearsStateWhenNaturalEndMatchesPageLimit() {
+	void continuationStaysCompleteAfterNaturalEndAtPageLimit() {
 		XApiClient client = mock(XApiClient.class);
 		XLikePersistenceService persistence = mock(XLikePersistenceService.class);
 		MemoryContinuation memory = new MemoryContinuation();
 		memory.repo.advance("saved-history", 5);
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
 		XLikePage last = page(16, 17, null);
-		when(client.fetchRecentLikes("999", 5, "saved-history")).thenReturn(last);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("saved-history"), any(Runnable.class))).thenReturn(last);
 		when(persistence.saveOrderedPage(eq(last), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 2, 2, 0, 0, 2, false, false, false));
 
 		XLikeSyncSummary summary = service(client, persistence, memory.repo).syncContinuation(5, 1);
@@ -311,9 +332,11 @@ class XLikeSyncServiceTest {
 		assertFalse(summary.hasMore());
 		assertFalse(summary.stoppedByMaxPages());
 		assertFalse(summary.stoppedByInvalidToken());
-		assertNull(memory.saved.get());
+		assertEquals("COMPLETE", memory.saved.get().status());
 		assertTrue(memory.seen.isEmpty());
-		verify(client).fetchRecentLikes("999", 5, "saved-history");
+		assertEquals(0, service(client, persistence, memory.repo).syncContinuation(5, 1).pagesFetched());
+		verify(client, org.mockito.Mockito.never()).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq("saved-history"), any(Runnable.class));
 	}
 
 	@Test
@@ -322,21 +345,21 @@ class XLikeSyncServiceTest {
 			XApiClient client = mock(XApiClient.class);
 			XLikePersistenceService persistence = mock(XLikePersistenceService.class);
 			XLikePage first = new XLikePage(List.of(), true, token);
-			when(client.fetchRecentLikes("999", 5, null)).thenReturn(first);
+			when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(first);
 			when(persistence.saveOrderedPage(eq(first), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 0, 0, 0, 0, 0, true, false, false));
 			if (token.isEmpty()) {
 				XLikeSyncSummary summary = service(client, persistence).syncRecent(5, 3);
 				assertEquals(1, summary.pagesFetched());
 				assertTrue(summary.stoppedByInvalidToken());
-				verify(client).fetchRecentLikes("999", 5, null);
+				verify(client).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
 			} else {
 				XLikePage second = new XLikePage(List.of(), true, token);
-				when(client.fetchRecentLikes("999", 5, token)).thenReturn(second);
+				when(client.fetchRecentLikes(eq("999"), eq(5), eq(token), any(Runnable.class))).thenReturn(second);
 				XLikeSyncSummary summary = service(client, persistence).syncRecent(5, 3);
 				assertEquals(2, summary.pagesFetched());
 				assertTrue(summary.stoppedByInvalidToken());
-				verify(client).fetchRecentLikes("999", 5, null);
-				verify(client).fetchRecentLikes("999", 5, token);
+				verify(client).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
+				verify(client).fetchRecentLikes(eq("999"), eq(5), eq(token), any(Runnable.class));
 			}
 			verify(client).resolveUser();
 			verifyNoMoreInteractions(client);
@@ -344,7 +367,7 @@ class XLikeSyncServiceTest {
 	}
 
 	@Test
-	void historyContinuationSavesMaxPagesTokenAndClearsAtNaturalEnd() {
+	void historyContinuationSavesMaxPagesTokenAndCompletesAtNaturalEnd() {
 		XApiClient client = mock(XApiClient.class);
 		XLikePersistenceService persistence = mock(XLikePersistenceService.class);
 		MemoryContinuation memory = new MemoryContinuation();
@@ -354,10 +377,10 @@ class XLikeSyncServiceTest {
 		XLikePage third = page(11, 15, "page-4");
 		XLikePage fourth = page(16, 16, null);
 		XLikePage latest = page(17, 17, null);
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(first, latest);
-		when(client.fetchRecentLikes("999", 5, "page-2")).thenReturn(second);
-		when(client.fetchRecentLikes("999", 5, "page-3")).thenReturn(third);
-		when(client.fetchRecentLikes("999", 5, "page-4")).thenReturn(fourth);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(first, latest);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("page-2"), any(Runnable.class))).thenReturn(second);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("page-3"), any(Runnable.class))).thenReturn(third);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("page-4"), any(Runnable.class))).thenReturn(fourth);
 		when(persistence.saveOrderedPage(any(XLikePage.class), anyLong(), anyBoolean(), anySet())).thenAnswer(call -> {
 			XLikePage page = call.getArgument(0);
 			int count = page.candidates().size();
@@ -374,12 +397,12 @@ class XLikeSyncServiceTest {
 		assertEquals(1, resumed.pagesFetched());
 		assertEquals(1, resumed.newCount());
 		assertFalse(resumed.hasMore());
-		assertNull(memory.saved.get());
-		verify(client).fetchRecentLikes("999", 5, "page-4");
+		assertEquals("COMPLETE", memory.saved.get().status());
+		verify(client).fetchRecentLikes(eq("999"), eq(5), eq("page-4"), any(Runnable.class));
 
 		XLikeSyncSummary newest = service(client, persistence, memory.repo).syncRecent(5, 3);
 		assertEquals(1, newest.newCount());
-		verify(client, times(2)).fetchRecentLikes("999", 5, null);
+		verify(client, times(2)).fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class));
 		verify(client, times(3)).resolveUser();
 	}
 
@@ -391,8 +414,8 @@ class XLikeSyncServiceTest {
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
 		XLikePage first = page(1, 1, "same");
 		XLikePage repeated = page(2, 2, "same");
-		when(client.fetchRecentLikes("999", 5, null)).thenReturn(first);
-		when(client.fetchRecentLikes("999", 5, "same")).thenReturn(repeated);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq(null), any(Runnable.class))).thenReturn(first);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("same"), any(Runnable.class))).thenReturn(repeated);
 		when(persistence.saveOrderedPage(any(XLikePage.class), anyLong(), anyBoolean(), anySet())).thenReturn(new XLikeSyncSummary(1, 1, 1, 0, 1, 0, true, false, false));
 
 		service(client, persistence, memory.repo).syncContinuation(5, 1);
@@ -429,7 +452,7 @@ class XLikeSyncServiceTest {
 		MemoryContinuation memory = new MemoryContinuation();
 		memory.repo.advance("saved", 5);
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
-		when(client.fetchRecentLikes("999", 5, "saved"))
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("saved"), any(Runnable.class)))
 				.thenThrow(new XApiException("rate limited", 429))
 				.thenThrow(new XApiException("invalid token", 400));
 
@@ -451,7 +474,7 @@ class XLikeSyncServiceTest {
 		memory.repo.advance("saved", 5);
 		when(client.resolveUser()).thenReturn(new XApiClient.XUser("999", "me"));
 		XLikePage page = page(6, 10, "next");
-		when(client.fetchRecentLikes("999", 5, "saved")).thenReturn(page);
+		when(client.fetchRecentLikes(eq("999"), eq(5), eq("saved"), any(Runnable.class))).thenReturn(page);
 		when(persistence.saveOrderedPage(eq(page), anyLong(), anyBoolean(), anySet())).thenThrow(new IllegalStateException("database failure"));
 
 		assertThrows(IllegalStateException.class,
@@ -491,6 +514,11 @@ class XLikeSyncServiceTest {
 				saved.set(new XLikeSyncStateRepository.State(null, call.getArgument(0), "INVALID"));
 				return null;
 			}).when(repo).markInvalid(anyInt());
+			doAnswer(call -> {
+				saved.set(new XLikeSyncStateRepository.State(null, call.getArgument(0), "COMPLETE"));
+				seen.clear();
+				return null;
+			}).when(repo).markComplete(anyInt());
 			doAnswer(call -> {
 				saved.set(null);
 				seen.clear();

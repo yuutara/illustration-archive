@@ -17,6 +17,9 @@
 #ifndef AppGuid
   #define AppGuid "A4E73DBE-917A-4832-8CE6-0A9F0753A3CF"
 #endif
+#ifndef LibraryParent
+  #define LibraryParent "{localappdata}"
+#endif
 #ifndef AppDisplayName
   #define AppDisplayName "插画档案"
 #endif
@@ -189,6 +192,49 @@ begin
   end;
 end;
 
+function PathAttributes(Name: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+function OpenPath(Name: String; Access, Share: LongWord; Security: NativeUInt;
+  Creation, Flags: LongWord; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function FinalPath(Handle: THandle; Buffer: String; Size, Flags: LongWord): LongWord;
+  external 'GetFinalPathNameByHandleW@kernel32.dll stdcall';
+function ClosePath(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ Open with zero access and backup semantics so directories need no read access to their contents. }
+function RealPath(const Name: String): String;
+var
+  Handle: THandle;
+  Size, Error: LongWord;
+  Parent, Base: String;
+begin
+  Result := '';
+  Handle := OpenPath(Name, 0, 7, 0, 3, $02000000, 0);
+  if Handle = THandle(-1) then begin
+    Error := DLLGetLastError;
+    if (Error <> 2) and (Error <> 3) then Exit;
+    Parent := ExtractFileDir(Name);
+    if (Parent = '') or (Parent = Name) then Exit;
+    Base := RealPath(Parent);
+    if Base <> '' then Result := AddBackslash(Base) + ExtractFileName(Name);
+    Exit;
+  end;
+  try
+    SetLength(Base, 32768);
+    Size := FinalPath(Handle, Base, Length(Base), 0);
+    if (Size = 0) or (Size >= LongWord(Length(Base))) then Exit;
+    SetLength(Base, Size);
+    if CompareText(Copy(Base, 1, 8), '\\?\UNC\') = 0 then
+      Result := '\\' + Copy(Base, 9, Length(Base))
+    else if Copy(Base, 1, 4) = '\\?\' then
+      Result := Copy(Base, 5, Length(Base))
+    else Result := Base;
+  finally
+    ClosePath(Handle);
+  end;
+end;
+
 function DirKey(const Dir: String): String;
 begin
   Result := AnsiLowerCase(AddBackslash(ExpandFileName(Dir)));
@@ -203,14 +249,29 @@ var
   Target, Data: String;
 begin
   Result := '';
-  DataDirs[0] := ExpandConstant('{localappdata}\IllustrationArchive');
-  DataDirs[1] := ExpandConstant('{localappdata}\IllustrationArchivePoC');
+  DataDirs[0] := ExpandConstant('{#LibraryParent}\IllustrationArchive');
+  DataDirs[1] := ExpandConstant('{#LibraryParent}\IllustrationArchivePoC');
   DataDirs[2] := GetEnv('ILLUSTRATION_ARCHIVE_DESKTOP_HOME');
-  Target := DirKey(InstallDir);
+  Target := RealPath(ExpandFileName(InstallDir));
+  if Target = '' then begin
+    Result := InstallDir;
+    Exit;
+  end;
+  Target := DirKey(Target);
   for I := 0 to 2 do begin
     if DataDirs[I] = '' then
       Continue;
     Data := DirKey(DataDirs[I]);
+    if (Pos(Data, DirKey(InstallDir)) = 1) or (Pos(DirKey(InstallDir), Data) = 1) then begin
+      Result := DataDirs[I];
+      Exit;
+    end;
+    Data := RealPath(ExpandFileName(DataDirs[I]));
+    if Data = '' then begin
+      Result := DataDirs[I];
+      Exit;
+    end;
+    Data := DirKey(Data);
     if (Pos(Data, Target) = 1) or (Pos(Target, Data) = 1) then begin
       Result := DataDirs[I];
       Exit;
@@ -329,6 +390,31 @@ begin
   Result := (Path <> '') and (Path[1] <> '\') and (Path[1] <> '/') and (Pos(':', Path) = 0) and (Pos('..', Path) = 0);
 end;
 
+function SafeStalePath(const InstallDir, Candidate: String): Boolean;
+var
+  Root, Item, Parent, Actual, ActualRoot: String;
+  Attr: LongWord;
+begin
+  Result := False;
+  Root := RemoveBackslashUnlessRoot(ExpandFileName(InstallDir));
+  Item := ExpandFileName(Candidate);
+  if Pos(DirKey(Root), DirKey(Item)) <> 1 then Exit;
+  if CompareText(Item, Root) = 0 then Exit;
+  ActualRoot := RealPath(Root);
+  Actual := RealPath(Item);
+  if (ActualRoot = '') or (Actual = '') then Exit;
+  if (Pos(DirKey(ActualRoot), DirKey(Actual)) <> 1) or (DirKey(ActualRoot) = DirKey(Actual)) then Exit;
+  while True do begin
+    Attr := PathAttributes(Item);
+    if (Attr = $FFFFFFFF) or ((Attr and $0400) <> 0) then Exit;
+    if CompareText(Item, Root) = 0 then Break;
+    Parent := ExtractFileDir(Item);
+    if Parent = Item then Exit;
+    Item := Parent;
+  end;
+  Result := True;
+end;
+
 { Only files an earlier installer recorded go, never a folder's whole contents. The uninstall log keeps these entries
   too, so a file that cannot be deleted now still goes on uninstall. }
 procedure RemoveStaleFiles(const InstallDir: String; var Previous, Current: TArrayOfString);
@@ -346,11 +432,21 @@ begin
       Path := ManifestPath(Previous[I]);
       if (Keep.IndexOf(Path) >= 0) or not IsInsideInstallDir(Path) or not FileExists(InstallDir + Path) then
         Continue;
+      if not SafeStalePath(InstallDir, InstallDir + Path) then begin
+        Log('Skipped unsafe old file: ' + Path);
+        Continue;
+      end;
       if DeleteFile(InstallDir + Path) then begin
         Log('Removed old file: ' + Path);
         Dir := ExtractFileDir(InstallDir + Path);
-        while (CompareText(AddBackslash(Dir), InstallDir) <> 0) and RemoveDir(Dir) do
+        while CompareText(AddBackslash(Dir), InstallDir) <> 0 do begin
+          if not SafeStalePath(InstallDir, Dir) then begin
+            Log('Skipped unsafe old directory: ' + Dir);
+            Break;
+          end;
+          if not RemoveDir(Dir) then Break;
           Dir := ExtractFileDir(Dir);
+        end;
       end else begin
         Log('Could not remove old file: ' + Path);
         Left := Left + 1;

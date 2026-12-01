@@ -307,6 +307,52 @@ $odd = New-ScanImage 'odd'
 Set-Archive $odd ([Text.Encoding]::Unicode.GetBytes($odd)) 1
 Expect-Refused 'the package scan finds UTF-16 at an odd offset' 'must not ship' { & $checkPackage -Image $odd }
 
+# A missing JDK ensures that unexpected acceptance cannot start a build.
+$buildDesktop = Join-Path $PSScriptRoot 'build-desktop.ps1'
+$targetRoot = Join-Path $work 'build-safety'
+$targetImage = Join-Path $targetRoot 'IllustrationArchive'
+$marker = New-Item -ItemType File (Join-Path $targetImage 'keep.txt') -Force
+$savedAppData = $env:LOCALAPPDATA
+$savedLibrary = $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME
+try {
+    $env:LOCALAPPDATA = Join-Path $work 'synthetic-appdata'
+    $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $null
+    $checkTarget = { & $buildDesktop -OutputDir $targetRoot -JavaHome (Join-Path $work 'missing-jdk') }
+    Expect-Refused 'build preserves a non-image directory' 'Not a jpackage image' $checkTarget
+    New-Item -ItemType File (Join-Path $targetImage 'IllustrationArchive.exe'), (Join-Path $targetImage 'app\.jpackage.xml') -Force | Out-Null
+    foreach ($homePath in $targetImage, (Join-Path $targetImage 'child'), $targetRoot) {
+        $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $homePath
+        Expect-Refused 'build rejects overlap with library' 'overlaps a library' $checkTarget
+    }
+    $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $null
+    Expect-Refused 'owned image passes preflight' 'jlink / jpackage not found' $checkTarget
+    $alias = New-Item -ItemType Junction -Path (Join-Path $work 'build-alias') -Target $targetRoot
+    try {
+        $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = Join-Path $alias.FullName 'IllustrationArchive'
+        Expect-Refused 'build resolves a library alias' 'overlaps a library' $checkTarget
+    } finally {
+        [IO.Directory]::Delete($alias.FullName)
+        $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $null
+    }
+    New-Item -ItemType Directory (Join-Path $targetImage 'media') | Out-Null
+    Expect-Refused 'build preserves images mixed with library files' 'contains library data' $checkTarget
+    Report 'build left original marker untouched' (Test-Path -LiteralPath $marker.FullName)
+} finally {
+    $env:LOCALAPPDATA = $savedAppData
+    $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $savedLibrary
+}
+
+foreach ($key in 'access-key', 'secret-key') {
+    $fixture = New-ScanImage "s3-$key"
+    $jar = Join-Path $fixture 'app\lib\config.jar'
+    New-FakeJar $jar @{ 'application.properties' = "storage.s3.$key = test-only-credential" }
+    $output = & { try { & $checkPackage -Image $fixture; 'accepted' } catch { 'refused' } } 6>&1
+    Report "S3 $key literal is refused and redacted" ($output -contains 'refused' -and ($output -join ' ').Contains("storage.s3.$key") -and ($output -join ' ') -notmatch 'test-only-credential')
+    Remove-Item -LiteralPath $jar
+    New-FakeJar $jar @{ 'application.properties' = ('storage.s3.' + $key + ' = ${TEST_VAR}' + [Environment]::NewLine + 'storage.s3.' + $key + '=${TEST_VAR:}') }
+    Report "S3 $key environment references pass" $(try { & $checkPackage -Image $fixture 6>$null; $true } catch { $false })
+}
+
 # build-release.ps1 refuses bad input before it builds anything
 
 function Invoke-Release([string]$Ver = '9.8.7', [string]$Commit = 'HEAD', [string]$Dir = (Join-Path $work "release-$(New-Guid)")) {

@@ -86,12 +86,23 @@ public class TrashRepository {
 		);
 	}
 
-	public List<Long> lockAllTrashedIds(int limit) {
-		return jdbcTemplate.queryForList(
-				"SELECT id FROM illustration WHERE trashed_at IS NOT NULL ORDER BY trashed_at ASC, id ASC LIMIT ? FOR UPDATE",
-				Long.class,
-				limit
-		);
+	public record TrashedSnapshot(long id, LocalDateTime trashedAt) {}
+
+	public List<TrashedSnapshot> snapshotTrashed() {
+		return jdbcTemplate.query("SELECT id, trashed_at FROM illustration WHERE trashed_at IS NOT NULL ORDER BY id",
+				(rs, row) -> new TrashedSnapshot(rs.getLong(1), rs.getObject(2, LocalDateTime.class)));
+	}
+
+	public List<Long> lockSnapshot(List<TrashedSnapshot> batch) {
+		var expected = new java.util.HashMap<Long, LocalDateTime>();
+		batch.forEach(item -> expected.put(item.id(), item.trashedAt()));
+		List<Long> matching = new java.util.ArrayList<>();
+		jdbcTemplate.query("SELECT id, trashed_at FROM illustration WHERE id IN (" + marks(batch.size()) + ") ORDER BY id FOR UPDATE",
+				rs -> {
+					long id = rs.getLong(1);
+					if (expected.get(id).equals(rs.getObject(2, LocalDateTime.class))) matching.add(id);
+				}, expected.keySet().toArray());
+		return matching;
 	}
 
 	public List<Long> lockExpiredTrashedIds(Instant cutoff, int limit) {

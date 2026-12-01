@@ -11,6 +11,7 @@ import com.yuutara.illustrationarchive.repository.PendingAssetCleanupRepository.
 import com.yuutara.illustrationarchive.repository.TrashRepository;
 import com.yuutara.illustrationarchive.service.IllustrationTrashDatabaseService.PurgeBatch;
 import com.yuutara.illustrationarchive.storage.FileStorage;
+import com.yuutara.illustrationarchive.storage.StorageKeyLocks;
 import com.yuutara.illustrationarchive.storage.ThumbnailStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
+import java.time.ZoneOffset;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 
@@ -46,6 +50,8 @@ public class IllustrationTrashService {
 	private final ThumbnailStorage thumbnailStorage;
 	private final MaintenanceGate maintenanceGate;
 	private final Clock clock;
+	// Both databases store milliseconds. A restore/re-trash in the same tick must still get a new generation.
+	private final List<Set<Long>> clearingTimestamps = new ArrayList<>();
 	private final ReentrantLock cleanupLock = new ReentrantLock();
 
 	@Autowired
@@ -83,15 +89,21 @@ public class IllustrationTrashService {
 		if (id <= 0) {
 			throw new IllustrationNotFoundException(id);
 		}
-		TrashMoveResult result = databaseService.moveToTrash(List.of(id), clock.instant());
+		TrashMoveResult result = moveToTrash(List.of(id));
 		if (result.movedCount() == 0) {
 			throw new IllustrationNotFoundException(id);
 		}
 	}
 
-	public TrashMoveResult moveToTrash(List<Long> ids) {
+	public synchronized TrashMoveResult moveToTrash(List<Long> ids) {
 		List<Long> normalized = normalizeWorkIds(ids);
-		return databaseService.moveToTrash(normalized, clock.instant());
+		long millis = clock.millis();
+		while (reservedByClear(millis)) millis++;
+		return databaseService.moveToTrash(normalized, Instant.ofEpochMilli(millis));
+	}
+
+	private boolean reservedByClear(long millis) {
+		return clearingTimestamps.stream().anyMatch(stamps -> stamps.contains(millis));
 	}
 
 	public TrashRestoreResult restoreFromTrash(List<Long> ids) {
@@ -130,16 +142,26 @@ public class IllustrationTrashService {
 
 	public TrashPurgeResult purgeAll() {
 		List<Long> purgedIds = new ArrayList<>();
-		for (;;) {
-			PurgeBatch batch = databaseService.purgeAllBatch(PURGE_BATCH_SIZE, clock.instant());
-			if (batch.purgedIds().isEmpty()) {
-				break;
+		List<TrashRepository.TrashedSnapshot> snapshot;
+		Set<Long> timestamps = new HashSet<>();
+		synchronized (this) {
+			snapshot = trashRepository.snapshotTrashed();
+			snapshot.forEach(row -> timestamps.add(row.trashedAt().toInstant(ZoneOffset.UTC).toEpochMilli()));
+			clearingTimestamps.add(timestamps);
+		}
+		try {
+			for (int start = 0; start < snapshot.size(); start += PURGE_BATCH_SIZE) {
+				var batch = snapshot.subList(start, Math.min(start + PURGE_BATCH_SIZE, snapshot.size()));
+				purgedIds.addAll(databaseService.purgeAllBatch(batch, clock.instant()).purgedIds());
 			}
-			purgedIds.addAll(batch.purgedIds());
+		} finally {
+			synchronized (this) {
+				clearingTimestamps.remove(timestamps);
+			}
 		}
 		int cleaned = drainPendingCleanups(() -> false);
 		int pending = cleanupRepository.count();
-		return new TrashPurgeResult(purgedIds.size(), purgedIds.size(), List.copyOf(purgedIds), cleaned, pending);
+		return new TrashPurgeResult(snapshot.size(), purgedIds.size(), List.copyOf(purgedIds), cleaned, pending);
 	}
 
 	/**
@@ -155,7 +177,8 @@ public class IllustrationTrashService {
 		}
 		try {
 			int purged = 0;
-			int cleaned = drainPendingCleanups(shouldStop);
+			long highWater = cleanupRepository.findMaxId();
+			int cleaned = drainRange(0, highWater, shouldStop);
 			Instant cutoff = clock.instant().minus(Duration.ofDays(RETENTION_DAYS));
 			while (!shouldStop.getAsBoolean()) {
 				PurgeBatch batch = databaseService.purgeExpiredBatch(cutoff, PURGE_BATCH_SIZE, clock.instant());
@@ -163,7 +186,9 @@ public class IllustrationTrashService {
 					break;
 				}
 				purged += batch.purgedIds().size();
-				cleaned += drainPendingCleanups(shouldStop);
+				long next = Math.max(highWater, cleanupRepository.findMaxId());
+				cleaned += drainRange(highWater, next, shouldStop);
+				highWater = next;
 			}
 			return new BackgroundPurgeOutcome(true, purged, cleaned, cleanupRepository.count());
 		} finally {
@@ -178,15 +203,20 @@ public class IllustrationTrashService {
 	}
 
 	private int drainPendingCleanups(BooleanSupplier shouldStop) {
+		return drainRange(0, cleanupRepository.findMaxId(), shouldStop);
+	}
+
+	private int drainRange(long after, long max, BooleanSupplier shouldStop) {
 		cleanupLock.lock();
 		try {
 			int cleaned = 0;
-			for (PendingCleanupEntry entry : cleanupRepository.findAllOrdered()) {
-				if (shouldStop.getAsBoolean()) {
-					break;
-				}
-				if (deleteFilesAndMarkCleaned(entry)) {
-					cleaned++;
+			while (after < max && !shouldStop.getAsBoolean()) {
+				var page = cleanupRepository.findBatchAfter(after, max, PURGE_BATCH_SIZE);
+				if (page.isEmpty()) break;
+				for (var entry : page) {
+					if (shouldStop.getAsBoolean()) return cleaned;
+					if (deleteFilesAndMarkCleaned(entry)) cleaned++;
+					after = entry.id();
 				}
 			}
 			return cleaned;
@@ -197,10 +227,10 @@ public class IllustrationTrashService {
 
 	private boolean deleteFilesAndMarkCleaned(PendingCleanupEntry entry) {
 		try {
-			if (hasThumbnail(entry.mimeType())) {
-				thumbnailStorage.deleteThumbnail(entry.storageKey());
+			synchronized (StorageKeyLocks.forKey(entry.storageKey())) {
+				if (hasThumbnail(entry.mimeType())) thumbnailStorage.deleteThumbnail(entry.storageKey());
+				fileStorage.delete(entry.storageKey());
 			}
-			fileStorage.delete(entry.storageKey());
 			cleanupRepository.deleteById(entry.id());
 			return true;
 		} catch (RuntimeException exception) {

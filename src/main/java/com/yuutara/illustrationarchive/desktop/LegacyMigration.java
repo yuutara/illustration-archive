@@ -1,5 +1,7 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import com.yuutara.illustrationarchive.storage.FileStorageValidationException;
+import com.yuutara.illustrationarchive.storage.LocalMediaPaths;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.flywaydb.core.api.MigrationVersion;
@@ -14,6 +16,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
@@ -119,9 +122,10 @@ public final class LegacyMigration {
 		if (Files.exists(destination) && !isEmptyDirectory(destination)) {
 			throw new MaintenanceException("目标文件夹已存在且不是空的，所以没有改动任何东西：" + destination);
 		}
-		Path staging = destination.resolveSibling(destination.getFileName() + ".migrating-"
-				+ DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now()));
-		Files.createDirectories(staging);
+		Path parent = Files.createDirectories(destination.getParent());
+		Path staging = OwnedDirectory.create(parent, () -> destination.getFileName() + ".migrating-"
+				+ DateTimeFormatter.ofPattern("yyyyMMddHHmmss").format(LocalDateTime.now())
+				+ "-" + UUID.randomUUID().toString().replace("-", ""));
 		boolean moved = false;
 		try {
 			Result result = fill(source, mediaRoot, staging, QUIET);
@@ -160,7 +164,7 @@ public final class LegacyMigration {
 
 	private static Result fill(DataSource source, Path mediaRoot, Path folder, LibraryBackup.Progress progress)
 			throws SQLException, IOException, MaintenanceException {
-		Path media = Files.createDirectories(folder.resolve("media"));
+		Path media = new LocalMediaPaths(folder).createDirectory(Path.of("media"));
 		String url = "jdbc:h2:file:" + folder.resolve("data").resolve("archive").toAbsolutePath() + DesktopServer.H2_COMPATIBILITY
 				+ ";DB_CLOSE_ON_EXIT=FALSE";
 		return copy(source, mediaRoot, new DriverManagerDataSource(url, "sa", ""), media, progress);
@@ -172,6 +176,8 @@ public final class LegacyMigration {
 	 */
 	private static Result copy(DataSource source, Path mediaRoot, DataSource target, Path mediaTarget,
 			LibraryBackup.Progress progress) throws SQLException, IOException, MaintenanceException {
+		LocalMediaPaths sourcePaths = new LocalMediaPaths(mediaRoot);
+		LocalMediaPaths targetPaths = mediaTarget == null ? null : new LocalMediaPaths(mediaTarget);
 		Snapshot snapshot;
 		try (Connection from = source.getConnection()) {
 			// Read-only first: MySQL refuses to change this inside a transaction. One transaction is one snapshot,
@@ -199,7 +205,7 @@ public final class LegacyMigration {
 				}
 			}
 		}
-		return copyMedia(snapshot, schemaAfter, mediaRoot, mediaTarget, progress);
+		return copyMedia(snapshot, schemaAfter, sourcePaths, targetPaths, progress);
 	}
 
 	private static Snapshot read(Connection from, DataSource target, Path mediaTarget, LibraryBackup.Progress progress)
@@ -389,47 +395,52 @@ public final class LegacyMigration {
 		return files;
 	}
 
-	private static Result copyMedia(Snapshot snapshot, String schemaAfter, Path mediaRoot, Path mediaTarget,
+	private static Result copyMedia(Snapshot snapshot, String schemaAfter, LocalMediaPaths source, LocalMediaPaths target,
 			LibraryBackup.Progress progress) throws IOException, MaintenanceException {
-		Path root = mediaRoot.toAbsolutePath().normalize();
 		List<String> problems = new ArrayList<>();
 		long files = 0;
 		long bytes = 0;
 		LibraryBackup.Meter meter = new LibraryBackup.Meter(progress,
-				mediaTarget == null ? "正在核对媒体文件…" : "正在复制并核对媒体文件…", snapshot.bytes(), 0.35, 1);
+				target == null ? "正在核对媒体文件…" : "正在复制并核对媒体文件…", snapshot.bytes(), 0.35, 1);
 		for (AssetFile asset : snapshot.assets()) {
-			Path original = root.resolve(asset.storageKey()).normalize();
-			if (!original.startsWith(root)) {
+			try {
+				Path key = Path.of(asset.storageKey());
+				Path original = source.existing(key);
+				if (original == null) {
+					problems.add("缺少文件：" + asset.storageKey());
+					continue;
+				}
+				String hash = transfer(original, target, key);
+				if (asset.sha256() != null && !asset.sha256().equalsIgnoreCase(hash)) {
+					problems.add("内容与记录的 SHA-256 不符：" + asset.storageKey());
+				}
+				long size = Files.size(original);
+				files++;
+				bytes += size;
+				Path thumbKey = Path.of("thumbnails").resolve(key);
+				Path thumbnail = source.existing(thumbKey);
+				if (target != null && thumbnail != null) transfer(thumbnail, target, thumbKey);
+				meter.add(size);
+			} catch (FileStorageValidationException | InvalidPathException unsafe) {
 				problems.add("存储路径超出了媒体文件夹：" + asset.storageKey());
-				continue;
 			}
-			if (!Files.isRegularFile(original)) {
-				problems.add("缺少文件：" + asset.storageKey());
-				continue;
-			}
-			String hash = transfer(original, mediaTarget == null ? null : mediaTarget.resolve(asset.storageKey()));
-			if (asset.sha256() != null && !asset.sha256().equalsIgnoreCase(hash)) {
-				problems.add("内容与记录的 SHA-256 不符：" + asset.storageKey());
-			}
-			long size = Files.size(original);
-			files++;
-			bytes += size;
-			Path thumbnail = root.resolve("thumbnails").resolve(asset.storageKey()).normalize();
-			if (mediaTarget != null && thumbnail.startsWith(root) && Files.isRegularFile(thumbnail)) {
-				transfer(thumbnail, mediaTarget.resolve("thumbnails").resolve(asset.storageKey()));
-			}
-			meter.add(size);
 		}
 		return new Result(snapshot.rows(), files, bytes, List.copyOf(problems), snapshot.schemaBefore(), schemaAfter);
 	}
 
-	private static String transfer(Path source, Path destination) throws IOException {
+	private static String transfer(Path source, LocalMediaPaths target, Path key) throws IOException {
+		Path destination;
+		try {
+			destination = target == null ? null : target.destination(key);
+		} catch (FileStorageValidationException unsafeDestination) {
+			// A redirected staging directory must never be installed, even when missing source media are accepted.
+			throw new IOException("目标媒体目录经过了链接：" + key, unsafeDestination);
+		}
 		MessageDigest digest = LibraryBackup.sha256();
-		try (InputStream input = new DigestInputStream(Files.newInputStream(source), digest)) {
+		try (InputStream input = new DigestInputStream(Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS), digest)) {
 			if (destination == null) {
 				input.transferTo(java.io.OutputStream.nullOutputStream());
 			} else {
-				Files.createDirectories(destination.getParent());
 				Files.copy(input, destination);
 			}
 		}

@@ -55,6 +55,7 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -345,6 +346,34 @@ class DesktopXIntegrationTest {
 		assertTrue(apiPaths.stream().anyMatch(path -> path.startsWith("/2/users/42/liked_tweets") && path.contains("pagination_token=" + cursor)),
 				apiPaths.toString());
 		assertTrue(apiPaths.stream().noneMatch(path -> path.contains("/2/users/43/")), apiPaths.toString());
+	}
+
+	@Test
+	void replacingLoginDuringUserLookupCannotRepopulateTheObservedAccount() throws Exception {
+		var running = start();
+		String cookie = sessionCookie(running);
+		connect(running, cookie);
+		var state = running.context().getBean(com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository.class);
+		state.bindAccount("99");
+		state.advance("fixture-history", 25);
+		state.observeAccount("42", "user42");
+		heldUser = new HeldExchange();
+		try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+			var sync = workers.submit(() -> send(running, cookie, "POST", "/api/x-import/sync", ""));
+			try {
+				heldUser.awaitArrival();
+				connect(running, cookie);
+				assertNull(state.loadAccount().orElseThrow().observedId());
+			} finally {
+				heldUser.release();
+			}
+			assertEquals("ACCOUNT_MISMATCH", json(sync.get(5, TimeUnit.SECONDS)).path("recent").path("stopReason").asText());
+		}
+		var account = state.loadAccount().orElseThrow();
+		assertNull(account.observedId());
+		assertEquals("99", account.ownerId());
+		assertEquals("fixture-history", state.load().orElseThrow().nextToken());
+		assertEquals(List.of("/2/users/me"), apiPaths);
 	}
 
 	@Test

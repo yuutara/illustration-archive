@@ -11,9 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -34,9 +32,7 @@ public class FileStorageService implements FileStorage {
 	private static final DateTimeFormatter STORAGE_MONTH_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM");
 
 	private final Path storageRoot;
-	private final Path desktopHome;
-	private final Path pinnedDesktopHomeRealPath;
-	private final Path pinnedStorageRootRealPath;
+	private final LocalMediaPaths paths;
 
 	public FileStorageService(String storageRootDir) {
 		this(storageRootDir, null);
@@ -47,11 +43,8 @@ public class FileStorageService implements FileStorage {
 			@Value("${illustration-archive.storage.root-dir}") String storageRootDir,
 			@Value("${illustration-archive.desktop.home-dir:}") String desktopHomeDir) {
 		this.storageRoot = Path.of(storageRootDir).toAbsolutePath().normalize();
-		this.desktopHome = (desktopHomeDir == null || desktopHomeDir.isBlank())
-				? null
-				: Path.of(desktopHomeDir).toAbsolutePath().normalize();
-		this.pinnedDesktopHomeRealPath = tryRealPath(this.desktopHome);
-		this.pinnedStorageRootRealPath = this.desktopHome == null ? tryRealPath(this.storageRoot) : null;
+		Path home = desktopHomeDir == null || desktopHomeDir.isBlank() ? null : Path.of(desktopHomeDir);
+		this.paths = new LocalMediaPaths(storageRoot, home);
 	}
 
 	public StoredFile store(String originalFilename, InputStream source) {
@@ -67,9 +60,8 @@ public class FileStorageService implements FileStorage {
 			validateExtensionMatchesFormat(extension, actualFormat);
 
 			String storageKey = createStorageKey(extension);
-			Path targetPath = resolveStoragePath(storageKey);
+			Path targetPath = destination(storageKey);
 			Path monthDirectory = targetPath.getParent();
-			Files.createDirectories(monthDirectory);
 
 			if (Files.exists(targetPath)) {
 				throw new FileStorageException("A generated storage path already exists.");
@@ -78,7 +70,7 @@ public class FileStorageService implements FileStorage {
 			temporaryFile = Files.createTempFile(monthDirectory, ".upload-", ".tmp");
 			long savedSize = writeFile(inputStream, signature, temporaryFile);
 			if (actualFormat == ImageFormat.MP4) Mp4Validation.validate(temporaryFile);
-			moveWithoutReplacing(temporaryFile, targetPath);
+			moveWithoutReplacing(temporaryFile, destination(storageKey));
 			temporaryFile = null;
 
 			return new StoredFile(
@@ -96,9 +88,8 @@ public class FileStorageService implements FileStorage {
 	}
 
 	public void delete(String storageKey) {
-		Path filePath = resolveStoragePath(storageKey);
 		try {
-			Path safePath = resolveRealPathWithinRootForDelete(filePath);
+			Path safePath = existing(storageKey);
 			if (safePath != null) {
 				Files.deleteIfExists(safePath);
 			}
@@ -107,99 +98,19 @@ public class FileStorageService implements FileStorage {
 		}
 	}
 
-	private Path resolveRealPathWithinRootForDelete(Path filePath) throws IOException {
-		Path realRoot = resolveRealStorageRootForDelete();
-		if (realRoot == null) {
-			return null;
-		}
-		Path relative = storageRoot.relativize(filePath);
-		Path parentRelative = relative.getNameCount() > 1 ? relative.subpath(0, relative.getNameCount() - 1) : null;
-		Path current = parentRelative == null ? realRoot : resolveDirectorySegments(realRoot, parentRelative);
-		if (current == null) {
-			return null;
-		}
-		Path leaf = current.resolve(relative.getFileName());
-		if (Files.notExists(leaf, LinkOption.NOFOLLOW_LINKS)) {
-			return null;
-		}
-		BasicFileAttributes attrs = Files.readAttributes(leaf, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-		if (attrs.isSymbolicLink() || attrs.isOther() || attrs.isDirectory() || !attrs.isRegularFile()) {
-			throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-		}
-		Path realLeaf = leaf.toRealPath();
-		if (!realLeaf.startsWith(realRoot) || !current.equals(realLeaf.getParent())) {
-			throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-		}
-		return realLeaf;
+	Path existing(String storageKey) throws IOException {
+		return paths.existing(storageRoot.relativize(resolveStoragePath(storageKey)));
 	}
 
-	private Path resolveRealStorageRootForDelete() throws IOException {
-		if (desktopHome != null) {
-			if (!storageRoot.startsWith(desktopHome) || storageRoot.equals(desktopHome)) {
-				throw new FileStorageValidationException("Storage root must stay within the desktop library home.");
-			}
-			if (Files.notExists(desktopHome, LinkOption.NOFOLLOW_LINKS)) {
-				return null;
-			}
-			Path realHome = desktopHome.toRealPath();
-			if (pinnedDesktopHomeRealPath != null && !realHome.equals(pinnedDesktopHomeRealPath)) {
-				throw new FileStorageValidationException("Desktop library home must stay at its anchored location.");
-			}
-			return resolveDirectorySegments(realHome, desktopHome.relativize(storageRoot));
-		}
-		if (Files.notExists(storageRoot, LinkOption.NOFOLLOW_LINKS)) {
-			return null;
-		}
-		Path realRoot = storageRoot.toRealPath();
-		if (pinnedStorageRootRealPath != null && !realRoot.equals(pinnedStorageRootRealPath)) {
-			throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-		}
-		return realRoot;
-	}
-
-	private static Path resolveDirectorySegments(Path realAnchor, Path relativeDirs) throws IOException {
-		Path current = realAnchor;
-		for (Path segment : relativeDirs) {
-			current = current.resolve(segment);
-			if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) {
-				return null;
-			}
-			BasicFileAttributes attrs = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-			if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isDirectory()) {
-				throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-			}
-			Path realDir = current.toRealPath();
-			if (!realDir.startsWith(realAnchor) || !current.getParent().equals(realDir.getParent())) {
-				throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-			}
-			current = realDir;
-		}
-		return current;
-	}
-
-	private static Path tryRealPath(Path path) {
-		if (path == null || Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
-			return null;
-		}
-		try {
-			return path.toRealPath();
-		} catch (IOException ignored) {
-			return null;
-		}
+	Path destination(String storageKey) throws IOException {
+		return paths.destination(storageRoot.relativize(resolveStoragePath(storageKey)));
 	}
 
 	public Resource load(String storageKey) {
-		Path filePath = resolveStoragePath(storageKey);
-		if (!Files.isRegularFile(filePath)) {
-			throw new FileStorageException("Stored file does not exist or is not a regular file.");
-		}
 		try {
-			Path realRoot = storageRoot.toRealPath();
-			Path realFile = filePath.toRealPath();
-			if (!realFile.startsWith(realRoot)) {
-				throw new FileStorageValidationException("Stored file must stay within the configured storage root.");
-			}
-			return new FileSystemResource(realFile);
+			Path file = existing(storageKey);
+			if (file == null) throw new FileStorageException("Stored file does not exist or is not a regular file.");
+			return new FileSystemResource(file);
 		} catch (IOException exception) {
 			throw new FileStorageException("Failed to locate stored file.", exception);
 		}
@@ -335,13 +246,13 @@ public class FileStorageService implements FileStorage {
 		Files.move(temporaryFile, targetPath);
 	}
 
-	private void deleteTemporaryFile(Path temporaryFile) {
+	void deleteTemporaryFile(Path temporaryFile) {
 		if (temporaryFile == null) {
 			return;
 		}
 		try {
-			Files.deleteIfExists(temporaryFile);
-		} catch (IOException ignored) {
+			paths.deleteTemporaryFile(temporaryFile);
+		} catch (IOException | RuntimeException ignored) {
 			// The original storage failure is more useful to the caller than cleanup failure.
 		}
 	}

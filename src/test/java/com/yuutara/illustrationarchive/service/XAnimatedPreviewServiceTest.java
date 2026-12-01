@@ -37,9 +37,8 @@ class XAnimatedPreviewServiceTest {
 					return response(200, body, Map.of("Content-Type", List.of("video/mp4"), "Content-Length", List.of("4")));
 				});
 		try (var preview = service.open(7, "g")) {
-			assertSame(body, preview.body());
 			assertEquals(4, preview.contentLength());
-			assertEquals(4, body.available(), "Service must not consume or buffer the body");
+			assertEquals(4, preview.body().available(), "Service must not consume or buffer the body");
 			assertArrayEquals(new byte[]{1, 2, 3, 4}, preview.body().readAllBytes());
 		}
 		assertTrue(body.closed);

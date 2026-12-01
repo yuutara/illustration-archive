@@ -1,5 +1,6 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import com.yuutara.illustrationarchive.support.WindowsPathFixtures;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.AfterEach;
@@ -238,6 +239,96 @@ class LegacyMigrationTest {
 		LegacyMigration.Result accepted = LegacyMigration.execute(source, media, target, true);
 		assertEquals(1, accepted.problems().size());
 		assertTrue(Files.isDirectory(target));
+	}
+
+	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+	void importsOriginalAndThumbnailThroughShortPaths() throws Exception {
+		Path parent = Files.createDirectory(workspace.resolve("Long legacy parent directory"));
+		Files.move(media, parent.resolve("old-media"));
+		checkAliasedImport(WindowsPathFixtures.shortPath(parent));
+	}
+
+	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+	void importsOriginalAndThumbnailThroughALegitimateParentJunction() throws Exception {
+		Path parent = Files.createDirectory(workspace.resolve("legacy-parent"));
+		Files.move(media, parent.resolve("old-media"));
+		Path alias = workspace.resolve("legacy-alias");
+		WindowsPathFixtures.junction(alias, parent);
+		try {
+			checkAliasedImport(alias);
+		} finally {
+			Files.delete(alias);
+		}
+	}
+
+	private void checkAliasedImport(Path parent) throws Exception {
+		Path target = parent.resolve("copy");
+		var result = LegacyMigration.execute(source, parent.resolve("old-media"), target, false);
+		assertEquals(1, result.files());
+		assertTrue(result.problems().isEmpty());
+		assertEquals("image-bytes", Files.readString(target.resolve("media/2026-10/work.png")));
+		assertEquals("thumb", Files.readString(target.resolve("media/thumbnails/2026-10/work.png")));
+	}
+
+	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+	void mediaRootJunctionIsReportedAndItsFilesAreNotCopied() throws Exception {
+		Path alias = workspace.resolve("legacy-alias");
+		var link = new ProcessBuilder("cmd", "/c", "mklink", "/J", alias.toString(), media.toString()).start();
+		assertEquals(0, link.waitFor());
+		try {
+			var result = LegacyMigration.check(source, alias);
+			assertEquals(0, result.files());
+			assertEquals(1, result.problems().size());
+			Path target = workspace.resolve("copy");
+			assertThrows(MaintenanceException.class, () -> LegacyMigration.execute(source, alias, target, false));
+			assertFalse(Files.exists(target));
+		} finally {
+			Files.delete(alias);
+		}
+	}
+
+	@Test
+	@org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+	void aLinkedDestinationMonthAbortsThePreparedImport() throws Exception {
+		Path incoming = Files.createDirectory(workspace.resolve("incoming"));
+		Path targetMedia = Files.createDirectory(incoming.resolve("media"));
+		Path outside = Files.createDirectory(workspace.resolve("elsewhere"));
+		Path alias = targetMedia.resolve("2026-10");
+		var link = new ProcessBuilder("cmd", "/c", "mklink", "/J", alias.toString(), outside.toString()).start();
+		assertEquals(0, link.waitFor());
+		try {
+			var old = new LegacyMigration.Source("fixture", "archive", media.toString(), source, List.of());
+			assertThrows(java.io.IOException.class, () -> LegacyMigration.prepare(old, media, incoming, (stage, fraction) -> {}));
+			assertFalse(Files.exists(outside.resolve("work.png")));
+		} finally {
+			Files.delete(alias);
+		}
+	}
+
+	@Test
+	void ownedDirectoryRetriesACollisionWithoutTouchingTheExistingOperation() throws Exception {
+		Path busy = Files.createDirectory(workspace.resolve("busy"));
+		Path marker = Files.writeString(busy.resolve("journal.properties"), "existing");
+		var names = List.of("busy", "fresh").iterator();
+		Path owned = OwnedDirectory.create(workspace, names::next);
+		LibraryRestore.deleteTree(owned);
+		assertEquals("existing", Files.readString(marker));
+	}
+
+	@Test
+	void ownedDirectoryStopsAfterRepeatedCollisionsAndPreservesTheOccupant() throws Exception {
+		Path busy = Files.createDirectory(workspace.resolve("busy"));
+		Path marker = Files.writeString(busy.resolve("journal.properties"), "existing");
+		var attempts = new java.util.concurrent.atomic.AtomicInteger();
+		assertThrows(java.io.IOException.class, () -> OwnedDirectory.create(workspace, () -> {
+			assertTrue(attempts.incrementAndGet() <= 64, "unbounded collision retry");
+			return "busy";
+		}));
+		assertEquals(64, attempts.get());
+		assertEquals("existing", Files.readString(marker));
 	}
 
 	@Test

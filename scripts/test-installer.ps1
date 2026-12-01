@@ -106,7 +106,7 @@ function New-Setup([string]$Version, [string]$Label, [string]$WrongDigestFor = '
     $image = Join-Path $work "image-$Version"
     Write-Manifest $image (Join-Path $stage 'install-manifest.txt') $WrongDigestFor
     $output = & $Compiler '/Qp' "/DAppVersion=$Version" "/DImageDir=$image" "/DStageDir=$stage" `
-        "/DAppGuid=$testGuid" "/DAppDisplayName=$appName" "/DWebView2Key=$runtimeSubKey" "/DProcessClass=$ProcessClass" `
+        "/DLibraryParent=$work\synthetic-local-appdata" "/DAppGuid=$testGuid" "/DAppDisplayName=$appName" "/DWebView2Key=$runtimeSubKey" "/DProcessClass=$ProcessClass" `
         "/O$work" "/Fsetup-$Label" $iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed for ${Label}:`n$($output -join "`n")" }
     Join-Path $work "setup-$Label.exe"
@@ -270,6 +270,10 @@ function Test-InstallerRuns {
     $absolute = Join-Path $work 'absolute.txt'
     Set-Content -LiteralPath $outside, $absolute -Value 'not the installer''s'
     Add-Content -LiteralPath (& $installed 'install-manifest.txt') -Value @(("0" * 64) + '  ..\outside.txt'), @(("0" * 64) + "  $absolute")
+    $linkedRoot = New-Item -ItemType Directory (Join-Path $work 'stale-fixture')
+    $sentinel = New-Item -ItemType File (Join-Path $linkedRoot.FullName 'preserve.txt')
+    $junction = New-Item -ItemType Junction -Path (& $installed 'linked-folder') -Target $linkedRoot.FullName
+    Add-Content -LiteralPath (& $installed 'install-manifest.txt') -Value (('0' * 64) + '  linked-folder\preserve.txt')
     $editedManifest = Get-Content -LiteralPath (& $installed 'install-manifest.txt') -Raw
 
     # What Setup's "skip this file" leaves behind: one file on disk is not the file that was built.
@@ -284,6 +288,8 @@ function Test-InstallerRuns {
     Report 'same file version still replaces bytes' (Test-SameBytes (& $imageOf '1.10' 'runtime\bin\same-version.exe') (& $installed 'runtime\bin\same-version.exe'))
     Report 'recorded manifest is now the new one' (Test-SameBytes (& $installed 'install-manifest.txt') (Join-Path $work 'stage-1.10\install-manifest.txt'))
     Report 'a manifest line cannot reach outside the folder' ((Test-Path -LiteralPath $outside) -and (Test-Path -LiteralPath $absolute))
+    Report 'stale cleanup preserved the junction target' (Test-Path -LiteralPath $sentinel.FullName)
+    [IO.Directory]::Delete($junction.FullName)
     Report 'old library is gone' (-not (Test-Path -LiteralPath (& $installed 'app\lib\only-in-1.9.jar')))
     Report 'new library is there' (Test-Path -LiteralPath (& $installed 'app\lib\only-in-1.10.jar'))
     Report 'unrelated file survives the upgrade' (Test-Path -LiteralPath (& $installed 'app\not-ours.txt'))
@@ -323,6 +329,11 @@ function Test-InstallerRuns {
 
     $env:ILLUSTRATION_ARCHIVE_DESKTOP_HOME = $libraryHome
     try {
+        $dataAlias = New-Item -ItemType Junction -Path (Join-Path $work 'library-alias') -Target $libraryHome
+        try {
+            $code = Invoke-Setup $v111 (Join-Path $dataAlias.FullName 'program')
+            Report 'junction into library is refused' ($code -eq 7 -and !(Test-Path -LiteralPath (Join-Path $libraryHome 'program'))) "exit $code"
+        } finally { [IO.Directory]::Delete($dataAlias.FullName) }
         $inside = Join-Path $libraryHome 'program'
         $code = Invoke-Setup $v111 $inside
         Report 'cannot install inside the data folder' ($code -eq 7 -and -not (Test-Path -LiteralPath $inside)) "exit $code"

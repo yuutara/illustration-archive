@@ -1,5 +1,6 @@
 package com.yuutara.illustrationarchive.storage;
 
+import com.yuutara.illustrationarchive.support.WindowsPathFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.Resource;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.SequenceInputStream;
@@ -21,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -219,29 +222,151 @@ class FileStorageServiceTest {
 
 	@Test
 	@EnabledOnOs(OS.WINDOWS)
+	void originalsThumbnailsAndUploadCleanupWorkThroughShortNames() throws Exception {
+		Path parent = Files.createDirectory(temporaryStorageRoot.resolve("Long parent directory name"));
+		checkMediaThroughAlias(WindowsPathFixtures.shortPath(parent));
+	}
+
+	@Test
+	@EnabledOnOs(OS.WINDOWS)
+	void originalsThumbnailsAndUploadCleanupWorkThroughAParentJunction() throws Exception {
+		Path parent = Files.createDirectory(temporaryStorageRoot.resolve("parent"));
+		Path link = temporaryStorageRoot.resolve("alias");
+		WindowsPathFixtures.junction(link, parent);
+		try {
+			checkMediaThroughAlias(link);
+		} finally {
+			Files.delete(link);
+		}
+	}
+
+	private void checkMediaThroughAlias(Path alias) throws IOException {
+		var image = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+		var content = new ByteArrayOutputStream();
+		assertTrue(javax.imageio.ImageIO.write(image, "png", content));
+		for (boolean desktop : new boolean[]{false, true}) {
+			Path root = alias.resolve(desktop ? "desktop-media" : "server-media");
+			var storage = new FileStorageService(root.toString(), desktop ? alias.toString() : null);
+			var thumbnails = new ThumbnailService(storage);
+			var saved = storage.store("tiny.png", new ByteArrayInputStream(content.toByteArray()));
+			assertArrayEquals(content.toByteArray(), storage.load(saved.storageKey()).getContentAsByteArray());
+			thumbnails.generateThumbnail(saved.storageKey());
+			assertArrayEquals(content.toByteArray(), thumbnails.loadThumbnail(saved.storageKey()).getContentAsByteArray());
+			thumbnails.deleteThumbnail(saved.storageKey());
+			storage.delete(saved.storageKey());
+			assertThrows(FileStorageValidationException.class,
+					() -> storage.store("invalid.mp4", new ByteArrayInputStream(PNG_BYTES)));
+			try (var paths = Files.walk(root)) {
+				assertTrue(paths.noneMatch(Files::isRegularFile), "failed upload must remove its canonical temporary file");
+			}
+		}
+	}
+
+	@Test
+	@EnabledOnOs(OS.WINDOWS)
+	void serverRejectsReassignmentOfAnExistingMediaRootsShortName() throws Exception {
+		Path original = Files.createDirectory(temporaryStorageRoot.resolve("Long media root directory"));
+		Path alias = WindowsPathFixtures.shortPath(original);
+		org.junit.jupiter.api.Assumptions.assumeFalse(alias.getFileName().equals(original.getFileName()),
+				"the root itself needs a DOS alias");
+		var server = new FileStorageService(alias.toString());
+		var saved = server.store("tiny.png", new ByteArrayInputStream(PNG_BYTES));
+		Files.move(original, original.resolveSibling("retained"));
+		assertThrows(FileStorageValidationException.class, () -> server.store("new.png", new ByteArrayInputStream(PNG_BYTES)));
+		assertTrue(Files.notExists(alias), "a vanished DOS alias must not be created as a literal directory");
+		Files.createDirectory(alias);
+		Path sentinel = Files.write(alias.resolve("keep.png"), PNG_BYTES);
+
+		assertThrows(FileStorageValidationException.class, () -> server.delete("keep.png"));
+		assertThrows(FileStorageValidationException.class, () -> server.store("new.png", new ByteArrayInputStream(PNG_BYTES)));
+		assertArrayEquals(PNG_BYTES, Files.readAllBytes(sentinel));
+		assertTrue(Files.isRegularFile(original.resolveSibling("retained").resolve(saved.storageKey())));
+	}
+
+	@Test
+	void deletingAbsentMediaRemainsIdempotentIfThePinnedHomeDisappeared() throws IOException {
+		Path home = Files.createDirectory(temporaryStorageRoot.resolve("home"));
+		var storage = new FileStorageService(home.resolve("media").toString(), home.toString());
+		Files.delete(home);
+		storage.delete("old.png");
+		assertTrue(Files.notExists(home));
+	}
+
+	@Test
+	@EnabledOnOs(OS.WINDOWS)
+	void retargetingAnAcceptedAncestorAfterConstructionIsRejected() throws Exception {
+		Path original = Files.createDirectory(temporaryStorageRoot.resolve("original"));
+		Path other = Files.createDirectory(temporaryStorageRoot.resolve("other"));
+		Path alias = temporaryStorageRoot.resolve("alias");
+		WindowsPathFixtures.junction(alias, original);
+		try {
+			var root = alias.resolve("media");
+			var desktop = new FileStorageService(root.toString(), alias.toString());
+			var server = new FileStorageService(root.toString());
+			Files.delete(alias);
+			WindowsPathFixtures.junction(alias, other);
+			Path sentinel = Files.write(Files.createDirectory(other.resolve("media")).resolve("keep.png"), PNG_BYTES);
+			for (var storage : java.util.List.of(desktop, server)) {
+				assertThrows(FileStorageValidationException.class, () -> storage.delete("keep.png"));
+				assertThrows(FileStorageValidationException.class, () -> storage.load("keep.png"));
+				assertThrows(FileStorageValidationException.class,
+						() -> storage.store("new.png", new ByteArrayInputStream(PNG_BYTES)));
+			}
+			assertArrayEquals(PNG_BYTES, Files.readAllBytes(sentinel));
+		} finally {
+			Files.deleteIfExists(alias);
+		}
+	}
+
+	@Test
+	void invalidTemporaryEntryCannotReplaceThePublicationFailure() throws IOException {
+		var failure = new IOException("fixture publication failure");
+		var storage = new FileStorageService(temporaryStorageRoot.toString()) {
+			private int calls;
+			@Override Path destination(String key) throws IOException {
+				Path destination = super.destination(key);
+				if (++calls == 2) {
+					try (var entries = Files.newDirectoryStream(destination.getParent(), ".upload-*.tmp")) {
+						Path temporary = entries.iterator().next();
+						Files.delete(temporary);
+						Files.createDirectory(temporary);
+					}
+					throw failure;
+				}
+				return destination;
+			}
+		};
+		var thrown = assertThrows(FileStorageException.class,
+				() -> storage.store("new.png", new ByteArrayInputStream(PNG_BYTES)));
+		assertSame(failure, thrown.getCause());
+		try (var paths = Files.walk(temporaryStorageRoot)) {
+			assertTrue(paths.anyMatch(p -> p.getFileName().toString().endsWith(".tmp") && Files.isDirectory(p)));
+		}
+	}
+
+	@Test
+	@EnabledOnOs(OS.WINDOWS)
 	void deleteRejectsWindowsJunctionEscapeForOriginalsAndThumbnails(@TempDir Path outsideRoot) throws Exception {
 		Path outsideOriginal = Files.write(outsideRoot.resolve("secret.png"), PNG_BYTES);
 		Path monthJunction = temporaryStorageRoot.resolve("2026-10");
-		Process origProc = new ProcessBuilder("cmd", "/c", "mklink", "/J", monthJunction.toString(), outsideRoot.toString())
-				.redirectErrorStream(true).start();
-		assertEquals(0, origProc.waitFor(), new String(origProc.getInputStream().readAllBytes()));
-
-		assertThrows(FileStorageValidationException.class,
-				() -> fileStorageService.delete("2026-10/secret.png"));
-		assertTrue(Files.exists(outsideOriginal), "outside original must remain untouched");
-
 		Path thumbOutside = Files.createDirectories(outsideRoot.resolve("thumbs-outside"));
 		Path outsideThumb = Files.write(thumbOutside.resolve("secret.png"), PNG_BYTES);
 		Path thumbsDir = Files.createDirectories(temporaryStorageRoot.resolve("thumbnails"));
 		Path thumbMonthJunction = thumbsDir.resolve("2026-10");
-		Process thumbProc = new ProcessBuilder("cmd", "/c", "mklink", "/J", thumbMonthJunction.toString(), thumbOutside.toString())
-				.redirectErrorStream(true).start();
-		assertEquals(0, thumbProc.waitFor(), new String(thumbProc.getInputStream().readAllBytes()));
-
-		ThumbnailService thumbnailService = new ThumbnailService(fileStorageService);
-		assertThrows(FileStorageValidationException.class,
-				() -> thumbnailService.deleteThumbnail("2026-10/secret.png"));
-		assertTrue(Files.exists(outsideThumb), "outside thumbnail must remain untouched");
+		WindowsPathFixtures.junction(monthJunction, outsideRoot);
+		try {
+			WindowsPathFixtures.junction(thumbMonthJunction, thumbOutside);
+			assertThrows(FileStorageValidationException.class,
+					() -> fileStorageService.delete("2026-10/secret.png"));
+			assertTrue(Files.exists(outsideOriginal), "outside original must remain untouched");
+			ThumbnailService thumbnailService = new ThumbnailService(fileStorageService);
+			assertThrows(FileStorageValidationException.class,
+					() -> thumbnailService.deleteThumbnail("2026-10/secret.png"));
+			assertTrue(Files.exists(outsideThumb), "outside thumbnail must remain untouched");
+		} finally {
+			Files.deleteIfExists(thumbMonthJunction);
+			Files.delete(monthJunction);
+		}
 	}
 
 	@Test
@@ -262,6 +387,10 @@ class FileStorageServiceTest {
 		assertEquals(0, mkRootJunction.waitFor(), new String(mkRootJunction.getInputStream().readAllBytes()));
 
 		ThumbnailService anchoredThumbs = new ThumbnailService(anchored);
+		assertThrows(FileStorageValidationException.class, () -> anchored.load("2026-10/pic.png"));
+		assertThrows(FileStorageValidationException.class, () -> anchored.store("new.png", new java.io.ByteArrayInputStream(PNG_BYTES)));
+		assertThrows(FileStorageValidationException.class, () -> anchoredThumbs.generateThumbnail("2026-10/pic.png"));
+		assertThrows(FileStorageValidationException.class, () -> anchoredThumbs.loadThumbnail("2026-10/pic.png"));
 		assertThrows(FileStorageValidationException.class, () -> anchored.delete("2026-10/pic.png"));
 		assertThrows(FileStorageValidationException.class, () -> anchoredThumbs.deleteThumbnail("2026-10/pic.png"));
 		assertTrue(Files.exists(outsideOrig), "outside original behind replaced media junction must remain intact");

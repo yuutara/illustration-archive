@@ -23,6 +23,7 @@ public class XAnimatedDownloadService {
 	private final Supplier<HttpClient> client;
 	private final FileStorage storage;
 	private final String videoCdnBaseUrl;
+	private final Duration bodyTimeout;
 
 	@Autowired
 	public XAnimatedDownloadService(FileStorage storage,
@@ -39,6 +40,11 @@ public class XAnimatedDownloadService {
 	}
 
 	private XAnimatedDownloadService(Supplier<HttpClient> client, FileStorage storage, String videoCdnBaseUrl) {
+		this(client, storage, videoCdnBaseUrl, DeadlineInputStream.DEFAULT);
+	}
+
+	XAnimatedDownloadService(Supplier<HttpClient> client, FileStorage storage, String videoCdnBaseUrl, Duration bodyTimeout) {
+		this.bodyTimeout = bodyTimeout;
 		this.client = client;
 		this.storage = storage;
 		this.videoCdnBaseUrl = videoCdnBaseUrl;
@@ -54,7 +60,7 @@ public class XAnimatedDownloadService {
 		StoredFile stored = null;
 		try {
 			HttpResponse<InputStream> response = client.get().send(request, HttpResponse.BodyHandlers.ofInputStream());
-			try (InputStream body = response.body()) {
+			try (InputStream body = new DeadlineInputStream(response.body(), bodyTimeout)) {
 				if (response.statusCode() != 200) {
 					throw new IllegalStateException("X animated CDN request failed with HTTP " + response.statusCode() + ".");
 				}

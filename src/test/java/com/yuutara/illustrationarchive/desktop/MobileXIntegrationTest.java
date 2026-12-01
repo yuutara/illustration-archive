@@ -75,6 +75,22 @@ class MobileXIntegrationTest {
 	}
 
 	@Test
+	void unknownPortRefusesEvenValidDesktopCredentials() throws Exception {
+		var mobile = org.mockito.Mockito.mock(MobileAccess.class);
+		org.mockito.Mockito.when(mobile.desktopPort()).thenReturn(9101);
+		org.mockito.Mockito.when(mobile.port()).thenReturn(9102);
+		String token = "a".repeat(48);
+		var filter = new LocalAccessFilter(token, mobile);
+		var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/x-import/inbox");
+		request.setLocalPort(9103);
+		request.addHeader("Host", "localhost:9103");
+		request.setCookies(new jakarta.servlet.http.Cookie(LocalAccessFilter.COOKIE_NAME, token));
+		var response = new org.springframework.mock.web.MockHttpServletResponse();
+		filter.doFilter(request, response, (req, res) -> org.junit.jupiter.api.Assertions.fail("unknown connector passed"));
+		assertEquals(403, response.getStatus());
+	}
+
+	@Test
 	void xInboxDefaultsOffAndOnlyAllowsOrganizingEndpointsWhenExplicitlyEnabled() throws Exception {
 		assumeLan();
 		MockCdn cdn = startMockCdn(png(Color.CYAN, 64, 48));
@@ -120,6 +136,11 @@ class MobileXIntegrationTest {
 		assertEquals(200, phoneGet(phone, phoneCookie, "/m/x.js").statusCode());
 		assertEquals(200, phoneGet(phone, phoneCookie, "/c/c-x-model.js").statusCode());
 		assertEquals(200, phoneGet(phone, phoneCookie, "/api/x-import/inbox").statusCode());
+
+		var phonePage = json.readTree(phoneGet(phone, phoneCookie, "/api/x-import/inbox").body());
+		assertFalse(phonePage.hasNonNull("syncProgress"));
+		var desktopPage = json.readTree(desktopSend(running, desktopCookie, "GET", "/api/x-import/inbox", null).body());
+		assertTrue(desktopPage.hasNonNull("syncProgress"));
 
 		// Non-organizing desktop / X / gallery-write routes stay 403 even while mobile X inbox is on.
 		assertEquals(403, phoneGet(phone, phoneCookie, "/api/x-import/sync/status").statusCode());
