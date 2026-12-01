@@ -150,7 +150,7 @@
     function renderConnection(connection) {
         const { state, failure, authorizeUrl, savedLogin } = connection.status;
         $('x-callback').textContent = connection.callbackUrl;
-        $('x-cost').textContent = M.syncCost(connection.scanBudget);
+        $('x-cost').textContent = M.syncBillingNotice;
         renderReadLimit(connection);
         const input = $('x-client-id');
         if (!input.value) input.value = connection.clientId || '';

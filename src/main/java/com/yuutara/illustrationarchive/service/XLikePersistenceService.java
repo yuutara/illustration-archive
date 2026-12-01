@@ -56,6 +56,7 @@ public class XLikePersistenceService {
 		int trashedExisting = 0;
 		int pending = 0;
 		int unsupported = 0;
+		int existingUnsupported = 0;
 		int position = 0;
 		Set<String> seen = new HashSet<>(previouslyOrdered);
 		for (XLikeCandidate candidate : page.candidates()) {
@@ -92,9 +93,10 @@ public class XLikePersistenceService {
 				pending++;
 			} else if (storedStatus == XLikeStatus.UNSUPPORTED) {
 				unsupported++;
+				if (itemId == null) existingUnsupported++;
 			}
 		}
 		return new XLikeSyncSummary(1, page.candidates().size(), added, existing,
-				pending, unsupported, page.hasMore(), false, false, trashedExisting);
+				pending, unsupported, page.hasMore(), false, false, trashedExisting, existingUnsupported);
 	}
 }

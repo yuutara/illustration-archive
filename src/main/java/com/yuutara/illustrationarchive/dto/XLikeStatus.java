@@ -4,5 +4,6 @@ public enum XLikeStatus {
 	PENDING,
 	UNSUPPORTED,
 	SKIPPED,
+	DISMISSED,
 	IMPORTED
 }

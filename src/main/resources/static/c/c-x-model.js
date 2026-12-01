@@ -5,28 +5,14 @@
 (function (root) {
     'use strict';
 
-    // 官方价目：授权用户同时是应用所有者时，读取自己的点赞 US$0.001 / 条（2026-11 核对）。以开发者控制台为准
-    const OWNED_READ_USD = 0.001;
+    const syncBillingNotice = 'X 会对展开的作者和图片信息一并计费，实际费用通常高于仅按帖子条数估算的金额，以 X 开发者控制台为准。';
 
-    const usd = (amount) => 'US$' + (amount < 0.01 ? amount.toFixed(3) : amount.toFixed(2));
-
-    function costEstimate(items) {
-        return usd(items * OWNED_READ_USD);
+    function syncReadLimit(scanBudget) {
+        return `每次同步最多读 ${scanBudget} 条`;
     }
 
-    // 官方没有写明 /users/me 的单价，也会调价，所以这里只说上限和以谁为准，不说一定是多少
-    function syncCost(scanBudget) {
-        return `每次同步最多读取 ${scanBudget} 条点赞。授权账号就是应用所有者时约 ${costEstimate(scanBudget)}，否则单价可能更高；确认账号身份的读取另计，官方没有写明单价。价格可能调整，实际费用以 X 开发者控制台为准。`;
-    }
-
-    // 同步按钮旁一直显示的上限和估价：点之前就知道最多花多少
-    function syncEstimate(scanBudget) {
-        return `每次同步最多读 ${scanBudget} 条，约 ${costEstimate(scanBudget)}`;
-    }
-
-    // 设置页下拉框里的一项
     function readLimitLabel(reads) {
-        return `${reads} 条（约 ${costEstimate(reads)}）`;
+        return `${reads} 条`;
     }
 
     /*
@@ -52,21 +38,21 @@
 
     /*
      * 同步报告 → { headline, detail, problem, readLimit }。计数都来自服务端，这里只负责说人话。
-     * readLimitNeeded：每次先核对最新一页后，剩下的额度装不下一页更早的收藏，再同步也不会往下，
-     * 这时不说“再同步一次”，而是说至少要读多少条，并按设置里的选项给出建议（choices 为空就只说条数）。
+     * 近期续扫、头部复核和较早收藏的进度分别显示。
      */
     function syncSummary(report, choices = []) {
         const recent = report.recent, history = report.history;
         const found = recent.newCount + history.newCount;
         const existing = recent.existingCount + history.existingCount;
         const trashed = report.trashedExistingCount || 0;
-        const unsupported = recent.unsupportedCount + history.unsupportedCount;
+        const newUnsupported = (recent.newUnsupportedCount ?? 0) + (history.newUnsupportedCount ?? 0);
+        const existingUnsupported = (recent.existingUnsupportedCount ?? 0) + (history.existingUnsupportedCount ?? 0);
         const scanned = recent.scannedCount + history.scannedCount;
         const parts = [];
-        if (existing) parts.push(`${existing} 件已经见过`);
+        if (existing) parts.push(`${existing} 条已见过${existingUnsupported ? `（其中 ${existingUnsupported} 条仍无可归档图片）` : ''}`);
         if (trashed) parts.push(`其中 ${trashed} 件之前已归档的作品目前在回收站，可在回收站恢复`);
-        if (unsupported) parts.push(`${unsupported} 件没有可归档的图片`);
-        if (scanned) parts.push(`读取 ${scanned} 条，约 ${costEstimate(scanned)}`);
+        if (newUnsupported) parts.push(`新发现中有 ${newUnsupported} 条无可归档图片`);
+        if (scanned) parts.push(`读取${recent.scanCountKnown === false || history.scanCountKnown === false ? '至少' : ''} ${scanned} 条`);
 
         let problem = null;
         if (report.partial) {
@@ -81,15 +67,28 @@
         }
 
         const needed = !problem && report.readLimitNeeded ? report.readLimitNeeded : null;
-        const more = report.historyStatus === 'MORE' || report.recentStatus === 'ACTIVE' || report.recentStatus === 'VERIFY';
-        let next = '';
+        const progress = [];
+        const budgetStopped = (phase) => ['SCAN_BUDGET', 'NEW_BUDGET', 'PAGE_BUDGET'].includes(phase.stopReason);
+        if (!problem && report.recentStatus === 'VERIFY') {
+            progress.push('近期扫描已到衔接点，待复核最新一页。');
+        } else if (!problem && report.recentStatus === 'ACTIVE') {
+            if (recent.pagesSaved) progress.push('已继续扫描近期收藏，仍有待核对的范围。');
+            else if (budgetStopped(recent)) progress.push('预算不足，本次未推进近期扫描。');
+            else progress.push('近期还有待核对的收藏。');
+        }
+        if (!problem && report.historyStatus === 'MORE') {
+            if (history.pagesSaved) progress.push('已继续读取更早的收藏，仍有未读。');
+            else if (budgetStopped(history)) progress.push('本次预算不足以读取一页更早的收藏。');
+            else progress.push('更早的收藏本次尚未读取。');
+        }
         if (needed) {
             const suggest = choices.find((reads) => reads >= needed);
-            next = `更早的收藏这次没有读：先核对最新的收藏后，剩下的额度不够读一页更早的，再同步也不会往下。每次至少要读 ${needed} 条才能接着读${suggest ? `，可以到设置里选 ${suggest} 条` : ''}。`;
-        } else if (!problem && more) next = '更早的收藏还没取完，再同步一次会接着往下。';
+            progress.push(`继续受限的扫描至少需要 ${needed} 条额度${suggest ? `，可以到设置里选 ${suggest} 条` : ''}。`);
+        }
+        const noRead = needed && !recent.pagesRequested && !history.pagesRequested;
         return {
-            headline: found ? `新发现 ${found} 件收藏` : '没有发现新的收藏',
-            detail: parts.join('，') + (parts.length ? '。' : '') + next,
+            headline: noRead ? '读取上限不足，这次没有读取收藏' : found ? `新发现 ${found} 件收藏` : '没有发现新的收藏',
+            detail: (parts.length ? parts.join('，') + '。' : '') + progress.join(''),
             problem,
             readLimit: !!needed,
             trashedCount: trashed
@@ -108,7 +107,7 @@
         const exact = progress.currentAccountId && !String(who).startsWith('ID ') ? `${who}（ID ${progress.currentAccountId}）` : who;
         // 这个版本在画出按钮时就定下来：确认的是用户此刻看到的内容，之后状态变了服务端会拒绝
         const seen = { confirmation: progress.accountConfirmation };
-        const limit = `每次同步最多读取 ${scanBudget} 条，约 ${costEstimate(scanBudget)}。这次操作本身不读取 X。`;
+        const limit = `${syncReadLimit(scanBudget)}。${syncBillingNotice}这次操作本身不读取 X。`;
         const restart = (label) => ({
             url: '/api/x-import/sync/account/restart',
             body: seen,
@@ -325,5 +324,5 @@
         };
     }
 
-    root.XInboxModel = { costEstimate, syncCost, syncEstimate, readLimitLabel, archiveRestConfirm, syncSummary, recovery, runRecovery, archiveAll, archiveSummary, archiveProblem, photoVariant, connectionProblem, connectionSteps, aiSteps, connectionCard };
+    root.XInboxModel = { syncBillingNotice, syncReadLimit, readLimitLabel, archiveRestConfirm, syncSummary, recovery, runRecovery, archiveAll, archiveSummary, archiveProblem, photoVariant, connectionProblem, connectionSteps, aiSteps, connectionCard };
 })(typeof window !== 'undefined' ? window : globalThis);

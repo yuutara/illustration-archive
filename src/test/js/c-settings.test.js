@@ -334,7 +334,7 @@ test("removing a key says so, and a failed removal keeps offering it", async () 
     assert.equal(app.element("ai-save").textContent, "保存");
 });
 
-test("the read limit offers the server's choices with their cost, saves a pick, and falls back when saving fails", async () => {
+test("the read limit offers the server's choices as post counts, saves a pick, and falls back when saving fails", async () => {
     const connection = connectionOf("CONNECTED", "USABLE", { scanBudget: 50, scanBudgets: [25, 50, 100, 200] });
     let fail = false;
     const app = await setup({ connection, answer: async (url, options) => {
@@ -344,7 +344,7 @@ test("the read limit offers the server's choices with their cost, saves a pick, 
     const radios = () => app.element("x-read-limit-choices").children.map((label) => label.children[0]);
     assert.equal(app.element("x-read-limit").hidden, false);
     assert.deepEqual(app.element("x-read-limit-choices").children.map((label) => label.children[1].textContent),
-        ["25 条（约 US$0.03）", "50 条（约 US$0.05）", "100 条（约 US$0.10）", "200 条（约 US$0.20）"]);
+        ["25 条", "50 条", "100 条", "200 条"]);
     assert.equal(radios().find((radio) => radio.checked).value, "50");
 
     radios()[3].listeners.get("change")();
@@ -352,7 +352,8 @@ test("the read limit offers the server's choices with their cost, saves a pick, 
     assert.deepEqual(app.sent.at(-1)[0], "/api/desktop/settings/x-read-limit");
     assert.deepEqual(JSON.parse(app.sent.at(-1)[1].body), { reads: 200 });
     assert.equal(radios().find((radio) => radio.checked).value, "200");
-    assert.match(app.element("x-cost").textContent, /最多读取 200 条/);
+    assert.match(app.element("x-cost").textContent, /展开的作者和图片信息一并计费.*开发者控制台/);
+    assert.doesNotMatch(app.element("x-cost").textContent, /US\$/);
 
     fail = true;
     radios()[0].listeners.get("change")();

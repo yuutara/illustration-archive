@@ -14,19 +14,35 @@ function model() {
     return context.window.XInboxModel;
 }
 
-const phase = (overrides = {}) => ({ newCount: 0, existingCount: 0, unsupportedCount: 0, scannedCount: 0, stopReason: "NATURAL_END", upstreamStatus: null, ...overrides });
+const phase = (overrides = {}) => ({ newCount: 0, existingCount: 0, newUnsupportedCount: 0, existingUnsupportedCount: 0, scannedCount: 0, pagesSaved: 0, pagesRequested: 0, stopReason: "NATURAL_END", upstreamStatus: null, ...overrides });
 const report = (recent, history = phase(), extra = {}) => ({ recent, history, partial: false, recentStatus: "CAUGHT_UP", historyStatus: "COMPLETE", ...extra });
 
-test("a clean sync says what was found and what it cost, from the server's own counts", () => {
-    const summary = model().syncSummary(report(phase({ newCount: 12, existingCount: 3, unsupportedCount: 2, scannedCount: 17 })));
+test("a sync groups previously seen unsupported posts under existing and new unsupported under new", () => {
+    const summary = model().syncSummary(report(phase({ newCount: 12, existingCount: 5, newUnsupportedCount: 2, existingUnsupportedCount: 1, scannedCount: 17 })));
     assert.equal(summary.headline, "新发现 12 件收藏");
-    assert.equal(summary.detail, "3 件已经见过，2 件没有可归档的图片，读取 17 条，约 US$0.02。");
+    assert.equal(summary.detail, "5 条已见过（其中 1 条仍无可归档图片），新发现中有 2 条无可归档图片，读取 17 条。");
     assert.equal(summary.problem, null);
 });
 
-test("unfinished ranges invite another sync instead of claiming everything arrived", () => {
-    const summary = model().syncSummary(report(phase({ newCount: 1, scannedCount: 25 }), phase(), { historyStatus: "MORE" }));
-    assert.match(summary.detail, /更早的收藏还没取完/);
+test("Recent resume, verification and History advancement are reported separately", () => {
+    const M = model();
+    const active = M.syncSummary(report(phase({ pagesSaved: 3 }), phase({ pagesSaved: 1 }),
+        { recentStatus: "ACTIVE", historyStatus: "MORE" }));
+    assert.match(active.detail, /已继续扫描近期收藏/);
+    assert.match(active.detail, /已继续读取更早的收藏/);
+    const verify = M.syncSummary(report(phase({ pagesSaved: 1 }), phase({ stopReason: "SCAN_BUDGET" }),
+        { recentStatus: "VERIFY", historyStatus: "MORE" }));
+    assert.match(verify.detail, /待复核最新一页/);
+    assert.match(verify.detail, /预算不足以读取一页更早的收藏/);
+    assert.doesNotMatch(verify.detail, /再同步一次/);
+});
+
+test("a blocked preflight says no posts were read and shows the unblocked setting", () => {
+    const summary = model().syncSummary(report(phase({ stopReason: "SCAN_BUDGET" }), phase({ stopReason: "SCAN_BUDGET" }),
+        { recentStatus: "ACTIVE", historyStatus: "MORE", readLimitNeeded: 50 }), [25, 50, 100]);
+    assert.equal(summary.headline, "读取上限不足，这次没有读取收藏");
+    assert.match(summary.detail, /本次未推进近期扫描/);
+    assert.match(summary.detail, /设置里选 50 条/);
 });
 
 test("upstream failures become an action the user can take", () => {
@@ -75,7 +91,7 @@ test("every reset says the collection is kept and that scanning again is billed"
         assert.match(found.detail, /已保存的收藏和作品都会保留/);
         assert.match(found.detail, /同样计费/);
         assert.match(found.actions[0].confirmText, /同样计费/);
-        assert.match(found.actions[0].confirmText, /40 条，约 US\$0\.04/);
+        assert.match(found.actions[0].confirmText, /最多读 40 条/);
     }
 });
 
@@ -287,19 +303,13 @@ test("X 收藏 needs no card when a login is usable, and otherwise says what to 
     assert.match(M.connectionCard(null).title, /读不到/);
 });
 
-test("the sync cost gives a ceiling and who decides it, not a promise", () => {
-    const text = model().syncCost(100);
-    assert.match(text, /最多读取 100 条/);
-    assert.match(text, /US\$0\.10/);
-    assert.match(text, /应用所有者/);
-    assert.match(text, /开发者控制台为准/);
-    assert.doesNotMatch(text, /免费/);
-});
-
-test("the sync estimate and each read-limit choice show the count with its rough cost", () => {
+test("the read limit counts posts and expanded authors and media can also be billed", () => {
     const M = model();
-    assert.equal(M.syncEstimate(50), "每次同步最多读 50 条，约 US$0.05");
-    assert.equal(M.readLimitLabel(200), "200 条（约 US$0.20）");
+    assert.equal(M.syncReadLimit(50), "每次同步最多读 50 条");
+    assert.equal(M.readLimitLabel(200), "200 条");
+    assert.match(M.syncBillingNotice, /展开的作者和图片信息一并计费/);
+    assert.match(M.syncBillingNotice, /开发者控制台为准/);
+    assert.doesNotMatch(M.syncBillingNotice, /US\$/);
 });
 
 test("archive-and-skip names both counts and says which part can be taken back", () => {
@@ -313,11 +323,11 @@ test("archive-and-skip names both counts and says which part can be taken back",
 
 test("history a limit cannot reach says how much it needs instead of inviting another sync", () => {
     const M = model();
-    const summary = M.syncSummary(report(phase({ scannedCount: 25, stopReason: "CAUGHT_UP" }), phase({ stopReason: "SCAN_BUDGET" }),
+    const summary = M.syncSummary(report(phase({ scannedCount: 25, pagesRequested: 1, stopReason: "CAUGHT_UP" }), phase({ stopReason: "SCAN_BUDGET" }),
         { historyStatus: "MORE", readLimitNeeded: 125 }), [25, 50, 100, 200]);
     assert.equal(summary.problem, null);
     assert.equal(summary.readLimit, true);
-    assert.match(summary.detail, /至少要读 125 条/);
+    assert.match(summary.detail, /至少需要 125 条/);
     assert.match(summary.detail, /选 200 条/);
     assert.doesNotMatch(summary.detail, /再同步一次会接着往下/);
     assert.doesNotMatch(M.summaryText ? "" : M.syncSummary(report(phase(), phase(), { historyStatus: "MORE", readLimitNeeded: 50 })).detail, /选 /,

@@ -2,8 +2,8 @@ package com.yuutara.illustrationarchive.dto;
 
 /**
  * Counts describe this operation, never the full Pending Inbox. No pagination tokens are exposed.
- * {@code readLimitNeeded} is set when History has more but this limit cannot reach it after Recent's check of the
- * newest page: the smallest per-sync read that would. Null otherwise.
+ * {@code readLimitNeeded} is the per-sync item allowance required for a blocked saved page or both phases.
+ * Phase stop reasons identify what actually blocked or advanced in this run.
  */
 public record XLikeSyncReport(Phase recent, Phase history, int pageBudget, int scanBudget,
 		int newBudget, boolean partial, String historyStatus, String recentStatus, Integer readLimitNeeded,
@@ -29,6 +29,13 @@ public record XLikeSyncReport(Phase recent, Phase history, int pageBudget, int s
 			String currentAccount, String currentAccountId, String accountConfirmation) { }
 	public record Phase(int pagesRequested, int pagesSaved, int scannedCount, int reservedScanCount,
 			int newCount, int existingCount, int processedCount, int unsupportedCount,
-			boolean scanCountKnown, boolean hasMore, String stopReason, Integer upstreamStatus) {
+			boolean scanCountKnown, boolean hasMore, String stopReason, Integer upstreamStatus,
+			int newUnsupportedCount, int existingUnsupportedCount) {
+		public Phase(int pagesRequested, int pagesSaved, int scannedCount, int reservedScanCount,
+				int newCount, int existingCount, int processedCount, int unsupportedCount,
+				boolean scanCountKnown, boolean hasMore, String stopReason, Integer upstreamStatus) {
+			this(pagesRequested, pagesSaved, scannedCount, reservedScanCount, newCount, existingCount, processedCount,
+					unsupportedCount, scanCountKnown, hasMore, stopReason, upstreamStatus, unsupportedCount, 0);
+		}
 	}
 }

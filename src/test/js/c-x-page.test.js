@@ -62,7 +62,7 @@ const invalidRecent = progress({ recentStatus: "INVALID" });
 const healthy = progress();
 
 function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabilities = {}, items = [],
-    connection = { state: "CONNECTED", savedLogin: "USABLE" } } = {}) {
+    connection = { state: "CONNECTED", savedLogin: "USABLE" }, costNoticeSeen = true } = {}) {
     const nodes = new Map();
     const element = (id) => { if (!nodes.has(id)) nodes.set(id, new Node(id)); return nodes.get(id); };
     const app = { progress: start, posts: [], bodies: [], syncs: 0, answer, items, listed: null, hold: {}, connection, statusReads: 0,
@@ -107,7 +107,7 @@ function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabi
         },
         clearTimeout,
         Image: class { },
-        Element: Node, localStorage: { getItem: () => "1", setItem() { } },
+        Element: Node, localStorage: { getItem: () => costNoticeSeen ? "1" : null, setItem() { costNoticeSeen = true; } },
         document: {
             getElementById: element,
             createElement: (tag) => new Node(undefined, tag),
@@ -141,7 +141,7 @@ const post = (id, media = [photo(id)]) => ({ id, xPostId: String(id * 1000), aut
 const photo = (id) => ({ mediaKey: `m${id}`, mediaType: "photo", sortOrder: 0, sourceUrl: `https://pbs.twimg.com/media/${id}.jpg` });
 const clip = (id) => ({ mediaKey: `v${id}`, mediaType: "animated_gif", sortOrder: 0 });
 
-const quiet = { newCount: 0, existingCount: 0, unsupportedCount: 0, scannedCount: 0 };
+const quiet = { newCount: 0, existingCount: 0, unsupportedCount: 0, scannedCount: 0, pagesRequested: 0 };
 const finishedSync = { recent: quiet, history: quiet, partial: false, historyStatus: "COMPLETE", recentStatus: "CAUGHT_UP" };
 
 // 列表里的归档和跳过：服务端确实处理完就从待处理里去掉；ask 可以让某一件失败或拖住回执
@@ -246,7 +246,7 @@ test("nothing is sent until the cost has been shown and accepted", async () => {
     await settle();
     assert.equal(app.element("x-confirm").hidden, false);
     assert.match(app.element("x-confirm-text").textContent, /同样计费/);
-    assert.match(app.element("x-confirm-text").textContent, /100 条，约 US\$0\.10/);
+    assert.match(app.element("x-confirm-text").textContent, /最多读 100 条/);
     assert.deepEqual(app.posts, []);
 
     app.element("x-confirm-cancel").click();
@@ -608,11 +608,52 @@ function library(ids, { failSkip = false } = {}) {
     return app;
 }
 
-test("the sync button always says how many likes it may read and roughly what that costs", async () => {
+test("first sync asks about billing, and zero results require confirmation again before any request", async () => {
+    const app = setup({ start: healthy, costNoticeSeen: false });
+    app.syncReply = [200, { ...finishedSync, recent: { ...quiet, existingCount: 25, scannedCount: 25, pagesRequested: 1 } }];
+    await settle();
+
+    app.click("x-sync");
+    assert.equal(app.syncs, 0);
+    assert.match(app.element("x-confirm-text").textContent, /最多读 100 条.*展开的作者和图片信息/);
+    assert.doesNotMatch(app.element("x-confirm-text").textContent, /US\$/);
+    app.element("x-confirm-ok").click();
+    let release;
+    app.hold.sync = new Promise((resolve) => { release = resolve; });
+    await settle();
+    assert.equal(app.syncs, 1);
+    assert.equal(app.element("x-sync").textContent, "同步中…");
+    assert.equal(app.element("x-sync").disabled, true);
+    app.click("x-sync");
+    assert.equal(app.syncs, 1);
+    release();
+    await settle();
+
+    app.click("x-sync");
+    app.click("x-sync");
+    assert.match(app.element("x-confirm-text").textContent, /上一次同步没有发现新的收藏，继续同步仍会产生 X API 费用/);
+    assert.equal(app.syncs, 1);
+    app.element("x-confirm-cancel").click();
+    await settle();
+    assert.equal(app.syncs, 1);
+
+    app.click("x-sync");
+    app.syncReply = [200, { ...finishedSync, recent: { ...quiet, newCount: 1, scannedCount: 25, pagesRequested: 1 } }];
+    app.element("x-confirm-ok").click();
+    await settle();
+    assert.equal(app.syncs, 2);
+    app.click("x-sync");
+    await settle();
+    assert.equal(app.syncs, 3);
+    assert.equal(app.element("x-confirm").hidden, true);
+});
+
+test("the sync button always says the post limit and what X also bills", async () => {
     const app = setup({ start: healthy });
     await settle();
     assert.equal(app.element("x-sync-cost").hidden, false);
-    assert.equal(app.element("x-sync-cost-text").textContent, "每次同步最多读 100 条，约 US$0.10");
+    assert.equal(app.element("x-sync-cost-text").textContent, "每次同步最多读 100 条");
+    assert.match(app.element("x-sync-billing").textContent, /展开的作者和图片信息/);
     assert.match(html, /href="\/c\/settings\.html#x-read-limit">调整</);
 
     const away = setup({ start: healthy, connection: { state: "DISCONNECTED", savedLogin: "NONE" } });
@@ -772,6 +813,55 @@ test("in recently skipped the preview puts the item back instead of archiving or
     assert.equal(app.shown(), "@author2", "the next skipped item follows");
 });
 
+test("dismiss confirms both batch and preview actions and refreshes Recently skipped", async () => {
+    const app = setup({ start: healthy, items: [post(9)] });
+    app.skipped = [post(1), post(2), post(3)];
+    app.answer = () => {
+        const ids = JSON.parse(app.bodies.at(-1)).itemIds;
+        app.skipped = app.skipped.filter((item) => !ids.includes(item.id));
+        return { status: 200, body: { requestedCount: ids.length, dismissedCount: ids.length } };
+    };
+    await settle();
+    assert.equal(app.element("x-dismiss").hidden, true);
+    app.click("x-view-skipped");
+    await settle();
+    app.select("1");
+    app.select("2");
+    app.click("x-dismiss");
+    assert.match(app.element("x-confirm-title").textContent, /移除 2 件/);
+    assert.match(app.element("x-confirm-text").textContent, /后续同步.*待整理/);
+    assert.deepEqual(app.posts, []);
+    app.element("x-confirm-cancel").click();
+    await settle();
+    assert.deepEqual(app.cards(), ["1", "2", "3"]);
+
+    app.click("x-dismiss");
+    app.element("x-confirm-ok").click();
+    await settle();
+    assert.deepEqual(JSON.parse(app.bodies.at(-1)), { itemIds: [1, 2] });
+    assert.equal(app.posts.at(-1), "/api/x-import/inbox/dismiss");
+    assert.deepEqual(app.cards(), ["3"]);
+    assert.match(app.element("x-count").textContent, /1 件已跳过/);
+    assert.match(app.element("toast").textContent, /移除 2 件/);
+
+    app.open("3");
+    app.click("x-side-dismiss");
+    app.element("x-confirm-ok").click();
+    await settle();
+    assert.deepEqual(JSON.parse(app.bodies.at(-1)), { itemIds: [3] });
+    assert.deepEqual(app.cards(), []);
+    assert.equal(app.element("x-preview").hidden, true);
+});
+
+test("selection bars distinguish deselecting from dismissing and keep the gallery Done button", () => {
+    const mobile = read("../m/x.html");
+    assert.match(html, /id="x-clear"[^>]*>取消选择</);
+    assert.match(read("trash.html"), /id="trash-clear-btn"[^>]*>取消选择</);
+    assert.match(mobile, /id="mx-clear"[^>]*>取消选择</);
+    assert.doesNotMatch(mobile + read("../m/x.js"), /从最近跳过移除|inbox\/dismiss/);
+    assert.match(read("index.html"), /id="bb-done"[^>]*>完成<kbd>Esc<\/kbd>/);
+});
+
 test("an undo takes back only what the server says this skip changed, not what another window skipped", async () => {
     const app = library([1, 2, 3]);
     await settle();
@@ -830,7 +920,7 @@ test("sync asks for the limit the page shows, and a changed limit reads nothing 
     app.click("x-sync");
     await settle();
     assert.equal(app.syncs, 2, "no second attempt by itself");
-    assert.equal(app.element("x-sync-cost-text").textContent, "每次同步最多读 200 条，约 US$0.20");
+    assert.equal(app.element("x-sync-cost-text").textContent, "每次同步最多读 200 条");
     assert.equal(app.element("x-result-head").textContent, "读取上限已经改了，这次没有同步");
     assert.match(app.element("x-result-detail").textContent, /没有读取 X/);
     assert.equal(app.element("x-result-actions").children[0].href, "/c/settings.html#x-read-limit");

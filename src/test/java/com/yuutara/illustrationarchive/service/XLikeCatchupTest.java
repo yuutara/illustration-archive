@@ -45,7 +45,7 @@ class XLikeCatchupTest {
 	}
 
 	@Test
-	void newLikesDuringCatchupAreReconciledRatherThanStrandedBehindHeadProbes() throws Exception {
+	void newLikesDuringCatchupAreReconciledAtVerification() throws Exception {
 		for (boolean snapshot : List.of(false, true)) {
 			var run = new Run(snapshot, true);
 			run.add("burst", 80); run.sync();
@@ -62,8 +62,10 @@ class XLikeCatchupTest {
 		var run = new Run(true, false);
 		run.add("new", 150);
 		String oldCursor = run.f.saved.nextToken();
-		run.sync();
-		assertEquals(oldCursor, run.f.saved.nextToken()); // new-item budget consumed by Recent
+		var first = run.sync();
+		assertEquals(1, first.recent().pagesSaved());
+		assertTrue(first.history().pagesSaved() >= 1);
+		assertNotEquals(oldCursor, run.f.saved.nextToken());
 		run.finish(100);
 		run.assertExactIds(); // includes the 300 initially missing OLD records as well
 		assertEquals("COMPLETE", run.f.saved.status());
@@ -218,14 +220,17 @@ class XLikeCatchupTest {
 	}
 
 	@Test
-	void historyWaitingBehindNewLikesIsProgressNotAShortLimit() throws Exception {
+	void aTightBudgetReportsActiveRecentAndStillAdvancesHistory() throws Exception {
 		var run = new Run(true, false);
 		run.f.state(run.f.saved.nextToken(), 25, "ACTIVE");
 		run.f.service.setReadLimit(() -> 50);
 		run.add("new", 80);
 		var report = run.sync();
-		assertEquals("ACTIVE", report.recentStatus(), "Recent is still catching up on new Likes");
-		assertEquals(0, report.history().pagesRequested());
+		assertEquals("ACTIVE", report.recentStatus());
+		assertEquals("HISTORY_RESERVED", report.recent().stopReason());
+		assertEquals(1, report.recent().pagesSaved());
+		assertEquals("MORE", report.historyStatus());
+		assertEquals(1, report.history().pagesSaved());
 		assertNull(report.readLimitNeeded());
 	}
 

@@ -114,14 +114,18 @@ class XLikeCombinedSyncTest {
 		assertTrue(f.likesRequests().get(2).uri().toString().contains("pagination_token=saved"));
 		assertTrue(f.order.get("1") > f.order.get("5"));
 		assertTrue(f.order.get("5") > f.order.get("6"));
+		f.reply(page(ids(6, 10), null));
+		var resumed = f.service.sync();
+		assertEquals("VERIFY", resumed.recentStatus());
+		assertTrue(f.likesRequests().get(3).uri().toString().contains("pagination_token=recent-tail"));
+
 		f.reply(page(ids(11, 11), "recent-2-new"));
 		f.reply(page(ids(1, 5), "recent-tail-new"));
-		f.reply(page(ids(6, 10), null));
 		var again = f.service.sync();
 		assertEquals(1, again.recent().newCount());
 		assertEquals(0, again.history().pagesRequested());
 		assertEquals("HISTORY_COMPLETE", again.history().stopReason());
-		assertFalse(f.likesRequests().get(3).uri().toString().contains("pagination_token"));
+		assertFalse(f.likesRequests().get(4).uri().toString().contains("pagination_token"));
 	}
 
 	@Test
@@ -260,7 +264,7 @@ class XLikeCombinedSyncTest {
 		assertEquals(0, partial.history().pagesSaved());
 		assertFalse(partial.history().scanCountKnown());
 		assertEquals("old", f.saved.nextToken());
-		f.reply(page(ids(1, 5), "tail-new")); f.reply(page(List.of(), "resume-next"));
+		f.reply(page(List.of(), "resume-next"));
 		f.reply(page(ids(6, 10), null));
 		var retry = f.service.sync();
 		assertEquals(0, retry.recent().newCount());
@@ -269,7 +273,7 @@ class XLikeCombinedSyncTest {
 	}
 
 	@Test
-	void secondRecentPageFailureRetainsFirstPageAndResumesTheSavedFrontierAfterAHeadProbe() throws Exception {
+	void secondRecentPageFailureRetainsFirstPageAndResumesWithoutAHeadProbe() throws Exception {
 		var f = new Fixture();
 		f.state("saved", 5, "ACTIVE");
 		f.reply(page(ids(1, 5), "second")); f.reply(500, "{}");
@@ -280,13 +284,14 @@ class XLikeCombinedSyncTest {
 		assertEquals(1, partial.recent().pagesSaved());
 		assertEquals("SKIPPED_AFTER_FAILURE", partial.history().stopReason());
 		assertEquals("saved", f.saved.nextToken());
-		f.reply(page(ids(1, 5), "second")); f.reply(page(ids(6, 10), null));
+		f.reply(page(ids(6, 10), null));
 		f.reply(page(List.of(), null)); // Independent History still resumes its own saved token.
 		var retry = f.service.sync();
 		assertEquals(5, retry.recent().newCount());
-		assertEquals(5, retry.recent().existingCount());
+		assertEquals(0, retry.recent().existingCount());
 		assertEquals(10, f.stored.size());
-		assertTrue(f.likesRequests().get(3).uri().toString().contains("pagination_token=second"));
+		assertTrue(f.likesRequests().get(2).uri().toString().contains("pagination_token=second"));
+		assertTrue(f.likesRequests().get(3).uri().toString().contains("pagination_token=saved"));
 	}
 
 	@Test
@@ -301,7 +306,7 @@ class XLikeCombinedSyncTest {
 		assertEquals(2, report.history().newCount());
 		assertEquals("old", f.saved.nextToken());
 		assertEquals("MORE", report.historyStatus());
-		f.reply(page(ids(1, 5), "tail-new")); f.reply(page(List.of(), "resume-next"));
+		f.reply(page(List.of(), "resume-next"));
 		f.reply(page(ids(6, 8), null));
 		var retry = f.service.sync();
 		assertEquals(1, retry.history().newCount());
@@ -315,20 +320,19 @@ class XLikeCombinedSyncTest {
 		f.state("expired", 5, "ACTIVE");
 		f.reply(page(ids(1, 5), "tail")); f.reply(400, "{}");
 		assertEquals("INVALID", f.service.sync().historyStatus());
-		f.reply(page(ids(1, 5), "tail-new"));
 		f.reply(page(List.of(), "resume-next"));
 		var blocked = f.service.sync();
 		assertEquals(0, blocked.history().pagesRequested());
-		assertEquals(4, f.likesRequests().size());
+		assertEquals(3, f.likesRequests().size());
 		var beforeReset = Set.copyOf(f.stored.keySet());
 		f.service.resetInvalidContinuation();
 		assertEquals(beforeReset, f.stored.keySet());
 		assertNull(f.recentState.anchorIds());
 		f.reply(page(ids(1, 5), "fresh-tail"));
 		assertEquals("WAIT_RECENT_BOOTSTRAP", f.service.sync().history().stopReason());
-		f.reply(page(ids(1, 5), "probe-only")); f.reply(page(ids(6, 10), null));
+		f.reply(page(ids(6, 10), null));
 		assertEquals(5, f.service.sync().recent().newCount());
-		assertTrue(f.likesRequests().get(6).uri().toString().contains("pagination_token=fresh-tail"));
+		assertTrue(f.likesRequests().get(4).uri().toString().contains("pagination_token=fresh-tail"));
 		f.reply(page(ids(1, 5), "probe-only-2"));
 		assertEquals("COMPLETE", f.service.sync().historyStatus());
 	}
@@ -428,6 +432,101 @@ class XLikeCombinedSyncTest {
 			assertEquals(cursorFailure ? 5 : 0, report.history().newCount());
 			assertEquals("old", f.saved.nextToken());
 		}
+	}
+
+	@Test
+	void activeRecentStartsAtItsCursorAndLeavesHistoryARequestSlotAndScanRoom() throws Exception {
+		for (var limits : List.of(new XLikeSyncBudget(25, 4, 4, 200, 200),
+				new XLikeSyncBudget(25, 4, 6, 100, 200))) {
+			var f = new Fixture(limits);
+			f.recentState = new XLikeSyncStateRepository.RecentState("r1", 25, "ACTIVE", null,
+					ids(1, 25), 0, 10000, 0, false);
+			f.state("h1", 5, "ACTIVE");
+			f.reply(page(ids(26, 50), "r2"));
+			f.reply(page(ids(51, 75), "r3"));
+			f.reply(page(ids(76, 100), "r4"));
+			f.reply(page(ids(501, 505), limits.maxPages() == 4 ? "h2" : null));
+
+			var report = f.service.sync();
+			assertFalse(report.partial());
+			assertEquals(3, report.recent().pagesSaved());
+			assertEquals("HISTORY_RESERVED", report.recent().stopReason());
+			assertEquals(1, report.history().pagesSaved());
+			assertTrue(f.likesRequests().getFirst().uri().getQuery().contains("pagination_token=r1"));
+			assertTrue(f.likesRequests().getLast().uri().getQuery().contains("pagination_token=h1"));
+		}
+	}
+
+	@Test
+	void preflightUsesSavedPageSizesAndAvoidsEvenAnAccountRequestIfNeitherFits() throws Exception {
+		for (String status : List.of("ACTIVE", "VERIFY", "CAUGHT_UP")) {
+			var f = new Fixture();
+			f.service.setReadLimit(() -> 25);
+			f.recentState = new XLikeSyncStateRepository.RecentState("recent", 50, status, ids(1, 50),
+					ids(1, 50), 0, 10000, 0, false);
+			f.state("history", 100, "ACTIVE");
+			var report = f.service.sync(25);
+			assertTrue(f.requests.isEmpty());
+			assertFalse(report.partial());
+			assertEquals(50, report.readLimitNeeded());
+			assertEquals(status, report.recentStatus());
+			assertEquals("MORE", report.historyStatus());
+			assertEquals("SCAN_BUDGET", report.recent().stopReason());
+			assertEquals("SCAN_BUDGET", report.history().stopReason());
+			assertEquals("recent", f.recentState.nextToken());
+			assertEquals("history", f.saved.nextToken());
+		}
+	}
+
+	@Test
+	void historyCanProceedAloneWhenTheSavedRecentPageCannotFit() throws Exception {
+		var f = new Fixture();
+		f.service.setReadLimit(() -> 25);
+		f.recentState = new XLikeSyncStateRepository.RecentState(null, 100, "VERIFY", ids(1, 100),
+				ids(1, 100), 0, 10000, 0, false);
+		f.state("history", 5, "ACTIVE");
+		f.reply(page(ids(201, 205), null));
+		var report = f.service.sync();
+		assertEquals("VERIFY", report.recentStatus());
+		assertEquals("SCAN_BUDGET", report.recent().stopReason());
+		assertEquals(0, report.recent().pagesRequested());
+		assertEquals(1, report.history().pagesSaved());
+		assertEquals(100, report.readLimitNeeded());
+		assertTrue(f.likesRequests().getFirst().uri().getQuery().contains("pagination_token=history"));
+	}
+
+	@Test
+	void anActiveSweepAndItsVerifyStepExplainWhyTheHistoryPageDoesNotFit() throws Exception {
+		var f = new Fixture();
+		f.service.setReadLimit(() -> 25);
+		f.recentState = new XLikeSyncStateRepository.RecentState("recent", 25, "ACTIVE", List.of("1", "2"),
+				List.of("9", "10"), 0, 10000, 0, false);
+		f.state("history", 100, "ACTIVE");
+		f.reply(page(ids(3, 4), "still-recent"));
+		var active = f.service.sync();
+		assertEquals("ACTIVE", active.recentStatus());
+		assertEquals(125, active.readLimitNeeded());
+		f.reply(page(ids(1, 2), "after-anchor"));
+		var verify = f.service.sync();
+		assertEquals("VERIFY", verify.recentStatus());
+		assertEquals("VERIFY_PENDING", verify.recent().stopReason());
+		assertEquals("MORE", verify.historyStatus());
+		assertEquals(125, verify.readLimitNeeded());
+		assertEquals("history", f.saved.nextToken());
+	}
+
+	@Test
+	void reportSeparatesNewUnsupportedFromThoseAlreadySeen() throws Exception {
+		var f = new Fixture();
+		f.stored.put("1", XLikeStatus.UNSUPPORTED);
+		f.reply(page(ids(1, 3), null)
+				.replace(",\"attachments\":{\"media_keys\":[\"photo\"]}", ""));
+		var phase = f.service.sync().recent();
+		assertEquals(3, phase.scannedCount());
+		assertEquals(1, phase.existingCount());
+		assertEquals(1, phase.existingUnsupportedCount());
+		assertEquals(2, phase.newCount());
+		assertEquals(2, phase.newUnsupportedCount());
 	}
 
 	private static List<String> ids(int first, int last) {

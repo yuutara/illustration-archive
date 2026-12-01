@@ -5,9 +5,11 @@ import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import com.yuutara.illustrationarchive.dto.XLikeCandidate;
 import com.yuutara.illustrationarchive.dto.XLikeMedia;
+import com.yuutara.illustrationarchive.dto.XLikePage;
 import com.yuutara.illustrationarchive.dto.XLikeStatus;
 import com.yuutara.illustrationarchive.repository.XLikeMediaRepository;
 import com.yuutara.illustrationarchive.repository.XLikeRepository;
+import com.yuutara.illustrationarchive.service.XLikePersistenceService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -277,6 +279,57 @@ class MobileXIntegrationTest {
 		JsonNode pendingPage = json.readTree(phoneGet(phone, phoneCookie, "/api/x-import/inbox").body());
 		assertEquals(1, pendingPage.path("totalItems").asInt());
 		assertEquals(i2, pendingPage.path("items").get(0).path("id").asLong());
+	}
+
+	@Test
+	void dismissIsDesktopOnlyAndKeepsDeduplicationAndMedia() throws Exception {
+		assumeLan();
+		var running = startServer(startMockCdn(png(Color.ORANGE, 64, 48)));
+		String desktopCookie = openDesktopSession(running);
+		String phoneCookie = pairPhone(running);
+		URI phone = phoneBase(running);
+		desktopSend(running, desktopCookie, "PUT", "/api/desktop/mobile/x-inbox", "{\"enabled\":true}");
+		String source = "https://pbs.twimg.com/media/Dismiss.png";
+		long skipped = seedLike(running, "dismissed", 10L, "a", "photo", source, 64, 48);
+		long pending = seedLike(running, "pending", 20L, "a", "photo", source, 64, 48);
+		String one = "{\"itemIds\":[" + skipped + "]}";
+		var skip = desktopSend(running, desktopCookie, "PATCH", "/api/x-import/inbox/skip", one);
+		String skipToken = json.readTree(skip.body()).path("skipToken").asText();
+
+		String endpoint = "/api/x-import/inbox/dismiss";
+		assertEquals(403, rawPhone(phone, phoneCookie, "PATCH", endpoint, sameOriginHeaders(phone), one).status);
+		assertEquals(1, json.readTree(phoneGet(phone, phoneCookie, "/api/x-import/inbox/skipped").body())
+				.path("totalItems").asInt());
+
+		var dismissed = desktopSend(running, desktopCookie, "PATCH", endpoint,
+				"{\"itemIds\":[" + skipped + "," + pending + "," + skipped + "]}");
+		assertEquals(200, dismissed.statusCode());
+		assertEquals(3, json.readTree(dismissed.body()).path("requestedCount").asInt());
+		assertEquals(1, json.readTree(dismissed.body()).path("dismissedCount").asInt());
+		assertEquals(0, json.readTree(desktopSend(running, desktopCookie, "PATCH", endpoint, one).body())
+				.path("dismissedCount").asInt());
+		for (String body : List.of(one, "{\"itemIds\":[" + skipped + "],\"skipToken\":\"" + skipToken + "\"}")) {
+			assertEquals(0, json.readTree(desktopSend(running, desktopCookie, "PATCH", "/api/x-import/inbox/unskip", body).body())
+					.path("restoredCount").asInt());
+		}
+
+		var persistence = running.context().getBean(XLikePersistenceService.class);
+		var fetched = new XLikeCandidate("dismissed", "auth-a", "a", "A", null, Instant.now(),
+				XLikeStatus.PENDING, List.of(new XLikeMedia("different", 0, "photo", source, 64, 48)));
+		var saved = persistence.saveOrderedPage(new XLikePage(List.of(fetched), false, null), 99L, false);
+		assertEquals(0, saved.newCount());
+		assertEquals(1, saved.existingCount());
+		assertEquals(0, saved.pendingCount());
+		var items = running.context().getBean(XLikeRepository.class);
+		assertEquals(XLikeStatus.DISMISSED, items.findStatusByPostId("dismissed"));
+		var jdbc = running.context().getBean(JdbcTemplate.class);
+		assertNull(jdbc.queryForObject("SELECT skip_token FROM x_like_item WHERE id=?", String.class, skipped));
+		assertEquals("mk-1", jdbc.queryForObject("SELECT media_key FROM x_like_media WHERE x_like_item_id=?", String.class, skipped));
+		assertEquals(0, json.readTree(phoneGet(phone, phoneCookie, "/api/x-import/inbox/skipped").body())
+				.path("totalItems").asInt());
+		var inbox = json.readTree(phoneGet(phone, phoneCookie, "/api/x-import/inbox").body());
+		assertEquals(1, inbox.path("totalItems").asInt());
+		assertEquals(pending, inbox.path("items").get(0).path("id").asLong());
 	}
 
 	@Test

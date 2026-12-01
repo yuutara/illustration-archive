@@ -93,6 +93,11 @@ public class XImportController {
 		return syncService.unskip(request.itemIds(), request.skipToken());
 	}
 
+	@PatchMapping("/inbox/dismiss")
+	public XLikeSyncService.DismissSummary dismiss(@RequestBody DismissRequest request) {
+		return syncService.dismiss(request.itemIds());
+	}
+
 	@GetMapping("/inbox/skipped")
 	public XLikeInboxPage skipped(@RequestParam(required = false) Integer page,
 			@RequestParam(required = false) Integer size) {
@@ -143,6 +148,9 @@ public class XImportController {
 
 	/** {@code skipToken} from a skip's summary makes this the undo of that skip; without it, a plain put back. */
 	public record UnskipRequest(List<Long> itemIds, String skipToken) {
+	}
+
+	public record DismissRequest(List<Long> itemIds) {
 	}
 
 	public record ReadLimitChanged(String code, int readLimit, String message) {

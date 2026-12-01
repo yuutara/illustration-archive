@@ -88,18 +88,39 @@ public class XLikeSyncService {
 		}
 		var usage = new XLikeSyncBudget.Usage(limits);
 		Scan recent = new Scan(), history = new Scan();
-		int historyPageSize = 0;
+		int recentPageSize = limits.recentPageSize(), historyPageSize = 0;
 		String attempt = evidence.xAttempt();
 		XApiClient.XUser reader = null;
 		try {
+			var savedRecent = syncState.loadRecent().orElse(null);
+			var savedHistory = syncState.load().filter(this::canContinueHistory);
+			if (savedRecent != null) recentPageSize = savedRecent.maxResults();
+			historyPageSize = savedHistory.map(XLikeSyncStateRepository.State::maxResults).orElse(0);
+			String recentBlocked = savedRecent != null && !validRecent(savedRecent)
+					? null : usage.stopBefore(recentPageSize);
+			String historyBlocked = historyPageSize == 0 ? "NOT_STARTED" : usage.stopBefore(historyPageSize);
+			if (recentBlocked != null && historyBlocked != null) {
+				recent.reason = recentBlocked;
+				recent.hasMore = true;
+				history.reason = historyBlocked;
+				history.hasMore = historyPageSize > 0;
+				return report(recent, history, limits, recentPageSize, historyPageSize);
+			}
 			XApiClient.XUser user = client.resolveUser();
 			if (!ownsProgress(user, attempt)) {
 				recent.reason = "ACCOUNT_MISMATCH"; recent.partial = true; history.reason = "SKIPPED_AFTER_FAILURE";
-				return report(recent, history, usage.limits);
+				return report(recent, history, limits, recentPageSize, historyPageSize);
 			}
 			reader = user;
 			String userId = user.id();
-			recent = catchUp(userId, usage);
+			if (recentBlocked == null && (savedRecent == null || validRecent(savedRecent))) {
+				usage.holdHistoryPage(historyPageSize, recentPageSize);
+			}
+			try {
+				recent = catchUp(userId, usage, savedRecent);
+			} finally {
+				usage.releaseHistoryPage();
+			}
 			var state = syncState.load();
 			if (recent.partial) history.reason = "SKIPPED_AFTER_FAILURE";
 			else if (state.isEmpty()) history.reason = "WAIT_RECENT_BOOTSTRAP";
@@ -118,28 +139,30 @@ public class XLikeSyncService {
 			log.warn("X Likes sync state could not be read or saved.", failure);
 			history.reason = "STATE_FAILURE"; history.partial = true;
 		}
-		XLikeSyncReport finished = report(recent, history, usage.limits, historyPageSize);
+		XLikeSyncReport finished = report(recent, history, limits, recentPageSize, historyPageSize);
 		if (reader != null && !finished.partial()) evidence.xWorked(attempt, reader.username());
 		return finished;
 	}
 
-	private XLikeSyncReport report(Scan recent, Scan history, XLikeSyncBudget limits) {
-		return report(recent, history, limits, 0);
+	private boolean canContinueHistory(XLikeSyncStateRepository.State state) {
+		return "ACTIVE".equals(state.status()) && validHistory(state);
 	}
 
-	/**
-	 * A caught-up Recent still checks the newest page every time. When what that check leaves cannot hold one page of
-	 * the saved History cursor, History would wait forever while each sync looks complete; the report then names the
-	 * smallest limit that fits both. Page sizes and the limit are not changed behind the user's back.
-	 */
-	private XLikeSyncReport report(Scan recent, Scan history, XLikeSyncBudget limits, int historyPageSize) {
+	private XLikeSyncReport report(Scan recent, Scan history, XLikeSyncBudget limits,
+			int recentPageSize, int historyPageSize) {
 		var progress = progress();
-		// Only Recent's single head check ran: a sync that also swept new Likes made progress and the next one may fit.
-		boolean historyStarved = historyPageSize > 0 && recent.requested <= 1 && history.requested == 0
-				&& !recent.partial && !history.partial
-				&& "CAUGHT_UP".equals(progress.recentStatus()) && "MORE".equals(progress.historyStatus())
-				&& Set.of("SCAN_BUDGET", "NEW_BUDGET", "PAGE_BUDGET").contains(history.reason);
-		Integer needed = historyStarved ? recent.reserved + historyPageSize : null;
+		Integer needed = null;
+		if (!recent.partial && !history.partial) {
+			int allowance = Math.min(limits.maxScanned(), limits.maxNew());
+			boolean recentBlocked = recent.requested == 0 && recentPageSize > allowance;
+			boolean historyBlocked = history.requested == 0 && historyPageSize > 0
+					&& "MORE".equals(progress.historyStatus()) && history.stoppedByBudget();
+			if (recentBlocked) {
+				needed = historyBlocked ? Math.min(recentPageSize, historyPageSize) : recentPageSize;
+			} else if (historyBlocked && recentPageSize + historyPageSize > allowance) {
+				needed = recentPageSize + historyPageSize;
+			}
+		}
 		return new XLikeSyncReport(recent.report(), history.report(), limits.maxPages(), limits.maxScanned(),
 				limits.maxNew(), recent.partial || history.partial, progress.historyStatus(), progress.recentStatus(),
 				needed, recent.trashedExisting + history.trashedExisting);
@@ -190,12 +213,11 @@ public class XLikeSyncService {
 	}
 
 	/** A persisted ordered window is stronger evidence than membership of one already-saved Post. */
-	private Scan catchUp(String userId, XLikeSyncBudget.Usage usage) {
+	private Scan catchUp(String userId, XLikeSyncBudget.Usage usage,
+			XLikeSyncStateRepository.RecentState current) {
 		Scan total = new Scan();
 		int initialPages = usage.pages, initialReserved = usage.reserved;
 		try {
-			var saved = syncState.loadRecent();
-			var current = saved.orElse(null);
 			if (current != null && !validRecent(current)) {
 				syncState.saveRecent(invalidRecent(current));
 				total.reason = "INVALID_TOKEN"; total.partial = true; total.hasMore = true;
@@ -217,10 +239,8 @@ public class XLikeSyncService {
 					return total;
 				}
 				// A changed head starts a bounded follow-up sweep back to the completed coverage window.
-				current = newRecent(expected, budget.recentPageSize(), "VERIFY".equals(current.status()) && current.coverageToEnd());
-				// The probe was fetched with the old size. Preserve it until this sweep finishes.
-				current = new XLikeSyncStateRepository.RecentState(null, saved.get().maxResults(), current.status(),
-						current.anchorIds(), null, 0, current.orderNext(), current.orderFloor(), current.coverageToEnd());
+				// The probe was fetched with the saved size. Its continuation must use the same size.
+				current = newRecent(expected, current.maxResults(), "VERIFY".equals(current.status()) && current.coverageToEnd());
 				syncState.restartRecent(current);
 				var next = recentStep(current, probe.firstPage);
 				// Re-rank and checkpoint the already-saved probe atomically; do not count it twice.
@@ -236,13 +256,6 @@ public class XLikeSyncService {
 				Scan tail = scan(userId, current.maxResults(), current.nextToken(), usage.limits.recentMaxPages() - 1,
 						false, usage, true, current);
 				total.add(tail); return total;
-			} else if (current.headIds() != null && usage.limits.maxPages() - usage.pages >= 2
-					&& usage.limits.maxScanned() - usage.reserved >= 2 * current.maxResults()
-					&& usage.limits.maxNew() - usage.added >= 2 * current.maxResults()) {
-				// Preserve at least one resume slot; tiny budgets prefer progress over repeated head probes.
-				Scan probe = scan(userId, current.maxResults(), null, 1, false, usage, true);
-				total.add(probe);
-				if (probe.partial) return total;
 			}
 			Scan tail = scan(userId, current.maxResults(), current.nextToken(), usage.limits.recentMaxPages(), false, usage, true, current);
 			total.add(tail);
@@ -381,7 +394,8 @@ public class XLikeSyncService {
 		boolean invalidToken = "INVALID_TOKEN".equals(result.reason);
 		// Standalone scans throw on fetch/save failures. Only a limit or an invalid cursor leaves more pages.
 		return new XLikeSyncSummary(result.saved, result.savedFetched, result.added, result.existing,
-				result.pending, result.unsupported, result.hasMore, result.hasMore && !invalidToken, invalidToken);
+				result.pending, result.unsupported, result.hasMore, result.hasMore && !invalidToken, invalidToken,
+				result.trashedExisting, result.existingUnsupported);
 	}
 
 	/** Shared page engine for the combined button and the explicit Recent/History endpoints. */
@@ -461,6 +475,7 @@ public class XLikeSyncService {
 				result.trashedExisting += saved.trashedExistingCount();
 				result.pending += saved.pendingCount();
 				result.unsupported += saved.unsupportedCount();
+				result.existingUnsupported += saved.existingUnsupportedCount();
 				order = Math.subtractExact(order, page.candidates().size());
 				if (page.upstreamErrorCount() > 0) {
 					// Keep valid records, but retry this page rather than stepping over omitted records.
@@ -512,6 +527,7 @@ public class XLikeSyncService {
 
 	private static final class Scan {
 		int requested, reserved, saved, savedFetched, scanned, added, existing, trashedExisting, pending, unsupported;
+		int existingUnsupported;
 		boolean scanKnown = true, hasMore, partial;
 		String reason = "NOT_STARTED";
 		XLikePage firstPage;
@@ -519,13 +535,17 @@ public class XLikeSyncService {
 		void add(Scan other) {
 			saved += other.saved; savedFetched += other.savedFetched; scanned += other.scanned;
 			added += other.added; existing += other.existing; trashedExisting += other.trashedExisting;
-			pending += other.pending; unsupported += other.unsupported;
+			pending += other.pending; unsupported += other.unsupported; existingUnsupported += other.existingUnsupported;
 			scanKnown &= other.scanKnown; partial |= other.partial; hasMore = other.hasMore;
 			reason = other.reason; upstreamStatus = other.upstreamStatus;
 		}
+		boolean stoppedByBudget() {
+			return Set.of("SCAN_BUDGET", "NEW_BUDGET", "PAGE_BUDGET").contains(reason);
+		}
 		XLikeSyncReport.Phase report() {
 			return new XLikeSyncReport.Phase(requested, saved, scanned, reserved, added, existing,
-					savedFetched - pending - unsupported, unsupported, scanKnown, hasMore, reason, upstreamStatus);
+					savedFetched - pending - unsupported, unsupported, scanKnown, hasMore, reason, upstreamStatus,
+					unsupported - existingUnsupported, existingUnsupported);
 		}
 	}
 
@@ -615,6 +635,18 @@ public class XLikeSyncService {
 	public UnskipSummary unskip(List<Long> itemIds) {
 		return unskip(itemIds, null);
 	}
+
+	@Transactional
+	public DismissSummary dismiss(List<Long> itemIds) {
+		requireIds(itemIds);
+		int dismissed = 0;
+		for (long itemId : itemIds.stream().distinct().sorted().toList()) {
+			dismissed += items.dismissIfSkipped(itemId);
+		}
+		return new DismissSummary(itemIds.size(), dismissed);
+	}
+
+	public record DismissSummary(int requestedCount, int dismissedCount) { }
 
 	private static void requireIds(List<Long> itemIds) {
 		if (itemIds == null || itemIds.isEmpty() || itemIds.stream().anyMatch(id -> id == null || id <= 0)) {

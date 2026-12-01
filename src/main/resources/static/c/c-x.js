@@ -16,13 +16,14 @@
     };
 
     const PAGE_SIZE = 40;
-    const COST_NOTICE_KEY = 'ia-x-sync-cost-seen';
+    const COST_NOTICE_KEY = 'ia-x-sync-billing-notice-seen';
     const PREVIEW_CLOSE_MILLIS = 160;
     const CONNECTION_POLL_MILLIS = 1500;
     const TOAST_MILLIS = 3200;
     const UNDO_MILLIS = 10000;
 
     let connectionTimer = 0;
+    let previousSyncFoundNothing = false;
 
     const state = {
         page: 0, totalPages: 0, total: 0, items: [],
@@ -311,7 +312,8 @@
         $('x-archive-rest').textContent = `归档，跳过其余 ${rest} 件`;
         $('x-archive').classList.toggle('bb-primary', !skipped && rest === 0);
         $('x-restore').hidden = !skipped;
-        ['x-archive', 'x-archive-rest', 'x-restore', 'x-skip', 'x-clear', 'x-sync', 'x-view-pending', 'x-view-skipped']
+        $('x-dismiss').hidden = !skipped;
+        ['x-archive', 'x-archive-rest', 'x-restore', 'x-dismiss', 'x-side-dismiss', 'x-skip', 'x-clear', 'x-sync', 'x-view-pending', 'x-view-skipped']
             .forEach((id) => { $(id).disabled = state.busy; });
         $('x-recovery-actions').querySelectorAll('button').forEach((button) => { button.disabled = state.busy; });
         const all = state.items.length > 0 && state.items.every((item) => state.selected.has(item.id));
@@ -427,7 +429,8 @@
         placeViewThumb();
         $('x-sync').hidden = skipped || !state.connected;
         $('x-sync-cost').hidden = skipped || !state.connected;
-        $('x-sync-cost-text').textContent = M.syncEstimate(state.scanBudget);
+        $('x-sync-cost-text').textContent = M.syncReadLimit(state.scanBudget);
+        $('x-sync-billing').textContent = M.syncBillingNotice;
         $('x-connect').hidden = skipped || !state.connectCard;
         renderRecovery();
     }
@@ -505,14 +508,18 @@
     }
 
     async function confirmCost() {
-        if (costNoticeSeen()) return true;
+        if (costNoticeSeen() && !previousSyncFoundNothing) return true;
+        const explanation = previousSyncFoundNothing
+            ? '上一次同步没有发现新的收藏，继续同步仍会产生 X API 费用。'
+            : '费用从你的 X 开发者额度中扣除。只有点“同步”时才会读取。';
         const ok = await confirmSheet('同步会产生 X API 费用',
-            `${M.syncCost(state.scanBudget)}费用从你的 X 开发者额度中扣除。只有点“同步”时才会读取，不会在后台自动进行。`, '继续同步');
+            `${explanation}${M.syncReadLimit(state.scanBudget)}。${M.syncBillingNotice}`, '继续同步');
         if (ok) { try { localStorage.setItem(COST_NOTICE_KEY, '1'); } catch (e) { /* 下次再提示一次 */ } }
         return ok;
     }
 
     function confirmSheet(title, text, okLabel) {
+        if (!$('x-confirm').hidden) return Promise.resolve(false);
         $('x-confirm-title').textContent = title;
         $('x-confirm-text').textContent = text;
         $('x-confirm-ok').textContent = okLabel;
@@ -534,11 +541,12 @@
     }
 
     async function sync() {
-        if (state.busy || !(await confirmCost())) return;
+        if (state.busy || isSkippedView() || !$('x-confirm').hidden) return;
+        if (!(await confirmCost()) || state.busy || isSkippedView()) return;
         state.busy = true;
         const button = $('x-sync');
         button.disabled = true;
-        button.textContent = '正在同步…';
+        button.textContent = '同步中…';
         syncSelection();
         try {
             // 带上页面写着的上限：别处改过设置时，服务端在读 X 之前拒绝，按新额度重新决定
@@ -549,12 +557,15 @@
                 state.scanBudget = body.readLimit;
                 renderView();
                 showResult('读取上限已经改了，这次没有同步',
-                    `现在${M.syncEstimate(body.readLimit)}。没有读取 X，也没有产生费用；确认后再点“同步”。`,
+                    `现在${M.syncReadLimit(body.readLimit)}。没有读取 X，也没有产生费用；确认后再点“同步”。`,
                     { problem: true, settings: true, settingsHash: 'x-read-limit' });
                 return;
             }
             if (!response.ok) throw new Error(body.message || `HTTP ${response.status}`);
             const summary = M.syncSummary(body, state.scanBudgets);
+            if (!body.partial && (body.recent.pagesRequested > 0 || body.history.pagesRequested > 0)) {
+                previousSyncFoundNothing = body.recent.newCount + body.history.newCount === 0;
+            }
             showResult(summary.problem || summary.headline, summary.problem ? summary.headline + '。' + summary.detail : summary.detail, {
                 problem: !!summary.problem,
                 settings: summary.readLimit || (!!summary.problem && /设置/.test(summary.problem)),
@@ -759,6 +770,28 @@
         return done;
     }
 
+    async function dismiss(ids) {
+        if (state.busy || !ids.length || !isSkippedView()) return false;
+        const confirmed = await confirmSheet(`从最近跳过移除 ${ids.length} 件？`,
+            '移除后，这些收藏不再显示在「最近跳过」。后续同步也不会把它们重新拉回「待整理」。', '移除');
+        if (!confirmed || state.busy || !isSkippedView()) return false;
+        state.busy = true;
+        syncSelection();
+        let done = false;
+        try {
+            const result = await patchItems('/api/x-import/inbox/dismiss', ids);
+            forget(ids);
+            toast(`已从最近跳过移除 ${result.dismissedCount} 件`);
+            done = true;
+        } catch (e) {
+            toast('没有确认移除结果，请看刷新后的列表');
+        } finally {
+            await load();
+            settle();
+        }
+        return done;
+    }
+
     /* ---------------- 预览 ---------------- */
 
     function clearStage() {
@@ -784,6 +817,7 @@
         $('x-side-archive').hidden = skipped;
         $('x-side-skip').hidden = skipped;
         $('x-side-restore').hidden = !skipped;
+        $('x-side-dismiss').hidden = !skipped;
         renderPreviewStatus();
         preloadNext(preview.index);
     }
@@ -853,14 +887,15 @@
         const preview = state.preview;
         if (!preview || state.busy) return;
         const { id } = preview.item;
-        await action([id]);
+        const done = await action([id]);
+        if (action === dismiss && !done) return;
         if (state.preview !== preview || preview.item.id !== id) return;
         if (indexOfItem(id) >= 0 || state.problems.has(id)) {
             preview.media = 0;
             renderPreview();
             return;
         }
-        sendOff(action === archive ? 'archive' : action === skip ? 'skip' : 'restore');
+        sendOff(action === archive ? 'archive' : action === restore ? 'restore' : 'skip');
         if (state.items.length) showInPreview(preview, Math.min(preview.index, state.items.length - 1));
         else closePreview();
     }
@@ -930,6 +965,7 @@
     $('x-skip').addEventListener('click', () => skip([...state.selected]));
     $('x-archive-rest').addEventListener('click', archiveRest);
     $('x-restore').addEventListener('click', () => restore([...state.selected]));
+    $('x-dismiss').addEventListener('click', () => dismiss([...state.selected]));
     $('x-view-pending').addEventListener('click', () => setView('pending'));
     $('x-view-skipped').addEventListener('click', () => setView('skipped'));
     $('x-clear').addEventListener('click', () => { state.selected.clear(); syncSelection(); });
@@ -943,6 +979,7 @@
     $('x-side-archive').addEventListener('click', () => decide(archive));
     $('x-side-skip').addEventListener('click', () => decide(skip));
     $('x-side-restore').addEventListener('click', () => decide(restore));
+    $('x-side-dismiss').addEventListener('click', () => decide(dismiss));
     $('x-side-close').addEventListener('click', closePreview);
     $('x-stage').addEventListener('click', (e) => { if (e.target === $('x-stage')) closePreview(); });
 

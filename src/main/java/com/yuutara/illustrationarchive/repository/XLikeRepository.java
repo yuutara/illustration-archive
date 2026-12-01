@@ -168,6 +168,14 @@ public class XLikeRepository {
 				""", utcNow(), itemId);
 	}
 
+	public int dismissIfSkipped(long itemId) {
+		return jdbcTemplate.update("""
+				UPDATE x_like_item
+				SET status = 'DISMISSED', updated_at = ?, skip_token = NULL
+				WHERE id = ? AND status = 'SKIPPED'
+				""", utcNow(), itemId);
+	}
+
 	/** Conditional update holds the row lock until the page transaction also refreshes media. */
 	public Long reopenUnsupported(String postId) {
 		int changed = jdbcTemplate.update("""
