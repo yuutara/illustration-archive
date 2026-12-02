@@ -2,8 +2,12 @@
 .idea/
 .vscode/
 .mvn/
+.maven/
+.claude/
 target/
 build/
+dist/
+prototypes/
 config/
 **/application-local.properties
 .env*

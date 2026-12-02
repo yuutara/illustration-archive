@@ -14,19 +14,11 @@ Illustration Archive 解决的是“把散落在本地的插画文件整理成�
 
 本项目按 [MIT 协议](LICENSE) 开源。
 
-## 项目截图
+## 界面概览
 
-### 图库首页
-
-支持批量导入插画，并以分页卡片形式展示图库内容。
-
-![图库首页](docs/screenshots/gallery_v0.2.png)
-
-### 插画详情页
-
-支持查看插画大图、标题、作者、标签、备注和来源等元数据，并提供编辑与删除入口。
-
-![插画详情页](docs/screenshots/detail_v0.2.png)
+- **图库首页**：支持批量导入插画，并以瀑布流 / 分页卡片形式展示图库内容、筛选与批量整理。
+- **作品看图器与详情页**：支持查看插画原图、标题、作者、标签、备注、来源链接与按需 AI 翻译，并提供编辑与回收站入口。
+（旧版网页截图已撤下，后续 1.0 阶段统一补换基于合成图库的桌面端新版截图。）
 
 ## 当前功能
 
@@ -387,7 +379,7 @@ Tag ID 会先校验存在性，并去除重复 ID，然后在同一数据库事�
 
 1. 在当前 X Developer App 的 OAuth 2.0 Access Token 区域，由 App owner 点击 **Generate**，取得该账号的初始 access token 和 refresh token。确认授权包含 `tweet.read`、`users.read`、`like.read` 和 `offline.access`。本项目不提供浏览器 OAuth 回调。
 2. 将 `config/x-oauth-tokens.properties.example` 复制为 `config/x-oauth-tokens.properties`。只在本机填入 `access_token` 和 `refresh_token`。若 Console 明确给出 access token 的到期时刻，将其写为 UTC ISO-8601 格式的 `expires_at`（例如 `2026-09-29T12:00:00Z`）；否则留空，应用会在首次请求前刷新。该文件应仅允许当前操作系统用户读取，并且只运行一个使用此文件的应用实例。
-3. 在被 Git 忽略的 `config/application-local.properties` 或进程环境变量中设置 `X_OAUTH_CLIENT_ID`、`X_OAUTH_CLIENT_SECRET` 和 `X_API_ENABLED=true`，重启应用。之后日常使用为：打开 VPN、启动项目、点击 Inbox 的 **Sync Likes**。按钮先发现近期 Likes，再在共享预算内延续历史进度；计数、顺序和受控验收见 [X Likes 同步一致性说明](docs/X_LIKES_SYNC_CONSISTENCY.md)。应用在 token 即将到期或到期时刻未知时提前刷新；若已知有效期内的请求仍收到 401，最多再刷新并重试一次。403 不会自动当作过期处理。
+3. 在被 Git 忽略的 `config/application-local.properties` 或进程环境变量中设置 `X_OAUTH_CLIENT_ID`、`X_OAUTH_CLIENT_SECRET` 和 `X_API_ENABLED=true`，重启应用。之后日常使用为：确保网络可访问 X API、启动项目、点击 Inbox 的 **Sync Likes**。按钮先发现近期 Likes，再在共享预算内延续历史进度；计数、顺序和受控验收见 [X Likes 同步一致性说明](docs/X_LIKES_SYNC_CONSISTENCY.md)。应用在 token 即将到期或到期时刻未知时提前刷新；若已知有效期内的请求仍收到 401，最多再刷新并重试一次。403 不会自动当作过期处理。
 
 应用将新 access token、到期时刻以及响应中可能轮换的新 refresh token 原子替换写回凭据文件。刷新失败会显示安全的错误提示；若 refresh token 已失效，由本人在 Console 重新 Generate 并更新本机文件后重启。若刷新成功但写盘失败，应用会明确报错并在当前进程内保留新 Token，修复文件权限后再次点击可重试保存；此时不要先退出应用，否则可能需要在 Console 重新 Generate。不要把 Client Secret 或 Token 提交 Git，也不要粘贴到日志、截图、聊天或问题报告中。旧的 `X_API_ACCESS_TOKEN` 配置不再使用。
 

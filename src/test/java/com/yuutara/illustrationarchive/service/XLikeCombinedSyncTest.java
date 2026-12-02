@@ -134,13 +134,13 @@ class XLikeCombinedSyncTest {
 		var first = new ArrayList<>(ids(1, 25));
 		Collections.reverse(first); // Neither Post ID nor post_created_at defines this sequence.
 		var second = new ArrayList<>(ids(26, 29));
-		second.add("2109573113432399935");
+		second.add("9000000000000000030");
 		f.reply(page(first, "page-2"));
 		f.reply(page(second, null));
 		var report = f.service.sync();
 		assertEquals(30, report.recent().newCount());
 		assertEquals(2, report.recent().pagesRequested());
-		assertTrue(f.stored.containsKey("2109573113432399935"));
+		assertTrue(f.stored.containsKey("9000000000000000030"));
 		var expected = new ArrayList<>(first); expected.addAll(second);
 		assertEquals(expected, f.order.entrySet().stream().sorted(Map.Entry.<String, Long>comparingByValue().reversed())
 				.map(Map.Entry::getKey).toList());

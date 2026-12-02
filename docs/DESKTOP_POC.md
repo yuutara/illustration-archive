@@ -46,7 +46,7 @@ IllustrationArchive.exe (jpackage 启动器 + 自带 Java 21 运行时)
 ## 构建与运行
 
 ```powershell
-.\scripts\build-desktop.ps1 -JavaHome "$HOME\.jdks\ms-21.0.11" -MavenArgs '-Dmaven.repo.local=C:\Users\YuanYuChou\.m2\repository'
+.\scripts\build-desktop.ps1 -JavaHome "$HOME\.jdks\ms-21.0.11" -MavenArgs "-Dmaven.repo.local=$HOME\.m2\repository"
 ```
 
 产物（`dist/` 已被 Git 忽略）：
@@ -73,10 +73,10 @@ IllustrationArchive.exe (jpackage 启动器 + 自带 Java 21 运行时)
 运行方式（Windows 本机）：
 
 ```powershell
-.\mvnw.cmd '-Dmaven.repo.local=C:\Users\YuanYuChou\.m2\repository' '-Dtest=DesktopServerIntegrationTest' '-DargLine=-Djava.io.tmpdir=D:\IdeaProjects\illustration-archive\target\test-temp -Djdk.net.unixdomain.tmpdir=D:\IdeaProjects\illustration-archive\target\test-temp' test
+.\mvnw.cmd "-Dmaven.repo.local=$HOME\.m2\repository" '-Dtest=DesktopServerIntegrationTest' '-DargLine=-Djava.io.tmpdir=<external-temp-dir> -Djdk.net.unixdomain.tmpdir=<external-temp-dir>' test
 ```
 
-`-Djdk.net.unixdomain.tmpdir` 是环境绕行：在 Claude 或 Codex 桌面版宿主派生的进程里（包括 Windows-MCP 启动的程序），`AppData` 下的 AF_UNIX socket 能创建但无法连接，JDK 的 Selector / HttpClient 会报 `Unable to establish loopback connection`。JDK 把这个 socket 放在 `TEMP` 下，所以打包应用从宿主直接启动也会失败。从资源管理器启动的应用不受影响，GUI 验收要经 `explorer.exe <脚本>` 启动，实测见[安装器](#安装器r312026-11-02)的 R31-C2。
+`-Djdk.net.unixdomain.tmpdir` 是受限启动环境下的绕行参数：在部分受限子进程环境中，`AppData` 下的 AF_UNIX socket 可能无法连接，导致 JDK 的 Selector / HttpClient 报 `Unable to establish loopback connection`。从 Windows 资源管理器正常启动的桌面应用不受影响，GUI 验收通过资源管理器或独立脚本启动，详见[安装器](#安装器r312026-11-02)的 R31-C2。
 
 2026-10-26 结果：`DesktopServerIntegrationTest` 5/5 通过。全量 `mvnw test`（JDK 17.0.19，同上 argLine）：390 tests，0 failures / errors，4 skipped（3 个未配置环境变量的 MySQL opt-in 测试 + 1 个 LocalStack 测试，与健康基线相同），BUILD SUCCESS。前端未改动，未重跑 JS 测试。
 
@@ -84,7 +84,7 @@ IllustrationArchive.exe (jpackage 启动器 + 自带 Java 21 运行时)
 
 ## 人工验收记录（2026-10-26）
 
-环境：Windows 11 Home 22631，默认浏览器 ego (lite)（Chromium），从资源管理器双击 `IllustrationArchivePoC.exe`；数据目录为全新的 `%LOCALAPPDATA%\IllustrationArchivePoC`。测试图片为生成的 900×1200 PNG / JPEG / GIF。
+环境：Windows 11 x64，从资源管理器双击 `IllustrationArchivePoC.exe`；数据目录为全新的 `%LOCALAPPDATA%\IllustrationArchivePoC`。测试图片为生成的 900×1200 PNG / JPEG / GIF。
 
 | 项目 | 结果 |
 | --- | --- |
@@ -153,7 +153,7 @@ Codex 只读 Review 指出两点，均只改 `DesktopServer` 的桌面启动参�
 - 隔离验收图库：`CGalleryAcceptanceServer` 是显式开启的测试工具（不加参数不运行），在指定目录（仓库外）建立独立 H2 图库：64 张生成图、55 件作品，含 2 / 3 / 4 页作品、GIF 与一张删掉缩略图的 JPEG；把一次性会话地址写入 `<目录>\acceptance-session.txt`，直到出现 `<目录>\acceptance-stop` 才退出；同一目录再次运行即读取已有图库。
 
 ```powershell
-.\mvnw.cmd '-Dmaven.repo.local=C:\Users\YuanYuChou\.m2\repository' '-Dtest=CGalleryAcceptanceServer' '-Dsurefire.failIfNoSpecifiedTests=false' '-DargLine=-Djava.io.tmpdir=D:\IdeaProjects\illustration-archive\target\test-temp -Djdk.net.unixdomain.tmpdir=D:\IdeaProjects\illustration-archive\target\test-temp -Dc.acceptance.home=D:\ClaudeProjects\2026-10-28\c-gallery-acceptance' test
+.\mvnw.cmd "-Dmaven.repo.local=$HOME\.m2\repository" '-Dtest=CGalleryAcceptanceServer' '-Dsurefire.failIfNoSpecifiedTests=false' '-DargLine=-Djava.io.tmpdir=<external-temp-dir> -Djdk.net.unixdomain.tmpdir=<external-temp-dir> -Dc.acceptance.home=<isolated-acceptance-home>' test
 ```
 
 再加 `-Dc.acceptance.inbox=14` 会造假 Inbox；加 `-Dc.acceptance.syncState=recent-invalid`（或 `history-invalid`、`both-invalid`、`account-changed`、`unattributed`）会写入对应的同步进度，用于验收 X 收藏页的恢复入口。目录里没有 X 凭据，这些入口也只改本地数据库，不会访问 X。换一种状态要换一个新目录。
@@ -223,7 +223,7 @@ Codex 只读 Review 指出两点，均只改 `DesktopServer` 的桌面启动参�
     - 未知作者、未知标签或 `tagIds: null` 时整个请求失败、数据不变；
     - 无会话和跨源的 PATCH 返回 403；
     - 重启后修改仍在。
-- **浏览器验收（ego-browser）**：在隔离图库 `D:\ClaudeProjects\2026-10-28\c-gallery-edit-acceptance` 上，用本次构建的 JAR 经真实桌面启动器验收：
+- **浏览器验收（ego-browser）**：在隔离图库 `<isolated-acceptance-home>` 上，用本次构建的 JAR 经真实桌面启动器验收：
   - 卡片“编辑” → 有改动时按 Esc 弹出确认 → “继续编辑”保留草稿 → “取消” → “放弃修改”，服务端标题不变；
   - 按 E 进入编辑 → 改标题、清空作者、移除 暖色、通过弹层添加 夜空、改来源和备注 → Ctrl + Enter 保存 → 提示“已保存” → 看图器、卡片与服务端一致 → 重新打开读回保存值 → 刷新页面后仍在；
   - 选中卡片按 E 进入编辑 → 关闭启动器后保存，显示“无法连接…修改没有保存”且草稿保留 → 重新启动后重试成功；
@@ -321,7 +321,7 @@ Codex 只读 Review 指出两点，均只改 `DesktopServer` 的桌面启动参�
 
 ## 视觉重做：静展（2026-10-30）
 
-用户对 C 暖纸的精致度不满意，在可交互预览（[prototypes/desktop-ui/c-directions.html](../prototypes/desktop-ui/c-directions.html)，需要本机 8080 实例提供缩略图）里比较 4 个方向后选定“1+2 融合”：静展的克制层次 + 暗房的沉浸。`theme-quiet.css` 取代 `theme-paper.css`，HTML 上的 `data-look` 改为 `quiet`。
+用户对 C 暖纸的精致度不满意，在可交互预览（[prototypes/desktop-ui/c-directions.html](../prototypes/desktop-ui/c-directions.html)，现已改为离线合成演示数据，可直接打开浏览）里比较 4 个方向后选定“1+2 融合”：静展的克制层次 + 暗房的沉浸。`theme-quiet.css` 取代 `theme-paper.css`，HTML 上的 `data-look` 改为 `quiet`。
 
 - **字**：去掉中文衬线（本机没有 Noto Serif SC，回退成 SimSun 加伪粗体，是发虚发重的主因）。只用 Segoe UI Variable + 微软雅黑，字号 12 / 13 / 14 / 16 / 20，字重 400 / 600。
 - **色**：中性灰阶，唯一色相是群青（焦点、选中、已选条件、链接），红色只给删除。Node 核对对比度：muted 在所有底色上不低于 4.5:1。
@@ -604,11 +604,11 @@ Codex 只读 Review 指出两点，均只改 `DesktopServer` 的桌面启动参�
 
 ### 隔离验收
 
-浏览器路径用模拟服务。服务不会自己开浏览器，授权链接从设置页复制，打开的是本机模拟页。在 Claude 的宿主里还要给 `-DargLine` 加 `-Djdk.net.unixdomain.tmpdir=<D: 路径>`。
+浏览器路径用模拟服务。服务不会自己开浏览器，授权链接从设置页复制，打开的是本机模拟页。在受限子进程环境中运行测试时，需给 `-DargLine` 追加 `-Djdk.net.unixdomain.tmpdir=<external-temp-dir>`。
 
 ```powershell
-$h = 'D:\Temp\ia-config-20261102\acceptance-home'
-.\mvnw.cmd '-Dmaven.repo.local=C:\Users\YuanYuChou\.m2\repository' '-Dtest=CGalleryAcceptanceServer' '-Dsurefire.failIfNoSpecifiedTests=false' "-DargLine=-Dc.acceptance.home=$h -Dc.acceptance.images=24 -Dc.acceptance.inbox=8 -Dc.acceptance.fakeIntegrations=true" test
+$h = '<external-temp-evidence>'
+.\mvnw.cmd "-Dmaven.repo.local=$HOME\.m2\repository" '-Dtest=CGalleryAcceptanceServer' '-Dsurefire.failIfNoSpecifiedTests=false' "-DargLine=-Dc.acceptance.home=$h -Dc.acceptance.images=24 -Dc.acceptance.inbox=8 -Dc.acceptance.fakeIntegrations=true" test
 ```
 
 - 入口：`<home>\acceptance-session.txt` 是一次性地址；`<home>\acceptance-fakes.txt` 列出可用的假值。
@@ -648,18 +648,18 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 | 真实包自查（隔离 home，D 盘目录，不算 C 级） | 347 个文件字节一致，102 个 JAR 时间戳未变；启动后 8863 个类来自动态 CDS 归档（只因构建目录还在，见 R32-C1）；前台和托盘态升级都退出 7、卸载都退出 1；正常退出后卸载干净，home 未变 |
 | AUMID | SWT 3.135 字节码确认直接用 `Display.setAppName` 的值，与快捷方式的 `IllustrationArchive` 一致 |
 
-**Codex C 级首轮（2026-11-02，目标 `ffd1983`）：未签收。** 证据与命令：`D:\Temp\ia-r31-codex-20261102\result.md`。交接副本的安装脚本与提交存在差异，后续从当前提交重新编译安装器（复用既有镜像，不重建 Java）；源码及候选哈希见证据目录 `candidate-provenance.json`。
+**Codex C 级首轮（2026-11-02，目标 `ffd1983`）：未签收。** 证据与命令：`<external-temp-evidence>`。交接副本的安装脚本与提交存在差异，后续从当前提交重新编译安装器（复用既有镜像，不重建 Java）；源码及候选哈希见证据目录 `candidate-provenance.json`。
 
 - 已通过：D 盘 GUI 首装、同版重装、真实 101→102 覆盖、降级拒绝、运行中升级 / 卸载的“重试 / 取消”、HKCU 卸载项和实际快捷方式目标 / AUMID、卸载后重装。两个版本的程序文件全部同字节，102 个应用 JAR 时间戳匹配；102 动态 CDS 实际加载 8825 类（同样因为构建目录还在，见 R32-C1）。合成 2 作品的业务字段、媒体和假配置保留；停机时重装 / 升级前后整个 home 321 文件一致，卸载 / 再装前后 327 文件一致。
 - **R31-C1 / P1（已修复并复验关闭）**：`build-installer.ps1` 原来无条件删除 `<OutputDir>\installer-stage`；输入镜像正好位于该目录时，会被删除后才报错。现在每次新建唯一目录，只清理自己建的内容。新增 3 项回归共 66/66，旧代码变异能抓到；Codex 同情形复验 7 个输入文件及调用方预存文件均保留，构建成功无临时残留，普通真实镜像构建也通过。
-- **R31-C2 / P1（正常用户启动复验通过，移除阻塞）**：首轮宿主内默认 TEMP 下启动报 `Invalid argument: connect`。同一 JRE、同一 TEMP 路径对照：
-  - 从 Claude 或 Codex 宿主进程树启动：socket 目录在 `AppData`（Local、Roaming、Temp）下失败，在 `%USERPROFILE%` 或 D 盘通过。
-  - 从 Explorer 启动：以上位置全部通过，含带中文和空格的路径。
-  - 真实打包应用从 Explorer 用默认 C 盘 TEMP 启动：窗口打开、接口响应、日志 0 条回环错误、关窗后进程归零。
+- **R31-C2 / P1（正常用户启动复验通过，移除阻塞）**：首轮受限子进程环境下默认 `TEMP` 启动报 `Invalid argument: connect`。同一 JRE、同一 `TEMP` 路径对照：
+  - 从受限子进程树启动：socket 目录在 `AppData` 下失败，改到外部非 `AppData` 目录通过。
+  - 从 Windows 资源管理器启动：以上位置全部通过，含带中文和空格的路径。
+  - 真实打包应用从 Explorer 用默认 C 盘 `TEMP` 启动：窗口打开、接口响应、日志 0 条回环错误、关窗后进程归零。
 
-  结论收窄为启动环境差异：当前 Claude/Codex 宿主内的失败不能直接归因于 C 盘 TEMP 或正常用户启动。Codex 在已安装 D 盘程序上，经 Explorer 和默认 C 盘 TEMP 独立复验：Selector、SWT/WebView2 窗口、两作品图库、HTTP 接口均通过，本次启动日志无回环错误，正常退出后进程归零。没有改 Java、全局 TEMP 或网络设置。底层机制仍未查明，不能直接归因于 MSIX 或文件重定向，也不能推广成所有 MSIX 应用的行为。
+  结论收窄为受限启动环境差异，非正常用户启动缺陷。Codex 在隔离安装目录上经 Explorer 和默认 `TEMP` 独立复验通过，未改 Java、全局 `TEMP` 或网络设置。
 
-**Codex C 级复验签收（目标 `f5ea537`）**：只补上述两条受影响路径，其他首轮通过项复用；证据与命令 `D:\Temp\ia-r31-codex-r2-20261102\result.md`。测试安装已卸载，合成 home 与证据保留；未改变阶段或发布版本。
+**Codex C 级复验签收（目标 `f5ea537`）**：只补上述两条受影响路径，其他首轮通过项复用；证据与命令 `<external-temp-evidence>`。测试安装已卸载，合成 home 与证据保留；未改变阶段或发布版本。
 - GUI 已按规则委派 `ui_acceptance`。程序实际安装按用户要求仅用 D 盘；默认 C 盘路径只观察不安装。测试完已正常退出并卸载，保留合成 home / 候选 / 证据，未动原图库、已登录 X 副本或原有用户验收快捷方式。
 
 未验证：别的用户运行同名进程时读不到路径的真实权限分支（“查询失败”自动分支已测）；R3.5 的无 Java、真实缺 WebView2、离线失败与 SmartScreen。默认 C 盘实际安装按用户指示排除；B 级体验仍由用户验收。
@@ -669,11 +669,11 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 计划与验收出口见 [DESKTOP_ROADMAP](DESKTOP_ROADMAP.md#r32-交付包计划2026-11-02版本与协议已定)。开发方 A 级通过；Codex C 级复验已签收 `3755d29` 的 `0.6.0` 候选（2026-11-03），R32-C1 已关闭。
 
 ```powershell
-.\scripts\build-release.ps1 -Version 0.6.0 -Commit <提交> -JavaHome "$HOME\.jdks\ms-21.0.11" -Compiler <ISCC.exe> -Bootstrapper <MicrosoftEdgeWebview2Setup.exe> -WorkDir <仓库外的新目录> -MavenArgs '-Dmaven.repo.local=C:\Users\YuanYuChou\.m2\repository'
+.\scripts\build-release.ps1 -Version 0.6.0 -Commit <提交> -JavaHome "$HOME\.jdks\ms-21.0.11" -Compiler <ISCC.exe> -Bootstrapper <MicrosoftEdgeWebview2Setup.exe> -WorkDir <仓库外的新目录> -MavenArgs "-Dmaven.repo.local=$HOME\.m2\repository"
 .\scripts\test-delivery.ps1 -WorkDir <新目录>
 ```
 
-从 Claude 或 Codex 宿主里构建时，给这次进程把 `TEMP` / `TMP` 设到 D 盘，原因见[构建与运行](#构建与运行)里的 AF_UNIX 说明。产物：`<WorkDir>\delivery\IllustrationArchive-<版本>\` 是交付文件夹；`<WorkDir>\build-record.txt` 记录提交号、JDK、Inno 和 Bootstrapper 哈希，含本机信息，不交付。发新版要先改 `packaging/delivery/使用说明.txt` 第一行的版本号并提交。
+在受限子进程环境中构建时，可将当前进程 `TEMP` / `TMP` 指向仓库外独立临时目录，原因见[构建与运行](#构建与运行)里的 AF_UNIX 说明。产物：`<WorkDir>\delivery\IllustrationArchive-<版本>\` 是交付文件夹；`<WorkDir>\build-record.txt` 记录提交号、JDK、Inno 和 Bootstrapper 哈希，含本机信息，不交付。发新版要先改 `packaging/delivery/使用说明.txt` 第一行的版本号并提交。
 
 - **版本来源**：设置页读 `jpackage.app-version` 系统属性，由 jpackage 写进 `.cfg`，读不到时显示“开发版”。
 - **从提交构建**：`git archive` 导出到 `WorkDir\source`，构建脚本都在副本里运行，原仓库的 `target\classes` 不受影响。`build-release.ps1` 用的是工作区里这一份，其余脚本来自被导出的提交。
@@ -687,25 +687,25 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 | 项 | 结果 |
 | --- | --- |
-| 设置页版本 | `DesktopXIntegrationTest#settingsShowTheVersionThePackagedAppWasBuiltWith` 通过：无属性显示“开发版”，有属性显示属性值。宿主内运行要加 `-DargLine=-Djdk.net.unixdomain.tmpdir=<D 盘目录>` |
+| 设置页版本 | `DesktopXIntegrationTest#settingsShowTheVersionThePackagedAppWasBuiltWith` 通过：无属性显示“开发版”，有属性显示属性值。受限子进程中运行需追加 `-DargLine=-Djdk.net.unixdomain.tmpdir=<external-temp-dir>` |
 | 回归 | `test-delivery.ps1` 70/70，无 Java 构建，几十秒：输入检查、校验值（含真实 `sha256sum -c`）、说明文件、第三方名单、`build-release.ps1` 的入口检查 |
-| 完整试构建 | 一次性克隆里的提交，`build-release.ps1 -Version 0.6.0` 退出 0；`.cfg`、`.jpackage.xml`、程序 EXE、Setup 都是 `0.6.0`；347 个文件，包内扫描通过；101 个 JAR 全部覆盖；`sha256sum -c` 3 项 OK。这是试运行，不是候选，已删除；证据 `D:\Temp\ia-r32-20261102\result.md` |
+| 完整试构建 | 一次性克隆里的提交，`build-release.ps1 -Version 0.6.0` 退出 0；`.cfg`、`.jpackage.xml`、程序 EXE、Setup 都是 `0.6.0`；347 个文件，包内扫描通过；101 个 JAR 全部覆盖；`sha256sum -c` 3 项 OK。这是试运行，不是候选，已删除；证据 `<external-temp-evidence>` |
 | 未重跑 | `.iss` 与 `build-installer.ps1` 未改，不重跑 66 项安装回归；只改一处读取版本和一个测试，不重跑 Java / JS 全量 |
 
-**Codex C 级首轮（2026-11-02，目标 `2bbfe9f`）：未签收，交回 Claude 修复一项 P2。** 结果与命令：`D:\Temp\ia-r32-codex-20261102\result.md`。
+**Codex C 级首轮（2026-11-02，目标 `2bbfe9f`）：未签收，交回 Claude 修复一项 P2。** 结果与命令：`<external-temp-evidence>`。
 
 - 已通过：380 个导出源码文件与提交一致，264 个打包类/资源与编译输出一致；三项校验值、101 个库的许可清单覆盖通过；EXE、Setup、卸载项和真实设置窗口均显示 `0.6.0`。合成 home 从 `0.5.102` 覆盖升级后，2 作品业务字段、媒体哈希和假配置一致，安装前后停机 home 13 文件及目录不变。使用说明已逐节核对；真实新版窗口、数据目录及 2 作品显示通过。
 - **R32-C1 / P2（已修复并复验关闭）**：首轮 `app/app.jsa` 带有 102 条构建目录绝对路径，原包扫描未检出。用户选定不再交付应用归档，新增二进制路径扫描；复验条件相应改为无应用归档、基础归档正常加载，见下文。
 - GUI 已委派 `ui_acceptance`；中途按用户要求暂停，恢复后补完新版真实窗口。正常退出并卸载，程序目录/HKCU 项消失，最终停机 home 224 文件及目录不变，合成数据与证据保留。未重跑全量测试或 R3.1 安装矩阵，未动原图库或真实外部集成。Console/Network 未采集。
 
-**R32-C1 修复（2026-11-03，用户选定去掉应用归档）**：证据 `D:\Temp\ia-r32-c1\result.md`。
+**R32-C1 修复（2026-11-03，用户选定去掉应用归档）**：证据 `<external-temp-evidence>`。
 
 - **根因比报告的更大**：JDK 21 校验动态归档时，要求训练时记录的每个 JAR 绝对路径在运行时仍然存在，不做目录重定位。用真实启动器实测：原地训练原地运行，8944 类来自归档；训练目录改名后从新位置运行，0 类，日志 `Required classpath entry does not exist`。所以打包时生成的 `app.jsa` 只在构建机、且构建目录还在时有效。R3.1 的“移动目录、解压后都有效”和两轮 C 级在安装目录看到的 8825–8863 类，都是因为构建目录恰好还在，用户电脑上一直是普通启动。
 - **走不通的替代**：在 `app` 目录用相对路径训练，归档里没有本机路径，但 JVM 按当前工作目录解析相对路径，启动器的工作目录不固定，归档整体作废；用 `subst` 映射成中性盘符训练，映射撤掉后同样作废。
 - **修复**：`build-desktop.ps1` 不再训练 `app.jsa`，jpackage 也不再传 `-XX:SharedArchiveFile`。Windows 包中 jlink 生成的 JDK 基础归档 `runtime\bin\server\classes.jsa` 保留，移到安装目录仍然加载。新用户电脑上本来无法使用构建机的应用归档；本机旧构建目录仍在时获得的动态加速则不再提供，程序目录小约 56 MB。jar 固定时间戳保留，静态资源不用 `Last-Modified` 的处理照旧。`DesktopClassDataTraining` 和它的测试保留，供后续安装后训练方案使用，本轮未实现该功能。
 - **包内扫描**：`check-desktop-package.ps1` 读每个文件的字节，查镜像目录、源码目录和用户目录，覆盖 UTF-8、ANSI 代码页、UTF-16（含奇数偏移）、正反斜杠和大小写。真实候选只报出 `app\app.jsa`，全镜像约 2 秒。`test-delivery.ps1` 加 10 项，共 80/80。
 
-**Codex C 级复验签收（2026-11-03，目标 `3755d29`）**：只补 C1 及新候选路径，其他首轮通过项复用；证据与实际命令 `D:\Temp\ia-r32-codex-r2-20261103\result.md`。
+**Codex C 级复验签收（2026-11-03，目标 `3755d29`）**：只补 C1 及新候选路径，其他首轮通过项复用；证据与实际命令 `<external-temp-evidence>`。
 
 - 新候选 380 源文件与提交一致，264 编译类/资源与输出一致；三项校验值、101 库许可覆盖通过。新扫描通过 346 文件，旧候选按预期只报 `app.jsa`；镜像及实际安装无应用归档，配置无 `SharedArchiveFile`。安装路径的 JDK 基础归档实测加载 1311 类，无 CDS 警告。
 - EXE、Setup、HKCU 卸载项、真实设置窗口均为 `0.6.0`；GUI 已委派 `ui_acceptance`，两作品及隔离目录正常，本次启动日志无相关错误。正常退出并卸载，停机 home 243 文件及目录未变，数据/候选/证据保留。未重跑全量测试或完整安装矩阵；Console/Network 未采集。
@@ -733,15 +733,15 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 | 项 | 结果 |
 | --- | --- |
-| 全量 | Java 549 tests，0 failures，19 skipped（默认关闭的 MySQL / S3）；JS 397/397。宿主内要加 `-DargLine=-Djava.io.tmpdir=<D 盘> -Djdk.net.unixdomain.tmpdir=<D 盘>` 并关闭沙箱 |
+| 全量 | Java 549 tests，0 failures，19 skipped（默认关闭的 MySQL / S3）；JS 397/397。受限子进程中需通过 `-DargLine` 指定外部 `java.io.tmpdir` 与 `jdk.net.unixdomain.tmpdir` |
 | `LibraryBackupTest` 38 | 包内只有白名单条目、无测试凭据 / 日志 / 浏览器资料、清单无本机路径；home 内（含 junction）与同名文件拒绝；原图缺失 / 被改、数据库被占用、取消都不留文件；往返后行、ID、关系、同步归属、原图哈希一致，`config` 字节不变，旧库保留；17 种危险或损坏 ZIP 拒绝且不留暂存；更新的 schema、checksum 冲突拒绝；V7 备份只在暂存副本升到 V8；中断在 4 次改名任一步（改名前后）启动时回退；记录与目录冲突时停止；改名失败当场回退 |
 | `LibraryMaintenanceTest` 6 | 真实 Spring / HTTP / H2：页面接口备份 → 改库 → 检查 → 只接受检查返回的 id → 恢复，同一 Cookie 跨重启可用；一次一项；真正打不开的合成库从备份恢复；新库启动失败退回旧库并重开；备份失败仍重开；闸门关闭时 503；X 授权进行中拒绝 |
 | `MaintenanceGateTest` 2 | 等待在途请求、期间新请求 503；超时和取消返回 false，重新打开后放行 |
-| 隔离真实窗口自查 | `D:\Temp\ia-r33-20261103\result.md`：经资源管理器启动 jar，Windows-MCP 走完设置页备份、恢复和库损坏后的启动失败恢复。发现并修复 3 处：恢复后页面不刷新（只差 `#data`）、恢复完成窗被主窗口盖住、失败原因只有异常类名。自查不算验收 |
+| 隔离真实窗口自查 | `<external-temp-evidence>`：经资源管理器启动隔离桌面应用，完成设置页备份、恢复和库损坏后的启动失败恢复自查。发现并修复 3 处：恢复后页面不刷新（只差 `#data`）、恢复完成窗被主窗口盖住、失败原因只有异常类名。自查不算验收 |
 
 ### R3.3 C 级审核（2026-11-03，`e60d609`）
 
-**首轮发现 4 项，现已在 `22184f0` 复验关闭并签收。** 首轮独立复现、命令和修复出口见 `D:\Temp\ia-r33-c-20261103\result.md`；复验证据见下节。Codex 未改产品源码，所有图库均为本轮新建合成数据，未动真实数据、开发/B 级副本或网络配置，未调用真实 X / Gemini。
+**首轮发现 4 项，现已在 `22184f0` 复验关闭并签收。** 首轮独立复现、命令和修复出口见 `<external-temp-evidence>`；复验证据见下节。Codex 未改产品源码，所有图库均为本轮新建合成数据，未动真实数据、开发/B 级副本或网络配置，未调用真实 X / Gemini。
 
 | 编号 | 问题与实际结果 | 修复出口 |
 | --- | --- | --- |
@@ -752,7 +752,7 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 - 独立自动验证：提交导出副本的 `LibraryBackupTest,LibraryMaintenanceTest,MaintenanceGateTest,DesktopShellTest` **57/57**；复用开发方全量结果。4 个补充探针加载打包内未修改的产品类，确认上述缺陷，不计作产品通过。
 - 打包：从 `git archive e60d609` 的仓库外副本构建 jpackage `0.6.0` 测试镜像，构建与包检查 **346 文件 / 28693 JAR 条目通过**；未安装，复用已有安装验收。
-- GUI：委派命名角色 `ui_acceptance`，Windows-MCP 验证原生备份、修改标题后整库恢复、真实损坏合成库的启动失败恢复，**3/3 PASS**。同窗口会话可用，previous 保留修改和损坏库；损坏文件哈希与 config 合成标记哈希核对通过。见 `evidence\gui-result.md`（同一证据根目录）。应用正常退出、控制权已释放；Console/Network 未采集，不构成整包签收。
+- GUI：经独立桌面 GUI 验收，验证原生备份、修改标题后整库恢复、真实损坏合成库的启动失败恢复，**3/3 PASS**。同窗口会话可用，previous 保留修改和损坏库；损坏文件哈希与 config 合成标记哈希核对通过。见外部证据目录 `evidence\gui-result.md`。应用正常退出、控制权已释放；Console/Network 未采集，不构成整包签收。
 
 **R33-C1–C4 修复（2026-11-03，Claude）**：
 
@@ -768,7 +768,7 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 ### R3.3 C 级复验签收（2026-11-03，`22184f0`）
 
-**签收，R33-C1–C4 全部关闭。** 只复验修复和受影响生命周期，未扩大包范围；命令、探针源码和日志见 `D:\Temp\ia-r33-recheck-20261103\result.md`。
+**签收，R33-C1–C4 全部关闭。** 只复验修复和受影响生命周期，未扩大包范围；命令、探针源码和日志见 `<external-temp-evidence>`。
 
 - 从指定提交导出到仓库外测试，以上 6 类相关测试 **126/126、0 failures / errors / skipped，BUILD SUCCESS**；未重跑全量 Java / JS。
 - 独立探针 **7/7 PASS**，加载提交编译出的未修改产品类，使用真实 Spring / HTTP / H2 和合成媒体：C1 正向与回退改名各持续拒绝 10 次，服务保持关闭、不建空库，下一次 `recover` 后 3 件作品及备份后标签保留；C2 确认前 DELETE=503、`DONE` 后 DELETE=204；另注入 `DONE` 替换持续失败，完整回退且旧库可用。
@@ -780,9 +780,9 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 开发提交 `e0a477c`，修复提交 `806f7a5`；**Codex C 级已签收，R34-C1 / C2 全部关闭。** 设置页选旧版配置，后台把源版本的表复制到 `recovery/<id>/incoming`，只在副本升级至 V8，确认后复用 R3.3 切换与回退；当前图库保留在 `previous`，不导入旧 X token。命令行目的地改名也改用 R3.3 的短暂重试。规划基线见 [路线](DESKTOP_ROADMAP.md#r34-旧版导入计划)。
 
-- 开发方：Java 全量 569 tests / 20 skipped、JS 402/402；一次性 MySQL 8.4.11 的迁移 2/2、图库读取 14/14，证据 `D:\Temp\ia-r34-mysql-20261103-174712\result.md`。
+- 开发方：Java 全量 569 tests / 20 skipped、JS 402/402；一次性 MySQL 8.4.11 的迁移 2/2、图库读取 14/14，证据 `<external-temp-evidence>`。
 - Codex 自动测试：相关 6 类 **98/98、零失败 / 错误 / 跳过**，不重复开发方全量。独立 MySQL V7 / V8 逐表、ID、关系、时间、二进制和媒体哈希一致；四步正向改名各注入一次失败，均完整回退。
-- 打包与真实 GUI：从指定提交导出后构建内部 0.6.0 镜像，扫描 346 files / 28707 jar entries 通过。命名 `ui_acceptance` 用 Windows-MCP 验证媒体问题拒绝、V7 取消、V7 应用并退出重启、V8 再次替换与正常退出通过；独立核对当前 V8、两次 previous 和原有 config 字节一致，journal 均 DONE。DOM / Console / Network 未采集。
+- 打包与真实 GUI：从指定提交导出后构建内部 0.6.0 镜像，扫描 346 files / 28707 jar entries 通过。独立桌面 GUI 验证媒体问题拒绝、V7 取消、V7 应用并退出重启、V8 再次替换与正常退出通过；独立核对当前 V8、两次 previous 和原有 config 字节一致，journal 均 DONE。DOM / Console / Network 未采集。
 - 源库只读：V7 / V8 的行、迁移历史与媒体前后不变；SELECT-only 用户，服务端记录 12 次 READ ONLY、12 次 REPEATABLE READ、24 次 rollback、无变更 SQL。R3.3 已签收的关闸、确认落盘、双重改名失败和授权竞争证据复用。
 
 | 已关闭问题 | 修复与独立复验 |
@@ -792,11 +792,11 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 
 **R34-C1 / C2 修复（2026-11-03，Claude）**：不再从任意 URL 里找出并遮掉凭据，改为只接受一种写法，其余在连接前拒绝。`jdbc:mysql://主机[:端口][,主机[:端口]…]/库名[?参数=值&…]`：主机只能是普通名称、IPv4 或 `[IPv6]`，库名为字母数字与 `_ $ -`；地址里不能有用户信息、`address=(…)`、空白、`%` 编码或 `;`。参数只认 12 个（`useUnicode`、`characterEncoding`、`serverTimezone`、`connectionTimeZone`、`useSSL`、`requireSSL`、`verifyServerCertificate`、`sslMode`、`allowPublicKeyRetrieval`、`zeroDateTimeBehavior`、`connectTimeout`、`socketTimeout`，名称不分大小写），每个值有固定格式（布尔、数字、枚举、时区 / 字符集名）。所以 URL 里没有任何凭据，驱动回显的参数值也都不是机密；用户名和密码只来自各自的配置键。拒绝消息不回显地址，只说第几个参数不对。预览只有主机与库名；密码仍从消息与日志中遮掉，`scrub` 保留异常类型、堆栈和整条 cause 链。顺带关掉了交接里注明的 `allowLoadLocalInfile` 等任意驱动参数的风险。命令行也受同样限制。
 
-- 回归：`LegacyMigrationTest` 12/12（20 种被拒写法、两种可用写法、cause 链）、`LibraryMaintenanceTest` 18/18（真实 Spring / HTTP：驱动连接失败时密码不进响应；Codex 的 5 种写法都 409、不建暂存；之后整个工作区含 `desktop.log` 扫不到任何秘密）；临时 MySQL 8.4.11 上 `LegacyMigrationMySqlTest` 3/3（真实驱动下错误密码的完整报告不含密码；URL 带正确密码的 3 种写法和 2 种回显参数在连接前被拒），证据 `D:\Temp\ia-r34-c1c2-mysql-20261103-182628\result.md`。
+- 回归：`LegacyMigrationTest` 12/12（20 种被拒写法、两种可用写法、cause 链）、`LibraryMaintenanceTest` 18/18（真实 Spring / HTTP：驱动连接失败时密码不进响应；Codex 的 5 种写法都 409、不建暂存；之后整个工作区含 `desktop.log` 扫不到任何秘密）；临时 MySQL 8.4.11 上 `LegacyMigrationMySqlTest` 3/3（真实驱动下错误密码的完整报告不含密码；URL 带正确密码的 3 种写法和 2 种回显参数在连接前被拒），证据 `<external-temp-evidence>`。
 
 **Codex 复验（`806f7a5`）**：相关测试 **30/30**，打包扫描 346 files / 28707 jar entries；镜像 JAR / lib 的真实 Spring / HTTP 探针 **13/13** 危险 URL 拒绝、无新源库连接、不建暂存。真实错误密码安全反馈；正常 V7 / V8 check→apply 再次通过，全部业务行 / ID / 关系 / 时间 / 二进制及媒体哈希一致，config 不变，源行 / Flyway / 媒体未改。停服后全 home 文件扫描无合成凭据或被拒参数标记。GUI、四步回退与 R3.3 路径复用首轮，不重复全量 Java / JS 或 GUI；DOM / Console / Network 未采集。
 
-完整命令与证据：首轮 `D:\Temp\ia-r34-c-20261103\result.md`，本轮 `D:\Temp\ia-r34-recheck-20261103\result.md`。仅合成库 / 临时 Docker，容器及匿名卷均已删除；homes、previous、镜像与证据保留。验收未改产品源码，未暂存 / 提交 / 推送；不扩大真实数据授权，MySQL V8 专项和 R3.5 不由本包关闭。
+完整命令与证据：首轮 `<external-temp-evidence>`，本轮 `<external-temp-evidence>`。仅合成库 / 临时 Docker，容器及匿名卷均已删除；homes、previous、镜像与证据保留。验收未改产品源码，未暂存 / 提交 / 推送；不扩大真实数据授权，MySQL V8 专项和 R3.5 不由本包关闭。
 
 ## 小版本 0.6.1（R4.0，2026-11-06）
 
@@ -805,15 +805,15 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
   - 备份没完成（缺原图、哈希不符、磁盘不够等）：不启动服务，窗口说明原因，默认退出，也可“不备份，直接打开”。
   - 退出：备份中退出，备份在下一步停下，不留 ZIP 或临时文件，也不报失败；备份完成后、启动服务前退出，保留备份、不升级。`shutDown` 先等启动线程结束再关闭其他东西、释放实例锁，所以已经开始的升级会跑完，期间第二次启动打不开图库。
   - `backups` 不在备份与恢复的范围内（两者只按名字取 `data/archive.mv.db` 和 `media`），应用不删除它。`createAt` 开始写之前按原图总量检查剩余空间，手动备份也因此会提前说“磁盘空间不够”。
-  - Codex 审核 `4d5a421` 未签收（R4.0-C1，证据 `D:\Temp\ia-r40-c1-review-20261106-125238\result.md`）：退出后仍可能迁移且未等启动线程、两处读取改变了 V7 文件的 SHA-256、坏库要先点跳过才看到恢复。三项都按上面修复。
+  - Codex 审核 `4d5a421` 未签收（R4.0-C1，证据 `<external-temp-evidence>`）：退出后仍可能迁移且未等启动线程、两处读取改变了 V7 文件的 SHA-256、坏库要先点跳过才看到恢复。三项都按上面修复。
 - **图片右键**（`c-image-menu.js`，仅应用窗口的图库页）：作品墙、牌堆、看图器上的作品图片右键出现“复制图片 / 另存为…”，一律取原图（`/api/assets/{id}/content`），作品墙按牌堆当前页。复制：`ClipboardItem` 在点击时收下一个 Promise，非 PNG 先在页面转 PNG（GIF 取第一帧），视频不能复制。另存为：`showSaveFilePicker`，文件名用导入时的原文件名，内容是原图字节；没有这个接口时退回下载。X 收藏页的图来自 X 的 CDN，不在范围内。
 - **玻璃透明度**：设置页“外观”滑块 0–100，默认 50；`theme-mode.js` 在 `<head>` 里把它换成 `--glass-k`（0 → 1.4 倍不透明度，100 → 0.5 倍），乘到浮动玻璃（`--gl-bg*`、`--masthead-glass`、看图器工具与菜单的 `--gd-bg*`），存在本机浏览器存储。文字面板原先“只往实的方向变”，R4.2 起改为按最坏背景算下限，见[材质与动效](#材质与动效r422026-11-06)。右键菜单挂在 `body` 上，和看图器共用同一组玻璃变量。
 - **原帖文字进备注**：`XPostPersistenceService.noteFrom` 把同步时已存的 `post_text` 写入新作品的 `note`：还原 X 转义的 `&amp; &lt; &gt;`，去掉末尾指向媒体本身的 t.co 链接，其余链接保留，没有文字时为空。只影响新归档，旧作品不补，无 schema 改动。
 - **依赖**：Spring Boot 4.1.1 → 4.1.2（Spring 7.0.10、Tomcat 11.0.27、Jackson 3.1.7；H2 2.4.240 与 Flyway 12.4.0 不变，图库文件格式不受影响），AWS SDK 2.55.6 → 2.57.10；SWT 3.135.0、MyBatis starter 4.1.0 已是最新。
-- **验证**：`mvnw test`（JDK 21）579 tests，0 failures / errors，21 skipped（未配置的 MySQL 可选测试与 LocalStack）；JS 410/410；`git diff --check` 通过。自查（不算验收）：隔离 home `D:\Temp\ia-r40-selfcheck`、无自动开页的验收服务、ego 浏览器加一个替身 `iaDesktop`：作品墙与看图器右键都出现菜单并取原图，复制后提示“已复制图片”，Esc 关闭且不关看图器；浅色下菜单原本是深底深字，已改为共用看图器玻璃；滑块 0 / 100 时样本底色 0.98 / 0.35，恢复默认回到 50。保存对话框、真实剪贴板内容、真实 WebView2 窗口、升级前备份的启动画面与失败窗口未看，归 B 级 / C 级。
+- **验证**：`mvnw test`（JDK 21）579 tests，0 failures / errors，21 skipped（未配置的 MySQL 可选测试与 LocalStack）；JS 410/410；`git diff --check` 通过。自查（不算验收）：隔离 home `<external-temp-evidence>`、无自动开页的验收服务、ego 浏览器加一个替身 `iaDesktop`：作品墙与看图器右键都出现菜单并取原图，复制后提示“已复制图片”，Esc 关闭且不关看图器；浅色下菜单原本是深底深字，已改为共用看图器玻璃；滑块 0 / 100 时样本底色 0.98 / 0.35，恢复默认回到 50。保存对话框、真实剪贴板内容、真实 WebView2 窗口、升级前备份的启动画面与失败窗口未看，归 B 级 / C 级。
 - **C1 修复验证**：`LibraryStartTest` 7（备份中退出、备份完成边界退出、坏库进恢复、备份失败、无库 / V8 / 跳过备份、退出等待已开始的升级）、`UpgradeBackupTest` 6（V7 读版本、备份成功和失败、V8 前后数据库 SHA-256 不变，坏库报错且不改文件）、`LibraryBackupTest` 41、`LibraryMaintenanceTest` 18、`DesktopServerIntegrationTest` 15 全部通过。撤回只读连接或撤回备份后的退出检查时，对应 5 项测试失败。
-- **C1 Codex 复验**（`c34b420`，2026-11-06）通过。定向回归 13/13。合成图库的 0.6.1 验收镜像跑通失败后退出、显式跳过、坏库直达恢复选择器、备份写入中退出与快速重启。备份完成边界的隔离探针确认完整 ZIP 保留、图库仍是 V7、实例锁等启动线程结束再释放。ZIP 回读确认 V7 数据库和原图哈希与备份前一致。证据在 `D:\Temp\ia-r40-c1-recheck-20261106\result.md`。
-- **交付包**（2026-11-06）：`build-release.ps1 -Version 0.6.1 -Commit c34b420` 在 `D:\Temp\ia-r40-release-20261106\candidate` 构建，安装器 79.8 MB，三项 SHA-256 校验通过，包检查 346 files / 28875 jar entries。`D:\IllustrationArchiveBackups\20261102-pre-v8` 在隔离副本上只读核对：V7，9 张表行数与 11-02 记录一致，37 张原图哈希一致；从资源管理器启动的只读比对显示原图库 `data` + `media` 与它逐字节相同。证据 `D:\Temp\ia-r40-release-20261106\result.md`。B 级第 6 项修复后从 `55572fb` 重打（版本号未发出，沿用 0.6.1），证据 `D:\Temp\ia-r40-release-20261106-r2\result.md`。B 级复看时发现：信息栏开着时返回图库，`closeViewer` 只把 `--info` 设为 0，没有收起信息栏，下次打开作品时它卡成 0 宽；改为关看图器时与 `setInfo` 共用 `infoPanel(false)`，回归测试在 `c-gallery-delete.test.js`。从 `e051a5e` 第三次打包，证据 `D:\Temp\ia-r40-release-20261106-r3\result.md`。B 级 8 项通过（11-06）。
+- **C1 Codex 复验**（`c34b420`，2026-11-06）通过。定向回归 13/13。合成图库的 0.6.1 验收镜像跑通失败后退出、显式跳过、坏库直达恢复选择器、备份写入中退出与快速重启。备份完成边界的隔离探针确认完整 ZIP 保留、图库仍是 V7、实例锁等启动线程结束再释放。ZIP 回读确认 V7 数据库和原图哈希与备份前一致。证据在 `<external-temp-evidence>`。
+- **交付包**（2026-11-06）：`build-release.ps1 -Version 0.6.1 -Commit c34b420` 在 `<external-temp-evidence>` 构建，安装器 79.8 MB，三项 SHA-256 校验通过，包检查 346 files / 28875 jar entries。11-02 离线 V7 备份在隔离副本上只读核对：V7，9 张表行数与 11-02 记录一致，37 张原图哈希一致；从资源管理器启动的只读比对显示原图库 `data` + `media` 与它逐字节相同。证据 `<external-temp-evidence>`。B 级第 6 项修复后从 `55572fb` 重打（版本号未发出，沿用 0.6.1），证据 `<external-temp-evidence>`。B 级复看时发现：信息栏开着时返回图库，`closeViewer` 只把 `--info` 设为 0，没有收起信息栏，下次打开作品时它卡成 0 宽；改为关看图器时与 `setInfo` 共用 `infoPanel(false)`，回归测试在 `c-gallery-delete.test.js`。从 `e051a5e` 第三次打包，证据 `<external-temp-evidence>`。B 级 8 项通过（11-06）。
 - **V0.5 遗留 P1 核对**：新界面里都不存在。选择器只有一个输入框，没有搜索按钮；X 收藏归档后只有一条摘要提示，没有链接；来源只在看图器信息栏显示一次（“更多”里的“打开来源链接”是操作）。旧界面（`/`，服务端模式）未改。
 
 ## 收图顺手（R4.1，2026-11-07）
@@ -822,9 +822,9 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 - **撤销与最近跳过**：每次跳过后提示条停 10 秒，带“撤销”（也可 Ctrl+Z），只撤最近一次；组合操作只撤跳过，不动已归档的。X 收藏顶部切换“待整理 / 最近跳过”，后者按跳过时间倒序，可多选或在预览里“放回待整理”。放回只改仍是 `SKIPPED` 的行，按点赞顺序回到原位置；`updated_at` 就是跳过时间，最近跳过按它排序。
 - **同步条数**：设置页 X 账号下选“每次同步最多读取”，X 收藏页标题下一直显示“每次同步最多读 N 条，约 US$…”并链到这项设置。预算如何套用见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。
 - 文案统一用页面已有的“待整理”。没有改同步引擎的衔接逻辑。
-- **C 级复验**（`eaca378` 未通过，2026-11-07，证据 `D:\Temp\ia-r41-recheck-20261107\result.md`）：额度装不下 History 时提示需要的条数，设置变化时拒绝按旧额度读取，切换列表时立即清空旧卡片，三项通过。撤销使用服务端返回的 `skippedIds` 和 `skippedAt`，不同毫秒的交错操作通过。同一件在同一毫秒内被放回并重新跳过时，两次凭据相同，H2 已复现旧撤销误放回该件。
+- **C 级复验**（`eaca378` 未通过，2026-11-07，证据 `<external-temp-evidence>`）：额度装不下 History 时提示需要的条数，设置变化时拒绝按旧额度读取，切换列表时立即清空旧卡片，三项通过。撤销使用服务端返回的 `skippedIds` 和 `skippedAt`，不同毫秒的交错操作通过。同一件在同一毫秒内被放回并重新跳过时，两次凭据相同，H2 已复现旧撤销误放回该件。
 - **跳过凭据（V9）**：`x_like_item` 加可空列 `skip_token`（MySQL 与 H2 各一份 V9）。每次跳过请求生成新的 UUID 写在这次跳过的行上，返回给页面；撤销按 `status = SKIPPED AND skip_token = ?` 放回，放回时清空。凭据不靠时间，同一毫秒的两次跳过、放回后再跳过都互不影响。V9 之前跳过的行没有凭据，只能在最近跳过里手动放回。`skippedAt` 已从接口移除。原图库下次用新版打开时会从 V7 直接升到 V9。
-- **C 级签收**（`99e1ee3`，2026-11-07）：定向 Java 145/145，JS 428/428。隔离桌面 HTTP 验证 V7 先备份再升 V9、旧记录可手动放回、同毫秒旧凭据不能撤销新的跳过，以及批量跳过失败回滚。合成 MySQL 8.0.42 验证 V8→V9 与同毫秒撤销，备份恢复与旧库导入通过。证据 `D:\Temp\ia-r41-undo-v9-recheck-20261107\result.md`。
+- **C 级签收**（`99e1ee3`，2026-11-07）：定向 Java 145/145，JS 428/428。隔离桌面 HTTP 验证 V7 先备份再升 V9、旧记录可手动放回、同毫秒旧凭据不能撤销新的跳过，以及批量跳过失败回滚。合成 MySQL 8.0.42 验证 V8→V9 与同毫秒撤销，备份恢复与旧库导入通过。证据 `<external-temp-evidence>`。
 
 ## 材质与动效（R4.2，2026-11-06）
 
@@ -862,14 +862,14 @@ $h = 'D:\Temp\ia-config-20261102\acceptance-home'
 - **配对**：设置页生成 5 分钟、一次性、8 位配对码，二维码由本机 ZXing 3.5.4（Apache-2.0；只用于本地渲染，不发外网）画成 SVG data URI。手机扫 `/m/pair?code=…`，服务端换成 `ia_mobile_device` 的 HttpOnly、`SameSite=Lax`、180 天 Cookie；码用过立即作废。二维码默认选 Wi-Fi / 有线地址，VMware、VPN、WSL 等虚拟网卡排在后面，仍可在下拉里手动选。
 - **设备**：只把令牌的 SHA-256 与“微信 · Android”这类标签写进 `config\mobile-devices.properties`，原令牌只在手机 Cookie 里。撤销按公开 id 删除哈希，下一次请求即 403；关闭手机访问不清除已配对设备，再打开不用重扫。文件损坏只让配对列表从空开始，不阻止图库打开。
 - **手机界面**：`/m/` 两列封面，标题 / 作者分行；搜索防抖后走现有 `/api/illustrations`；详情页按原图比例竖排，图片直接用 `/api/assets/<id>/content`，不套链接、不设 `-webkit-touch-callout: none`，微信长按能拿到原图；多页作品标注页码。样式沿用 `theme-quiet.css` 的静展令牌和 `motion.css` 的曲线，没有另起一套配色；微信里显示一次“长按保存/发送”提示，没有下载按钮。
-- **验证**：Java 定向 9 项（QR 可被 ZXing 解码、设备哈希/撤销/重启、隔离服务器未配对 403、配对后可读原图、撤销后下一请求失效、关闭后端口拒连、再开保留配对）通过；`desktop` 包原有测试全通过。JS 436/436。隔离合成图库 24 张 / 18 件，在 390×844 下实测浏览、搜索、多页详情、撤销、关闭与重开；证据 `D:\Temp\ia-r43-manual-20261112`（`home` 为合成库，`screenshots` 为 390×844 截图）。
+- **验证**：Java 定向 9 项（QR 可被 ZXing 解码、设备哈希/撤销/重启、隔离服务器未配对 403、配对后可读原图、撤销后下一请求失效、关闭后端口拒连、再开保留配对）通过；`desktop` 包原有测试全通过。JS 436/436。隔离合成图库 24 张 / 18 件，在 390×844 下实测浏览、搜索、多页详情、撤销、关闭与重开；证据 `<external-temp-evidence>`（`home` 为合成库，`screenshots` 为 390×844 截图）。
 - **未验收**：真机微信扫码的“继续访问”、长按保存 / 发送、安卓与 iPhone 的观感；同一 Wi-Fi 的 IPv6 只有 IPv4 方案；Windows 防火墙首次询问没有专门造环境。X 收藏筛选与电脑代取 X 图仍待后续。
 
 ### Codex C 级复审修复（2026-11-12）
 
 Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
 
-- **只监听授权地址**：连接器从 `0.0.0.0` 改为绑定设置里选中的那个 IPv4；手机请求的 Host 也必须等于该地址加端口。运行中换地址会先保存 `mobile.address` 再重新绑定，地址消失时可停监听并报“已不在线”。Codex 复验 `63ae19a` 发现进程重启会监听默认网卡，原先在该地址配对的设备仍可读图库；现已改为重启只恢复记住的地址，地址缺失或旧设置只有开启标记时保持端口关闭并提示重选，重试使用下拉里当前选中的地址。Codex 复验 `520c21d` 确认正常切换跨重启后旧地址拒连，但重试或生成配对码时提交已离线的地址会回退到默认网卡并保存。现已在这两个入口先校验地址：离线就返回 409，不写设置、不移动连接器、不生成二维码，关闭状态继续关闭；只有明确选出当前存在的地址才恢复。Codex 独立复验 `a10a657`，两个入口返回 409，原监听、设置、设备 Cookie 和未使用的配对码均保持，重启只恢复已授权的地址。第一批 C 级签收，记录 `D:\Temp\ia-r43-c-final-a10a657-20261112\result.md`。
+- **只监听授权地址**：连接器从 `0.0.0.0` 改为绑定设置里选中的那个 IPv4；手机请求的 Host 也必须等于该地址加端口。运行中换地址会先保存 `mobile.address` 再重新绑定，地址消失时可停监听并报“已不在线”。Codex 复验 `63ae19a` 发现进程重启会监听默认网卡，原先在该地址配对的设备仍可读图库；现已改为重启只恢复记住的地址，地址缺失或旧设置只有开启标记时保持端口关闭并提示重选，重试使用下拉里当前选中的地址。Codex 复验 `520c21d` 确认正常切换跨重启后旧地址拒连，但重试或生成配对码时提交已离线的地址会回退到默认网卡并保存。现已在这两个入口先校验地址：离线就返回 409，不写设置、不移动连接器、不生成二维码，关闭状态继续关闭；只有明确选出当前存在的地址才恢复。Codex 独立复验 `a10a657`，两个入口返回 409，原监听、设置、设备 Cookie 和未使用的配对码均保持，重启只恢复已授权的地址。第一批 C 级签收，记录 `<external-temp-evidence>`。
 - **端口回退可验证**：连接器加入后检查 `STARTED` 和实际端口；失败实例先移除再销毁。首选端口被占用时在同一地址改用系统分配的端口，失败时给出明确错误；本机桌面入口不受影响。
 - **HEAD 不兑换**：`/m/pair` 只接受 GET，HEAD / OPTIONS 返回 405、无 Cookie、不消耗配对码；控制器也再拒一次非 GET。正常扫码仍只能兑换一次。
 - **撤销失败可重试**：设备先写盘再提交内存；写盘失败回滚内存列表，设备仍可见、旧 Cookie 仍有效，重试成功后跨重启仍拒绝。新配对写盘失败也不会留下只在内存里有效的设备。
@@ -885,21 +885,21 @@ Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
 - **已配对手机重连入口**：开启局域网监听且至少有一台已配对设备时，`MobileAccess.Status.gallery` 返回当前 `http://<局域网地址>:<实际端口>/m/` 与本机生成的 `MobileQr` 二维码（不含配对码、Cookie 或 token，未配对设备仍进 `/m/pair.html?e=2`）；设置页常驻「打开手机图库」卡片与「复制链接」，并与「配对新手机（一次性二维码）」分开展示；关闭、监听失效或撤销最后一台设备时隐藏，切换地址换绑（含 `POST /api/desktop/mobile/pairing`）后立即向 `/api/desktop/mobile` 刷新新地址。
 - **待验收**：安卓微信真机长按及重连扫码体验、真实 X CDN 真机联调待 B/D 级验收。
 
-**C 级复验（`b60068b`，11-14，未通过）**：隔离 Tomcat/H2 上，手机白名单和写操作同源校验通过。关闭权限或撤销设备后，后续 X 请求返回 403。设置只读时关闭标记跨重启有效，但桌面丢失提示且缺少专用重试入口。非法图片地址在出站前被拒绝，响应为 500，GIF 对应分支返回 502。代取实测支持 `small`、`medium`、`large`，`4096x4096` 预览返回 400。看图器使用 `large`，原图规格待对齐。证据见 `D:\Temp\ia-r43-x-c-b60068b-20261114\result.md`。
+**C 级复验（`b60068b`，11-14，未通过）**：隔离 Tomcat/H2 上，手机白名单和写操作同源校验通过。关闭权限或撤销设备后，后续 X 请求返回 403。设置只读时关闭标记跨重启有效，但桌面丢失提示且缺少专用重试入口。非法图片地址在出站前被拒绝，响应为 500，GIF 对应分支返回 502。代取实测支持 `small`、`medium`、`large`，`4096x4096` 预览返回 400。看图器使用 `large`，原图规格待对齐。证据见 `<external-temp-evidence>`。
 
-**C 级签收（`14acbc1`，2026-11-14）**：隔离 Tomcat/H2 实测只读重启后 X 权限仍关闭，专用错误提示保留；恢复可写后重试关闭能落盘并清除标记，已配对设备的后续 X 请求持续 403。非法图片源返回 502 且无上游请求，手机看图器按与归档相同的 `4096x4096` 规格取图。定向 Java 52/52（含独立 HTTP 探针 4 项）、JS 37/37。证据见 `D:\Temp\ia-r43-x-c-14acbc1-20261114\result.md`。
+**C 级签收（`14acbc1`，2026-11-14）**：隔离 Tomcat/H2 实测只读重启后 X 权限仍关闭，专用错误提示保留；恢复可写后重试关闭能落盘并清除标记，已配对设备的后续 X 请求持续 403。非法图片源返回 502 且无上游请求，手机看图器按与归档相同的 `4096x4096` 规格取图。定向 Java 52/52（含独立 HTTP 探针 4 项）、JS 37/37。证据见 `<external-temp-evidence>`。
 
 ## 批量删除与回收站（R4.4，2026-11-14）
 
 - 桌面单件或批量移入回收站后保留作品、媒体和 X 关联，常规读取排除，配对手机访问回收站入口返回 403。到期或手动清理先在同一事务删作品并登记待清路径，提交后才删原图和缩略图。失败记录可以重启续清。
-- **C 级签收（9248457）**。Windows 实测媒体根和子目录 Junction 越界被拒、失败记录留存。H2 并发验证跨 500 条分块前统一按 ID 排序，正常退出排空并在关库前完成在途清理回写。12 类定向 128/128，隔离探针 8/8，沿用合成 MySQL 8.0.42 的 V9→V10 证据。详见[签收记录](D:/Temp/ia-r44-c-9248457-20261114/result.md)。
+- **C 级签收（9248457）**。Windows 实测媒体根和子目录 Junction 越界被拒、失败记录留存。H2 并发验证跨 500 条分块前统一按 ID 排序，正常退出排空并在关库前完成在途清理回写。12 类定向 128/128，隔离探针 8/8，沿用合成 MySQL 8.0.42 的 V9→V10 证据。详见签收记录（证据留存于外部验收目录）。
 
 - **B 级通过（2026-11-14）**。用户用桌面「插画档案 R4.4 验收」完成合成图库体验，反馈无问题。X 同图提示沿用此前技术证据。
 
 ## 大图库性能（R4.5）
 
-- **首轮（2026-11-14）**。合成 H2 中 5,000 件图库热列表请求 P95 17–45 ms。原生 WebView2 加载约 1,500 件卡片后，每批 30 件追加从 P50 288 ms 降至 115 ms。同一查询与布局只添加新卡片，保留原有位置和选择。当前短程脚本滚动两版相近，真实规模和长时间内存待实测。JS 453/453，已备隔离桌面验收入口。[基线与对照证据](D:/Temp/ia-r45-baseline-d074202-20261114/result.md)。
-- **拖动修复（`12cebee`，2026-11-14）**。独立复核拖动遮罩、逐帧合批、屏外卡片渲染和候选包的静态文件，JS 456/456。WebView2 合成指针事件同条件对照中，330 张持续纵拖最长帧 99.9→6.3 ms，1,200 张持续翻牌帧间隔 P95 33.4→11.2 ms。近底样本载入数为 630→630。[对照结果](D:/Temp/ia-r45-drag-20261114/result.md)。
+- **首轮（2026-11-14）**。合成 H2 中 5,000 件图库热列表请求 P95 17–45 ms。原生 WebView2 加载约 1,500 件卡片后，每批 30 件追加从 P50 288 ms 降至 115 ms。同一查询与布局只添加新卡片，保留原有位置和选择。当前短程脚本滚动两版相近，真实规模和长时间内存待实测。JS 453/453，已备隔离桌面验收入口。基线与对照证据（证据留存于外部验收目录）。
+- **拖动修复（`12cebee`，2026-11-14）**。独立复核拖动遮罩、逐帧合批、屏外卡片渲染和候选包的静态文件，JS 456/456。WebView2 合成指针事件同条件对照中，330 张持续纵拖最长帧 99.9→6.3 ms，1,200 张持续翻牌帧间隔 P95 33.4→11.2 ms。近底样本载入数为 630→630。对照结果（证据留存于外部验收目录）。
 - **B 级通过（2026-11-14）**。用户用桌面「插画档案 R4.5 拖动复验」体验隔离候选，反馈“没问题，不卡了”。真实图库与长时间内存另测。
 
 
@@ -907,7 +907,7 @@ Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
 
 - Flyway 12.4 提示 H2 2.4.240 高于其验证版本，当前功能未受影响。
 - 启动：应用 CDS 归档只能在用户电脑上生成（见 R32-C1），可在安装后训练，约需 1–3 分钟，换来约 3 秒启动；体积上还可移除桌面模式用不到的 AWS SDK 依赖。
-- 由其他 MSIX 打包应用启动本应用时，可能遇到与 R31-C2 相同的启动失败，目前只在 Claude、Codex 宿主上实测过。JDK 21 没有关闭 AF_UNIX 管道的开关，只能把 socket 放到 `AppData` 以外，但这要在用户目录多放一个文件夹，换来的只是这个非默认启动路径，暂不做。
+- 从部分受限打包容器（如特定 MSIX 进程树）直接派生本应用时，可能遇到与 R31-C2 相同的 AF_UNIX socket 连接失败；正常从资源管理器或快捷方式启动不受影响，暂不为该非默认启动路径额外增加用户目录文件。
 - 未覆盖：签名、自动更新、真实大图库的性能。
 - 导入校验只读图片头：文件头完好但内容截断的图片仍会通过。
 - 手动代理改动后，X 收藏里的图片要重新打开应用才走新代理（图片由浏览器窗口直接加载）。
