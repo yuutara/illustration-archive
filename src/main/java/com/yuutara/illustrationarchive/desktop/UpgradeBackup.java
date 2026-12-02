@@ -8,11 +8,18 @@ import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.output.ValidateResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource;
+import org.springframework.boot.env.RandomValuePropertySource;
+import org.springframework.core.env.CommandLinePropertySource;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.PropertySource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -20,10 +27,12 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.Properties;
+import java.util.Set;
 
 /**
  * A backup made before a new version upgrades the library's schema. The upgrade runs when the server starts, and a
@@ -129,64 +138,57 @@ final class UpgradeBackup {
 		}
 	}
 
-	static boolean canSkipSpringFlyway(Path home, SchemaState state) {
-		return canSkipSpringFlyway(home, state, System.getenv(), System.getProperties());
-	}
-
-	static boolean canSkipSpringFlyway(Path home, SchemaState state, Map<String, String> env, Properties sysProps) {
-		if (state != SchemaState.UP_TO_DATE_VALID) {
+	static boolean canSkipSpringFlyway(ConfigurableEnvironment environment, Map<String, String> expectedFlyway) {
+		if (environment == null || expectedFlyway == null || expectedFlyway.isEmpty()) {
 			return false;
 		}
-		if (sysProps != null) {
-			for (String key : sysProps.stringPropertyNames()) {
-				if (isExternalFlywayOrConfigProperty(key)) {
-					return false;
-				}
-			}
+		ConfigurationPropertyName flywayRoot = ConfigurationPropertyName.of("spring.flyway");
+		Set<ConfigurationPropertyName> allowed = new HashSet<>(expectedFlyway.size());
+		for (String key : expectedFlyway.keySet()) {
+			allowed.add(ConfigurationPropertyName.of(key));
 		}
-		if (env != null) {
-			for (String key : env.keySet()) {
-				if (isExternalFlywayOrConfigEnv(key)) {
-					return false;
+		for (ConfigurationPropertySource source : ConfigurationPropertySources.get(environment)) {
+			Object underlying = source.getUnderlyingSource();
+			if (!(source instanceof IterableConfigurationPropertySource iterable)) {
+				if (underlying instanceof PropertySource.StubPropertySource
+						|| underlying instanceof RandomValuePropertySource) {
+					continue;
 				}
-			}
-		}
-		Path desktopConfig = home.resolve("config").resolve("desktop.properties");
-		if (Files.exists(desktopConfig)) {
-			Properties local = new Properties();
-			try (Reader reader = Files.newBufferedReader(desktopConfig, StandardCharsets.UTF_8)) {
-				local.load(reader);
-			} catch (IOException | IllegalArgumentException unreadable) {
 				return false;
 			}
-			for (String key : local.stringPropertyNames()) {
-				if (isExternalFlywayOrConfigProperty(key)) {
-					return false;
+			boolean isCommandLine = underlying instanceof CommandLinePropertySource<?> cmd
+					&& CommandLinePropertySource.COMMAND_LINE_PROPERTY_SOURCE_NAME.equals(cmd.getName());
+			for (ConfigurationPropertyName name : iterable) {
+				if (flywayRoot.equals(name) || flywayRoot.isAncestorOf(name)) {
+					if (!isCommandLine || !allowed.contains(name)) {
+						return false;
+					}
+				}
+			}
+			if (underlying instanceof EnumerablePropertySource<?> enumerable) {
+				for (String rawName : enumerable.getPropertyNames()) {
+					if (isRawFlywayKey(rawName) && (!isCommandLine || !expectedFlyway.containsKey(rawName))) {
+						return false;
+					}
 				}
 			}
 		}
-		return true;
+		for (Map.Entry<String, String> entry : expectedFlyway.entrySet()) {
+			if (!Objects.equals(entry.getValue(), environment.getProperty(entry.getKey()))) {
+				return false;
+			}
+		}
+		String expectedUrl = expectedFlyway.get("spring.flyway.url");
+		return expectedUrl == null || Objects.equals(expectedUrl, environment.getProperty("spring.datasource.url"));
 	}
 
-	private static boolean isExternalFlywayOrConfigProperty(String key) {
+	private static boolean isRawFlywayKey(String key) {
 		if (key == null) {
 			return false;
 		}
 		String normalized = key.toLowerCase(Locale.ROOT).replace('_', '.').replace("-", "");
-		return normalized.startsWith("spring.flyway.")
-				|| normalized.startsWith("spring.config.")
-				|| normalized.startsWith("spring.profiles.")
-				|| normalized.equals("spring.application.json");
-	}
-
-	private static boolean isExternalFlywayOrConfigEnv(String key) {
-		if (key == null) {
-			return false;
-		}
-		String upper = key.toUpperCase(Locale.ROOT);
-		return upper.startsWith("SPRING_FLYWAY_")
-				|| upper.startsWith("SPRING_CONFIG_")
-				|| upper.startsWith("SPRING_PROFILES_")
-				|| upper.equals("SPRING_APPLICATION_JSON");
+		return normalized.equals("spring.flyway")
+				|| normalized.startsWith("spring.flyway.")
+				|| normalized.startsWith("spring.flyway[");
 	}
 }

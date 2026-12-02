@@ -1,8 +1,17 @@
 package com.yuutara.illustrationarchive.desktop;
 
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.env.RandomValuePropertySource;
+import org.springframework.core.env.CommandLinePropertySource;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertiesPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.SimpleCommandLinePropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -12,6 +21,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +43,11 @@ class UpgradeBackupTest {
 
 	@TempDir
 	Path home;
+
+	@AfterEach
+	void resetLogging() {
+		((ch.qos.logback.classic.LoggerContext) org.slf4j.LoggerFactory.getILoggerFactory()).reset();
+	}
 
 	@Test
 	void anOlderLibraryIsBackedUpCompletelyAndLeftAsItWas() throws Exception {
@@ -151,47 +166,118 @@ class UpgradeBackupTest {
 	}
 
 	@Test
-	void canSkipSpringFlywayGuardsExternalFlywayOverridesAndRejectsV11WithIgnoreMissing() throws Exception {
+	void canSkipSpringFlywayInspectsEffectiveEnvironmentAndFailsClosedOnAnyOverride() throws Exception {
+		Map<String, String> expected = DesktopServer.defaultFlywayProperties(home);
+		assertTrue(UpgradeBackup.canSkipSpringFlyway(cleanEnvironment(home, expected), expected));
+
+		StandardEnvironment withDesktopApplicationConfig = cleanEnvironment(home, expected);
+		withDesktopApplicationConfig.getPropertySources().addLast(new MapPropertySource(
+				"Config resource 'file [./config/application-desktop.properties]'",
+				Map.of("spring.flyway.table", "review_history")));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(withDesktopApplicationConfig, expected));
+
+		StandardEnvironment withEnvVar = cleanEnvironment(home, expected);
+		withEnvVar.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+				StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+				Map.of("SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS", "*:missing")));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(withEnvVar, expected));
+
+		StandardEnvironment withSysProp = cleanEnvironment(home, expected);
+		Properties sysProps = new Properties();
+		sysProps.setProperty("spring.flyway.validate-on-migrate", "false");
+		withSysProp.getPropertySources().addFirst(new PropertiesPropertySource(
+				StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, sysProps));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(withSysProp, expected));
+
+		StandardEnvironment withAppJson = cleanEnvironment(home, expected);
+		withAppJson.getPropertySources().addFirst(new MapPropertySource(
+				"spring.application.json", Map.of("spring.flyway.enabled", "true")));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(withAppJson, expected));
+
+		Map<String, String> extraCmd = new LinkedHashMap<>(expected);
+		extraCmd.put("spring.flyway.table", "review_history");
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(cleanEnvironment(home, extraCmd), expected));
+
+		StandardEnvironment withUnknownNonEnumerable = cleanEnvironment(home, expected);
+		withUnknownNonEnumerable.getPropertySources().addLast(new PropertySource<>("opaque") {
+			@Override
+			public Object getProperty(String name) {
+				return null;
+			}
+		});
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(withUnknownNonEnumerable, expected));
+	}
+
+	@Test
+	void desktopServerSkipsFlywayOnlyWhenEffectiveEnvironmentMatchesDefaultPinnedSchema() throws Exception {
 		JdbcTemplate seven = library("7");
 		Flyway.configure().dataSource(seven.getDataSource()).locations("classpath:db/migration-h2").load().migrate();
 
-		assertTrue(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
-				Map.of(), new Properties()));
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION,
-				Map.of(), new Properties()));
+		DesktopServer.Running clean = DesktopServer.start(
+				home, 0, true, DesktopServer.newAccessToken(), Map.of(), true);
+		try {
+			assertTrue(DesktopServer.wasFlywaySkipped(clean));
+			assertEquals(null, clean.context().getBeanProvider(Flyway.class).getIfAvailable());
+		} finally {
+			DesktopServer.stop(clean);
+		}
 
-		Properties sysOverride = new Properties();
-		sysOverride.setProperty("spring.flyway.ignore-migration-patterns", "*:missing");
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
-				Map.of(), sysOverride));
+		// Working-dir style config/application-desktop.properties overriding spring.flyway.table must NOT skip Flyway.
+		Path externalWorkDir = Files.createTempDirectory(home.getParent(), "ext-workdir-");
+		try {
+			Path extConfigDir = Files.createDirectories(externalWorkDir.resolve("config"));
+			Files.writeString(extConfigDir.resolve("application-desktop.properties"),
+					"spring.flyway.table=review_history\n", StandardCharsets.UTF_8);
+			Map<String, String> overrides = Map.of(
+					"spring.config.additional-location", extConfigDir.toUri().toString());
+			assertThrows(RuntimeException.class, () -> DesktopServer.start(
+					home, 0, true, DesktopServer.newAccessToken(), overrides, true));
+		} finally {
+			try (Stream<Path> walk = Files.walk(externalWorkDir)) {
+				walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+					try {
+						Files.deleteIfExists(path);
+					} catch (Exception ignored) {
+					}
+				});
+			}
+		}
 
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
-				Map.of("SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS", "*:missing"), new Properties()));
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
-				Map.of("SPRING_APPLICATION_JSON", "{\"spring\":{\"flyway\":{\"enabled\":true}}}"), new Properties()));
-
+		// <home>/config/desktop.properties setting ignore-migration-patterns prevents fast-skip on V10 and rejects V11.
 		Path desktopProps = Files.createDirectories(home.resolve("config")).resolve("desktop.properties");
 		Files.writeString(desktopProps, "spring.flyway.ignore-migration-patterns=*:missing\n", StandardCharsets.UTF_8);
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
-				Map.of(), new Properties()));
 
-		// Synthetic V11 + ignore-migration-patterns=*:missing: preflight refuses fast-skip, and Spring Flyway rejects startup.
+		DesktopServer.Running withDesktopOverride = DesktopServer.start(
+				home, 0, true, DesktopServer.newAccessToken(), Map.of(), true);
+		try {
+			assertFalse(DesktopServer.wasFlywaySkipped(withDesktopOverride));
+			assertTrue(withDesktopOverride.context().getBeanProvider(Flyway.class).getIfAvailable() != null);
+		} finally {
+			DesktopServer.stop(withDesktopOverride);
+		}
+
 		seven.update("INSERT INTO flyway_schema_history "
 				+ "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success) "
 				+ "VALUES (11, '11', 'future', 'SQL', 'V11__future.sql', 123, 'sa', 1, TRUE)");
-		UpgradeBackup.SchemaState state = UpgradeBackup.inspect(home, LOADER);
-		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, state);
-		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, state, Map.of(), new Properties()));
+		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, UpgradeBackup.inspect(home, LOADER));
+		assertThrows(RuntimeException.class, () -> DesktopServer.start(
+				home, 0, true, DesktopServer.newAccessToken(), Map.of(), false));
+	}
 
-		DesktopServer.Running unexpected = null;
-		try {
-			assertThrows(RuntimeException.class, () -> DesktopServer.start(home, 0, true));
-		} finally {
-			if (unexpected != null) {
-				unexpected.context().close();
-			}
-			((ch.qos.logback.classic.LoggerContext) org.slf4j.LoggerFactory.getILoggerFactory()).reset();
+	private static StandardEnvironment cleanEnvironment(Path home, Map<String, String> cmdFlyway) {
+		StandardEnvironment env = new StandardEnvironment();
+		while (env.getPropertySources().size() > 0) {
+			env.getPropertySources().remove(env.getPropertySources().iterator().next().getName());
 		}
+		Map<String, String> args = new LinkedHashMap<>(cmdFlyway);
+		args.put("spring.datasource.url", cmdFlyway.get("spring.flyway.url"));
+		String[] cli = args.entrySet().stream()
+				.map(entry -> "--" + entry.getKey() + "=" + entry.getValue())
+				.toArray(String[]::new);
+		env.getPropertySources().addFirst(new SimpleCommandLinePropertySource(cli));
+		env.getPropertySources().addLast(new PropertySource.StubPropertySource("servletConfigInitParams"));
+		env.getPropertySources().addLast(new RandomValuePropertySource());
+		return env;
 	}
 
 	@Test

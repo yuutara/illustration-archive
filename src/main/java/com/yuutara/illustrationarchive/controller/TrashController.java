@@ -9,8 +9,10 @@ import com.yuutara.illustrationarchive.service.AssetContent;
 import com.yuutara.illustrationarchive.service.AssetContentService;
 import com.yuutara.illustrationarchive.service.AssetNotFoundException;
 import com.yuutara.illustrationarchive.service.IllustrationTrashService;
+import com.yuutara.illustrationarchive.service.TrashPurgeScheduler;
 import com.yuutara.illustrationarchive.storage.FileStorageValidationException;
 import com.yuutara.illustrationarchive.storage.ThumbnailNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
@@ -38,10 +40,18 @@ public class TrashController {
 
 	private final IllustrationTrashService trashService;
 	private final AssetContentService assetContentService;
+	private final TrashPurgeScheduler purgeScheduler;
 
 	public TrashController(IllustrationTrashService trashService, AssetContentService assetContentService) {
+		this(trashService, assetContentService, null);
+	}
+
+	@Autowired
+	public TrashController(IllustrationTrashService trashService, AssetContentService assetContentService,
+			@Autowired(required = false) TrashPurgeScheduler purgeScheduler) {
 		this.trashService = trashService;
 		this.assetContentService = assetContentService;
+		this.purgeScheduler = purgeScheduler;
 	}
 
 	@PostMapping("/api/illustrations/batch/trash")
@@ -57,7 +67,9 @@ public class TrashController {
 			@RequestParam(required = false) Integer page,
 			@RequestParam(required = false) Integer size
 	) {
-		return trashService.list(page, size);
+		TrashPage result = trashService.list(page, size);
+		boolean pending = purgeScheduler != null && purgeScheduler.isInitialPurgePending();
+		return pending ? result.withStartupPurgePending(true) : result;
 	}
 
 	@PostMapping("/api/trash/restore")

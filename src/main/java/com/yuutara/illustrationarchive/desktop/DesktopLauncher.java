@@ -232,7 +232,7 @@ public final class DesktopLauncher {
 			long start = System.nanoTime();
 			UpgradeBackup.SchemaState state = UpgradeBackup.inspect(home, DesktopLauncher.class.getClassLoader());
 			timing.recordUpgradeCheck(start, state);
-			flywayValidatedForLaunch = UpgradeBackup.canSkipSpringFlyway(home, state);
+			flywayValidatedForLaunch = (state == UpgradeBackup.SchemaState.UP_TO_DATE_VALID);
 			return state == UpgradeBackup.SchemaState.UPGRADE_NEEDED;
 		}
 
@@ -312,13 +312,10 @@ public final class DesktopLauncher {
 	private DesktopServer.Running launch(boolean held, boolean skipFlyway) {
 		Map<String, String> overrides = new LinkedHashMap<>();
 		overrides.put(MaintenanceGate.START_CLOSED_PROPERTY, Boolean.toString(held));
-		if (skipFlyway) {
-			overrides.put("spring.flyway.enabled", "false");
-		}
 		long serverStart = System.nanoTime();
-		DesktopServer.Running started = DesktopServer.start(home, choosePort(port), false, accessToken, overrides);
+		DesktopServer.Running started = DesktopServer.start(home, choosePort(port), false, accessToken, overrides, skipFlyway);
 		if (!shown) {
-			timing.recordServerStart(serverStart, skipFlyway);
+			timing.recordServerStart(serverStart, DesktopServer.wasFlywaySkipped(started));
 		}
 		running = started;
 		port = started.port();

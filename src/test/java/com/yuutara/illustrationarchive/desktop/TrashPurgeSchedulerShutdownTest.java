@@ -14,17 +14,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -220,6 +228,88 @@ class TrashPurgeSchedulerShutdownTest {
 		} finally {
 			if (running.context().isActive()) {
 				running.context().close();
+			}
+		}
+	}
+
+	@Test
+	void trashEndpointReportsStartupPurgePendingWhileSlowCleanupBlocksAndClearsTotalOnceComplete() throws Exception {
+		SlowDeleteController.reset();
+		Path home = workspace.resolve("pending-purge-home");
+		Path mediaRoot = Files.createDirectories(home.resolve("media").resolve("2026-10"));
+		Files.writeString(mediaRoot.resolve("first.png"), "one");
+
+		String accessToken = DesktopServer.newAccessToken();
+		DesktopServer.Running seed = DesktopServer.start(home, 0, true, accessToken,
+				Map.of(MaintenanceGate.START_CLOSED_PROPERTY, "true"));
+		try {
+			JdbcTemplate jdbc = seed.context().getBean(JdbcTemplate.class);
+			Instant expiredTrashedAt = Instant.now().minus(31, ChronoUnit.DAYS);
+			jdbc.update("INSERT INTO illustration (id, title, trashed_at) VALUES (901, 'ExpiredWork', ?)",
+					java.sql.Timestamp.from(expiredTrashedAt));
+			seed.context().getBean(PendingAssetCleanupRepository.class).enqueueAll(
+					List.of(new AssetFile("2026-10/first.png", "image/gif")), Instant.now());
+		} finally {
+			seed.context().close();
+		}
+
+		SlowDeleteController.blockOnFirstDelete = true;
+		Map<String, String> props = new java.util.LinkedHashMap<>(
+				DesktopServer.properties(home, 0, accessToken));
+		props.put("illustration-archive.desktop.open-external", "false");
+		props.put(TrashPurgeScheduler.INITIAL_DELAY_MS_PROPERTY, "0");
+		String[] args = props.entrySet().stream()
+				.map(entry -> "--" + entry.getKey() + "=" + entry.getValue())
+				.toArray(String[]::new);
+
+		ConfigurableApplicationContext ctx = new SpringApplicationBuilder(
+				IllustrationArchiveApplication.class, SlowDeleteConfig.class)
+				.profiles(DesktopServer.PROFILE)
+				.headless(true)
+				.run(args);
+		try {
+			assertTrue(SlowDeleteController.enteredDelete.await(10, TimeUnit.SECONDS),
+					"initial purge must enter slow cleanup");
+			int port = ((WebServerApplicationContext) ctx).getWebServer().getPort();
+			HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+			URI base = URI.create("http://127.0.0.1:" + port + "/");
+			HttpResponse<String> sessionResp = http.send(
+					HttpRequest.newBuilder(base.resolve(LocalAccessFilter.SESSION_PATH + "?token=" + accessToken)).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(302, sessionResp.statusCode());
+			String setCookie = sessionResp.headers().firstValue("Set-Cookie").orElseThrow();
+			String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+			ObjectMapper json = new ObjectMapper();
+			HttpRequest trashReq = HttpRequest.newBuilder(base.resolve("/api/trash?page=0&size=1"))
+					.header("Cookie", cookie)
+					.header("Accept", "application/json")
+					.GET()
+					.build();
+			JsonNode whileBlocked = json.readTree(http.send(trashReq, HttpResponse.BodyHandlers.ofString()).body());
+			assertEquals(1, whileBlocked.get("totalItems").asInt());
+			assertTrue(whileBlocked.get("startupPurgePending").asBoolean(),
+					"must report startupPurgePending=true while slow file cleanup is still running");
+
+			SlowDeleteController.releaseDelete.set(true);
+
+			JsonNode afterPurge = null;
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			while (System.nanoTime() < deadline) {
+				JsonNode body = json.readTree(http.send(trashReq, HttpResponse.BodyHandlers.ofString()).body());
+				if (!body.get("startupPurgePending").asBoolean()) {
+					afterPurge = body;
+					break;
+				}
+				Thread.sleep(50);
+			}
+			assertTrue(afterPurge != null, "startupPurgePending must flip to false after cleanup finishes");
+			assertEquals(0, afterPurge.get("totalItems").asInt());
+			assertFalse(afterPurge.get("startupPurgePending").asBoolean());
+		} finally {
+			SlowDeleteController.releaseDelete.set(true);
+			if (ctx.isActive()) {
+				ctx.close();
 			}
 		}
 	}

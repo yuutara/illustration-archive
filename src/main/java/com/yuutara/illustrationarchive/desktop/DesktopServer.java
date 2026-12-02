@@ -3,8 +3,11 @@ package com.yuutara.illustrationarchive.desktop;
 import com.yuutara.illustrationarchive.IllustrationArchiveApplication;
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 
 import javax.sql.DataSource;
 import java.net.URI;
@@ -27,8 +30,9 @@ public final class DesktopServer {
 	public static final String PROFILE = "desktop";
 	public static final String ACCESS_TOKEN_PROPERTY = "illustration-archive.desktop.access-token";
 	public static final String HOME_PROPERTY = "illustration-archive.desktop.home-dir";
-	/** The fixed loopback port of the OAuth callback, which users register in their X app. */
+	/** Fixed loopback port of the OAuth callback, which users register in their X app. */
 	public static final int X_CALLBACK_PORT = 47392;
+	static final String PREVALIDATED_FLYWAY_PROPERTY_SOURCE = "desktopFlywayPrevalidated";
 	/**
 	 * MODE=MySQL keeps repository SQL portable; IGNORECASE matches the utf8mb4_unicode_ci comparisons
 	 * used by search and unique tag names. Repository contract tests reuse the same flags.
@@ -94,15 +98,41 @@ public final class DesktopServer {
 	 * cookie valid.
 	 */
 	static Running start(Path home, int port, boolean headless, String accessToken, Map<String, String> overrides) {
+		return start(home, port, headless, accessToken, overrides, false);
+	}
+
+	/**
+	 * Starts the desktop server, optionally disabling Spring Flyway inside an initializer only when
+	 * {@link UpgradeBackup#canSkipSpringFlyway(ConfigurableEnvironment, Map)} confirms the effective Spring
+	 * environment carries no Flyway overrides or deviations from the pinned H2 database.
+	 */
+	static Running start(Path home, int port, boolean headless, String accessToken, Map<String, String> overrides,
+			boolean skipFlywayIfDefault) {
 		SpringApplication application = new SpringApplication(IllustrationArchiveApplication.class);
 		application.setAdditionalProfiles(PROFILE);
 		application.setHeadless(headless);
+		if (skipFlywayIfDefault) {
+			Map<String, String> expectedFlyway = defaultFlywayProperties(home);
+			application.addInitializers(context -> {
+				ConfigurableEnvironment environment = context.getEnvironment();
+				if (UpgradeBackup.canSkipSpringFlyway(environment, expectedFlyway)) {
+					environment.getPropertySources().addFirst(new MapPropertySource(
+							PREVALIDATED_FLYWAY_PROPERTY_SOURCE, Map.of("spring.flyway.enabled", "false")));
+					ConfigurationPropertySources.attach(environment);
+				}
+			});
+		}
 		Map<String, String> properties = properties(home, port, accessToken);
 		properties.put("illustration-archive.desktop.open-external", Boolean.toString(!headless));
 		properties.putAll(overrides);
 		ConfigurableApplicationContext context = application.run(arguments(properties));
 		int actualPort = ((WebServerApplicationContext) context).getWebServer().getPort();
 		return new Running(context, actualPort, accessToken);
+	}
+
+	static boolean wasFlywaySkipped(Running running) {
+		return running != null
+				&& running.context().getEnvironment().getPropertySources().contains(PREVALIDATED_FLYWAY_PROPERTY_SOURCE);
 	}
 
 	/**
@@ -120,6 +150,23 @@ public final class DesktopServer {
 		return HexFormat.of().formatHex(randomBytes());
 	}
 
+	private static String h2Url(Path root) {
+		return "jdbc:h2:file:" + root.toAbsolutePath().normalize().resolve("data").resolve("archive")
+				+ H2_COMPATIBILITY + ";DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=10000";
+	}
+
+	static Map<String, String> defaultFlywayProperties(Path home) {
+		String h2Url = h2Url(home);
+		Map<String, String> flyway = new LinkedHashMap<>();
+		flyway.put("spring.flyway.enabled", "true");
+		flyway.put("spring.flyway.url", h2Url);
+		flyway.put("spring.flyway.user", "sa");
+		flyway.put("spring.flyway.password", "");
+		flyway.put("spring.flyway.driver-class-name", "org.h2.Driver");
+		flyway.put("spring.flyway.locations", "classpath:db/migration-h2");
+		return flyway;
+	}
+
 	static Map<String, String> properties(Path home, int port, String accessToken) {
 		Path root = home.toAbsolutePath().normalize();
 		Map<String, String> properties = new LinkedHashMap<>();
@@ -128,8 +175,7 @@ public final class DesktopServer {
 		properties.put("illustration-archive.local-config", root.resolve("config").resolve("desktop.properties").toString());
 
 		// Spring, not H2's own shutdown hook, closes the database.
-		String h2Url = "jdbc:h2:file:" + root.resolve("data").resolve("archive")
-				+ H2_COMPATIBILITY + ";DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=10000";
+		String h2Url = h2Url(root);
 		properties.put("spring.datasource.url", h2Url);
 		properties.put("spring.datasource.driver-class-name", "org.h2.Driver");
 		properties.put("spring.datasource.username", "sa");
@@ -140,12 +186,7 @@ public final class DesktopServer {
 		properties.put("spring.datasource.hikari.jdbc-url", h2Url);
 		properties.put("spring.datasource.hikari.username", "sa");
 		properties.put("spring.datasource.hikari.password", "");
-		properties.put("spring.flyway.enabled", "true");
-		properties.put("spring.flyway.url", h2Url);
-		properties.put("spring.flyway.user", "sa");
-		properties.put("spring.flyway.password", "");
-		properties.put("spring.flyway.driver-class-name", "org.h2.Driver");
-		properties.put("spring.flyway.locations", "classpath:db/migration-h2");
+		properties.putAll(defaultFlywayProperties(root));
 
 		properties.put("storage.type", "local");
 		properties.put("illustration-archive.storage.root-dir", root.resolve("media").toString());

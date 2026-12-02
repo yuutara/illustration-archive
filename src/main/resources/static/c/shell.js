@@ -10,7 +10,9 @@
 
     const desktop = !!(window.UiCapabilities && window.UiCapabilities.desktop);
     const LAUNCH_KEY = 'ia-launched';
-    const TRASH_POST_PURGE_DELAY_MS = 17000;
+    const TRASH_POST_PURGE_INITIAL_DELAY_MS = 16000;
+    const TRASH_POST_PURGE_POLL_MS = 2000;
+    const MAX_TRASH_PURGE_POLLS = 180;
 
     if (!desktop) return;
 
@@ -29,7 +31,26 @@
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }
 
-    let trashPostPurgeScheduled = false;
+    let trashPurgeTimer = null;
+    let trashPurgePolls = 0;
+
+    function clearTrashPurgeTimer() {
+        if (trashPurgeTimer != null && typeof clearTimeout === 'function') {
+            clearTimeout(trashPurgeTimer);
+        }
+        trashPurgeTimer = null;
+    }
+
+    function scheduleTrashPurgePoll(delayMs) {
+        if (typeof setTimeout !== 'function' || trashPurgeTimer != null || trashPurgePolls >= MAX_TRASH_PURGE_POLLS) {
+            return;
+        }
+        trashPurgePolls += 1;
+        trashPurgeTimer = setTimeout(() => {
+            trashPurgeTimer = null;
+            refreshTrash();
+        }, delayMs);
+    }
 
     async function refreshTrash() {
         const badge = document.getElementById('nav-trash');
@@ -37,11 +58,13 @@
         try {
             const response = await fetch('/api/trash?page=0&size=1', { headers: { Accept: 'application/json' } });
             if (!response.ok) return;
-            const total = (await response.json()).totalItems;
+            const data = await response.json();
+            const total = data.totalItems;
             setBadge(badge, total);
-            if (total > 0 && !trashPostPurgeScheduled && typeof setTimeout === 'function') {
-                trashPostPurgeScheduled = true;
-                setTimeout(refreshTrash, TRASH_POST_PURGE_DELAY_MS);
+            if (total > 0 && data.startupPurgePending === true) {
+                scheduleTrashPurgePoll(trashPurgePolls === 0 ? TRASH_POST_PURGE_INITIAL_DELAY_MS : TRASH_POST_PURGE_POLL_MS);
+            } else {
+                clearTrashPurgeTimer();
             }
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }

@@ -171,7 +171,7 @@ test("non-gallery pages fetch nav badges immediately on load", () => {
     ]);
 });
 
-test("non-empty trash schedules one post-purge badge refresh and clears stale count", async () => {
+test("non-empty trash polls through slow startup cleanup until purge finishes and clears stale count", async () => {
     const scheduled = [];
     let nextId = 1;
     const timers = {
@@ -182,7 +182,6 @@ test("non-empty trash schedules one post-purge badge refresh and clears stale co
         },
         clearTimeout: () => {}
     };
-    const posted = [];
     let trashReads = 0;
     const badgeNodes = { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } };
     const document = {
@@ -199,10 +198,11 @@ test("non-empty trash schedules one post-purge badge refresh and clears stale co
     vm.runInNewContext(source, {
         window, document, Element, location: { origin: "http://127.0.0.1:47391" },
         fetch: async (url) => {
-            posted.push(url);
             if (url.startsWith("/api/trash")) {
                 trashReads++;
-                return { ok: true, json: async () => ({ totalItems: trashReads === 1 ? 1 : 0 }) };
+                // Read 1 (initial): pending, count=1 -> Read 2 (16s): still pending, count=1 -> Read 3 (18s): still pending, count=1 -> Read 4 (20s): done, count=0
+                const done = trashReads >= 4;
+                return { ok: true, json: async () => ({ totalItems: done ? 0 : 1, startupPurgePending: !done }) };
             }
             return { ok: true, json: async () => ({ totalItems: 0 }) };
         },
@@ -218,33 +218,67 @@ test("non-empty trash schedules one post-purge badge refresh and clears stale co
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(badgeNodes["nav-trash"].textContent, "1");
-    const postPurge = scheduled.filter((t) => t.delay === 17000);
-    assert.equal(postPurge.length, 1);
+    assert.deepEqual(scheduled.slice(2).map((t) => t.delay), [16000]);
 
-    await postPurge[0].fn();
+    await scheduled[2].fn();
     await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(badgeNodes["nav-trash"].textContent, "1");
+    assert.deepEqual(scheduled.slice(3).map((t) => t.delay), [2000]);
 
+    await scheduled[3].fn();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(badgeNodes["nav-trash"].textContent, "1");
+    assert.deepEqual(scheduled.slice(4).map((t) => t.delay), [2000]);
+
+    await scheduled[4].fn();
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(badgeNodes["nav-trash"].textContent, "");
-    assert.equal(scheduled.filter((t) => t.delay === 17000).length, 1, "post-purge refresh runs only once");
+    assert.equal(scheduled.length, 5, "polling stops once purge completes");
 });
 
-test("empty trash does not schedule post-purge refresh", async () => {
+test("non-empty trash stops polling immediately once startupPurgePending becomes false", async () => {
     const scheduled = [];
     let nextId = 1;
-    const { appShell } = shell({
-        wall: null,
-        badges: true,
-        timers: {
-            setTimeout: (fn, delay) => {
-                const id = nextId++;
-                scheduled.push({ id, fn, delay });
-                return id;
-            },
-            clearTimeout: () => {}
-        }
+    let trashReads = 0;
+    const badgeNodes = { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } };
+    vm.runInNewContext(source, {
+        window: {
+            UiCapabilities: { desktop: true },
+            CTheme: { get: () => "dark" },
+            CMotion: { roll: (node, text) => { node.textContent = text; } },
+            getSelection: () => ""
+        },
+        document: {
+            querySelector: () => null,
+            getElementById: (id) => badgeNodes[id] || null,
+            addEventListener: () => {}
+        },
+        Element,
+        location: { origin: "http://127.0.0.1:47391" },
+        fetch: async (url) => {
+            if (url.startsWith("/api/trash")) {
+                trashReads++;
+                return { ok: true, json: async () => ({ totalItems: 2, startupPurgePending: trashReads === 1 }) };
+            }
+            return { ok: true, json: async () => ({ totalItems: 0 }) };
+        },
+        matchMedia: () => ({ matches: false }),
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        setTimeout: (fn, delay) => { scheduled.push({ fn, delay }); return scheduled.length; },
+        clearTimeout: () => {}
     });
-    assert.ok(appShell);
-    // Custom shell returns totalItems: 3; verify zero trash with direct context:
+
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(badgeNodes["nav-trash"].textContent, "2");
+    assert.deepEqual(scheduled.map((t) => t.delay), [16000]);
+
+    await scheduled[0].fn();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(badgeNodes["nav-trash"].textContent, "2");
+    assert.equal(scheduled.length, 1, "stops polling when non-expired items remain and startup purge finished");
+});
+
+test("empty trash does not schedule post-purge refresh even while startupPurgePending is true", async () => {
     const badgeNodes = { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } };
     const zeroTimers = [];
     vm.runInNewContext(source, {
@@ -261,7 +295,12 @@ test("empty trash does not schedule post-purge refresh", async () => {
         },
         Element,
         location: { origin: "http://127.0.0.1:47391" },
-        fetch: async () => ({ ok: true, json: async () => ({ totalItems: 0 }) }),
+        fetch: async (url) => ({
+            ok: true,
+            json: async () => url.startsWith("/api/trash")
+                ? { totalItems: 0, startupPurgePending: true }
+                : { totalItems: 0 }
+        }),
         matchMedia: () => ({ matches: false }),
         sessionStorage: { getItem: () => null, setItem: () => {} },
         setTimeout: (fn, delay) => { zeroTimers.push({ fn, delay }); return zeroTimers.length; },
@@ -269,5 +308,5 @@ test("empty trash does not schedule post-purge refresh", async () => {
     });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(badgeNodes["nav-trash"].textContent, "");
-    assert.equal(zeroTimers.filter((t) => t.delay === 17000).length, 0);
+    assert.equal(zeroTimers.filter((t) => t.delay === 16000 || t.delay === 2000).length, 0);
 });

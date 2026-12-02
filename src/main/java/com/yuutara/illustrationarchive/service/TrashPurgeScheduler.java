@@ -38,6 +38,7 @@ public class TrashPurgeScheduler implements SmartLifecycle, DisposableBean {
 	private final AtomicBoolean stopping = new AtomicBoolean(false);
 	private final AtomicBoolean lifecycleRunning = new AtomicBoolean(false);
 	private final AtomicBoolean scheduled = new AtomicBoolean(false);
+	private final AtomicBoolean initialPurgeCompleted = new AtomicBoolean(false);
 	private final ScheduledThreadPoolExecutor executor = createExecutor();
 
 	@Autowired
@@ -123,6 +124,11 @@ public class TrashPurgeScheduler implements SmartLifecycle, DisposableBean {
 		stopping.set(false);
 	}
 
+	/** True until the initial startup expiration check has finished (or shutdown started). */
+	public boolean isInitialPurgePending() {
+		return !initialPurgeCompleted.get() && !stopping.get();
+	}
+
 	void runOnce() {
 		if (stopping.get()) {
 			return;
@@ -131,6 +137,8 @@ public class TrashPurgeScheduler implements SmartLifecycle, DisposableBean {
 			trashService.purgeExpiredAndCleanup(stopping::get);
 		} catch (RuntimeException exception) {
 			log.warn("Scheduled Trash expiration check failed.", exception);
+		} finally {
+			initialPurgeCompleted.set(true);
 		}
 	}
 
