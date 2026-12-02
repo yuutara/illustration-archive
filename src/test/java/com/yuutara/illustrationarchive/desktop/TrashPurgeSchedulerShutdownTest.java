@@ -63,6 +63,7 @@ class TrashPurgeSchedulerShutdownTest {
 		Map<String, String> props = new java.util.LinkedHashMap<>(
 				DesktopServer.properties(home, 0, DesktopServer.newAccessToken()));
 		props.put("illustration-archive.desktop.open-external", "false");
+		props.put(TrashPurgeScheduler.INITIAL_DELAY_MS_PROPERTY, "0");
 
 		DesktopServer.Running seed = DesktopServer.start(home, 0, true,
 				Map.of(MaintenanceGate.START_CLOSED_PROPERTY, "true"));
@@ -117,7 +118,8 @@ class TrashPurgeSchedulerShutdownTest {
 
 		// Second pending file was intentionally stopped before processing; verify restart picks it up and clears it cleanly
 		SlowDeleteController.blockOnFirstDelete = false;
-		DesktopServer.Running restarted = DesktopServer.start(home, 0, true, Map.<String, String>of());
+		DesktopServer.Running restarted = DesktopServer.start(home, 0, true,
+				Map.of(TrashPurgeScheduler.INITIAL_DELAY_MS_PROPERTY, "0"));
 		try {
 			PendingAssetCleanupRepository repo = restarted.context().getBean(PendingAssetCleanupRepository.class);
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -143,6 +145,7 @@ class TrashPurgeSchedulerShutdownTest {
 		Map<String, String> props = new java.util.LinkedHashMap<>(
 				DesktopServer.properties(home, 0, DesktopServer.newAccessToken()));
 		props.put("illustration-archive.desktop.open-external", "false");
+		props.put(TrashPurgeScheduler.INITIAL_DELAY_MS_PROPERTY, "0");
 
 		DesktopServer.Running seed = DesktopServer.start(home, 0, true,
 				Map.of(MaintenanceGate.START_CLOSED_PROPERTY, "true"));
@@ -190,7 +193,8 @@ class TrashPurgeSchedulerShutdownTest {
 
 		// Restart picks up the remaining row and clears both the second file and queue cleanly
 		SlowDeleteController.blockOnFirstDelete = false;
-		DesktopServer.Running restarted = DesktopServer.start(home, 0, true, Map.of());
+		DesktopServer.Running restarted = DesktopServer.start(home, 0, true,
+				Map.of(TrashPurgeScheduler.INITIAL_DELAY_MS_PROPERTY, "0"));
 		try {
 			PendingAssetCleanupRepository repo = restarted.context().getBean(PendingAssetCleanupRepository.class);
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -201,6 +205,22 @@ class TrashPurgeSchedulerShutdownTest {
 			assertFalse(Files.exists(secondFile));
 		} finally {
 			restarted.context().close();
+		}
+	}
+
+	@Test
+	void closingBeforeDelayedInitialPurgeExitsPromptlyWithoutWaitingForDelay() throws Exception {
+		Path home = workspace.resolve("early-exit-home");
+		DesktopServer.Running running = DesktopServer.start(home, 0, true, Map.of());
+		try {
+			long startNanos = System.nanoTime();
+			running.context().close();
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+			assertTrue(elapsedMs < 5_000, "closing before the 15s initial purge delay must not block; took " + elapsedMs + "ms");
+		} finally {
+			if (running.context().isActive()) {
+				running.context().close();
+			}
 		}
 	}
 
@@ -223,7 +243,7 @@ class TrashPurgeSchedulerShutdownTest {
 		@Bean(name = "trashPurgeScheduler")
 		TrashPurgeScheduler trashPurgeScheduler(IllustrationTrashService trashService,
 				MaintenanceGate maintenanceGate) {
-			return new TrashPurgeScheduler(trashService, maintenanceGate, Duration.ofMillis(200)) {};
+			return new TrashPurgeScheduler(trashService, maintenanceGate, Duration.ofMillis(200), Duration.ZERO) {};
 		}
 	}
 

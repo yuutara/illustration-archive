@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.SmartLifecycle;
@@ -12,49 +13,66 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Runs 30-day Trash expiration and pending file-cleanup retries on desktop startup and periodically
+ * Runs 30-day Trash expiration and pending file-cleanup retries shortly after desktop startup and periodically
  * while the desktop app remains open, and coordinates shutdown drainage before the database pool closes.
  */
 @Component
 @ConditionalOnProperty(name = "illustration-archive.ui.desktop", havingValue = "true")
 public class TrashPurgeScheduler implements SmartLifecycle, DisposableBean {
 
+	public static final String INITIAL_DELAY_MS_PROPERTY = "illustration-archive.trash.purge-initial-delay-ms";
 	private static final Logger log = LoggerFactory.getLogger(TrashPurgeScheduler.class);
 	private static final long CHECK_INTERVAL_MINUTES = 60L;
 	static final Duration DEFAULT_DRAIN_TIMEOUT = Duration.ofSeconds(60);
+	static final Duration DEFAULT_INITIAL_DELAY = Duration.ofSeconds(15);
 
 	private final IllustrationTrashService trashService;
 	private final MaintenanceGate maintenanceGate;
 	private final Duration drainTimeout;
+	private final Duration initialDelay;
 	private final AtomicBoolean stopping = new AtomicBoolean(false);
 	private final AtomicBoolean lifecycleRunning = new AtomicBoolean(false);
 	private final AtomicBoolean scheduled = new AtomicBoolean(false);
-	private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-		Thread thread = new Thread(runnable, "trash-purge");
-		thread.setDaemon(true);
-		return thread;
-	});
+	private final ScheduledThreadPoolExecutor executor = createExecutor();
 
 	@Autowired
 	public TrashPurgeScheduler(IllustrationTrashService trashService,
-			@Autowired(required = false) MaintenanceGate maintenanceGate) {
-		this(trashService, maintenanceGate, DEFAULT_DRAIN_TIMEOUT);
+			@Autowired(required = false) MaintenanceGate maintenanceGate,
+			@Value("${" + INITIAL_DELAY_MS_PROPERTY + ":15000}") long initialDelayMillis) {
+		this(trashService, maintenanceGate, DEFAULT_DRAIN_TIMEOUT, Duration.ofMillis(Math.max(0L, initialDelayMillis)));
 	}
 
 	public TrashPurgeScheduler(IllustrationTrashService trashService) {
-		this(trashService, null, DEFAULT_DRAIN_TIMEOUT);
+		this(trashService, null, DEFAULT_DRAIN_TIMEOUT, DEFAULT_INITIAL_DELAY);
 	}
 
-	protected TrashPurgeScheduler(IllustrationTrashService trashService, MaintenanceGate maintenanceGate, Duration drainTimeout) {
+	protected TrashPurgeScheduler(IllustrationTrashService trashService, MaintenanceGate maintenanceGate,
+			Duration drainTimeout, Duration initialDelay) {
 		this.trashService = trashService;
 		this.maintenanceGate = maintenanceGate;
 		this.drainTimeout = drainTimeout;
+		this.initialDelay = initialDelay == null || initialDelay.isNegative() ? Duration.ZERO : initialDelay;
+	}
+
+	private static ScheduledThreadPoolExecutor createExecutor() {
+		ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1, runnable -> {
+			Thread thread = new Thread(runnable, "trash-purge");
+			thread.setDaemon(true);
+			return thread;
+		});
+		// Do not block app exit waiting for a delayed first run that has not started yet; in-flight runs still drain.
+		pool.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+		pool.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+		return pool;
+	}
+
+	Duration initialDelay() {
+		return initialDelay;
 	}
 
 	@Override
@@ -88,7 +106,9 @@ public class TrashPurgeScheduler implements SmartLifecycle, DisposableBean {
 	@EventListener(ApplicationReadyEvent.class)
 	void scheduleOnReady() {
 		if (!stopping.get() && scheduled.compareAndSet(false, true)) {
-			executor.scheduleWithFixedDelay(this::runOnce, 0L, CHECK_INTERVAL_MINUTES, TimeUnit.MINUTES);
+			long delayMillis = Math.max(0L, initialDelay.toMillis());
+			executor.scheduleWithFixedDelay(this::runOnce, delayMillis,
+					TimeUnit.MINUTES.toMillis(CHECK_INTERVAL_MINUTES), TimeUnit.MILLISECONDS);
 		}
 	}
 

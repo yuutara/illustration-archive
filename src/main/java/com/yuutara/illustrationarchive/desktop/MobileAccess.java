@@ -30,6 +30,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Optional LAN access for phones. The desktop server always stays on 127.0.0.1; turning this on adds a second Tomcat
@@ -66,7 +67,8 @@ public class MobileAccess {
 	private final Path offMarker;
 	private final Path xInboxOffMarker;
 
-	private final Object lock = new Object();
+	private volatile CompletableFuture<Void> startupRestore;
+	private volatile boolean closing;
 	private volatile Connector connector;
 	private volatile String boundAddress;
 	private volatile String selectedAddress;
@@ -119,7 +121,10 @@ public class MobileAccess {
 
 	@EventListener(ApplicationReadyEvent.class)
 	void onReady() {
-		synchronized (lock) {
+		synchronized (this) {
+			if (closing) {
+				return;
+			}
 			if (Files.exists(xInboxOffMarker)) {
 				xInboxEnabled = false;
 				recoverFromFailedXInboxClose();
@@ -135,31 +140,58 @@ public class MobileAccess {
 			if (!desiredEnabled) {
 				return;
 			}
-			restoreSavedConnector();
+			String saved = settings.mobileAddress();
+			if (saved.isEmpty()) {
+				lastError = "手机访问上次是打开的，但还没有记住要监听的局域网地址。请重新选择地址后再打开。";
+				return;
+			}
+			selectedAddress = saved;
+			CompletableFuture<Void> pending = new CompletableFuture<>();
+			startupRestore = pending;
+			Thread worker = new Thread(() -> {
+				try {
+					restoreSavedConnectorAsync(saved);
+				} finally {
+					pending.complete(null);
+				}
+			}, "mobile-access-init");
+			worker.setDaemon(true);
+			worker.start();
 		}
 	}
 
 	/**
 	 * A restart may only restore the address the user actually authorized. Never pick the first adapter when that
-	 * address is missing: it might be the very interface an earlier paired phone used.
+	 * address is missing: it might be the very interface an earlier paired phone used. Runs off the Spring ready
+	 * thread so enumerating Windows adapters and adding the LAN connector do not delay the first desktop screen.
 	 */
-	private void restoreSavedConnector() {
-		String saved = settings.mobileAddress();
-		if (saved.isEmpty()) {
-			lastError = "手机访问上次是打开的，但还没有记住要监听的局域网地址。请重新选择地址后再打开。";
+	private void restoreSavedConnectorAsync(String saved) {
+		if (closing) {
 			return;
 		}
-		selectedAddress = saved;
-		if (!LanAddresses.siteLocal().contains(saved)) {
-			lastError = "上次使用的局域网地址 " + saved + " 已不在线，手机访问保持关闭。请重新选择地址。";
-			return;
+		List<String> addresses = LanAddresses.siteLocal();
+		synchronized (this) {
+			if (closing || !desiredEnabled) {
+				return;
+			}
+			if (!addresses.contains(saved)) {
+				lastError = "上次使用的局域网地址 " + saved + " 已不在线，手机访问保持关闭。请重新选择地址。";
+				return;
+			}
+			try {
+				startConnector(saved, preferredPort == 0 ? 0 : preferredPort);
+				lastError = null;
+			} catch (RuntimeException failed) {
+				lastError = message(failed);
+				log.warn("手机访问没能打开，应用继续只在本机提供图库。", failed);
+			}
 		}
-		try {
-			startConnector(saved, preferredPort == 0 ? 0 : preferredPort);
-			lastError = null;
-		} catch (RuntimeException failed) {
-			lastError = message(failed);
-			log.warn("手机访问没能打开，应用继续只在本机提供图库。", failed);
+	}
+
+	private void awaitStartupRestore() {
+		CompletableFuture<Void> pending = startupRestore;
+		if (pending != null && !pending.isDone()) {
+			pending.join();
 		}
 	}
 
@@ -200,7 +232,9 @@ public class MobileAccess {
 
 	@PreDestroy
 	void close() {
-		synchronized (lock) {
+		closing = true;
+		awaitStartupRestore();
+		synchronized (this) {
 			stopConnector();
 		}
 	}
@@ -229,12 +263,22 @@ public class MobileAccess {
 		return xInboxEnabled;
 	}
 
-	public synchronized Status status() {
-		return statusForAddresses(LanAddresses.siteLocal());
+	public Status status() {
+		awaitStartupRestore();
+		synchronized (this) {
+			return statusForAddressesLocked(LanAddresses.siteLocal());
+		}
 	}
 
 	/** Package-private seam so tests can exercise "the authorized address disappeared" without touching real adapters. */
-	synchronized Status statusForAddresses(List<String> addresses) {
+	Status statusForAddresses(List<String> addresses) {
+		awaitStartupRestore();
+		synchronized (this) {
+			return statusForAddressesLocked(addresses);
+		}
+	}
+
+	private Status statusForAddressesLocked(List<String> addresses) {
 		reconcile(addresses);
 		Connector current = connector;
 		boolean active = usable(current);
@@ -289,12 +333,19 @@ public class MobileAccess {
 		}
 	}
 
-	public synchronized Status setEnabled(boolean enabled) {
+	public Status setEnabled(boolean enabled) {
 		return setEnabled(enabled, null);
 	}
 
 	/** {@code requestedAddress} lets the retry button use the address currently picked in Settings. */
-	public synchronized Status setEnabled(boolean enabled, String requestedAddress) {
+	public Status setEnabled(boolean enabled, String requestedAddress) {
+		awaitStartupRestore();
+		synchronized (this) {
+			return setEnabledLocked(enabled, requestedAddress);
+		}
+	}
+
+	private Status setEnabledLocked(boolean enabled, String requestedAddress) {
 		if (enabled) {
 			List<String> addresses = LanAddresses.siteLocal();
 			String saved = settings.mobileAddress();
@@ -359,7 +410,14 @@ public class MobileAccess {
 		return status();
 	}
 
-	public synchronized Status setXInboxEnabled(boolean enabled) {
+	public Status setXInboxEnabled(boolean enabled) {
+		awaitStartupRestore();
+		synchronized (this) {
+			return setXInboxEnabledLocked(enabled);
+		}
+	}
+
+	private Status setXInboxEnabledLocked(boolean enabled) {
 		if (enabled) {
 			settings.saveMobileXInboxEnabled(true);
 			xInboxEnabled = true;
@@ -382,7 +440,14 @@ public class MobileAccess {
 		return status();
 	}
 
-	public synchronized PairingView startPairing(String address) {
+	public PairingView startPairing(String address) {
+		awaitStartupRestore();
+		synchronized (this) {
+			return startPairingLocked(address);
+		}
+	}
+
+	private PairingView startPairingLocked(String address) {
 		if (!desiredEnabled) {
 			throw new MobileAccessException("手机访问还没有打开。");
 		}
@@ -473,9 +538,9 @@ public class MobileAccess {
 	private void startConnector(String address, int port) {
 		TomcatWebServer server = tomcat();
 		Connector started = openConnector(server, address, port);
-		connector = started;
 		boundAddress = address;
 		selectedAddress = address;
+		connector = started;
 	}
 
 	/**

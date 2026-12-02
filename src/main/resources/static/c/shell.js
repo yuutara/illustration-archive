@@ -92,8 +92,32 @@
     }
 
     let announced = false;
-    // 首屏作品已上墙：窗口这时才显现。顶栏不动，作品区淡入，接在启动图之后
+    let badgesStarted = false;
+    let badgeFallbackTimer = null;
+
+    function refreshBadges() {
+        if (badgesStarted) return;
+        badgesStarted = true;
+        if (badgeFallbackTimer != null && typeof clearTimeout === 'function') {
+            clearTimeout(badgeFallbackTimer);
+            badgeFallbackTimer = null;
+        }
+        refreshInbox();
+        refreshTrash();
+    }
+
+    function scheduleBadges(delayMs) {
+        if (badgesStarted) return;
+        if (typeof setTimeout === 'function') {
+            setTimeout(refreshBadges, delayMs);
+        } else {
+            refreshBadges();
+        }
+    }
+
+    // 首屏作品已上墙：窗口这时才显现。顶栏不动，作品区淡入，接在启动图之后；非阻塞的导航角标延后到首屏上墙后再读
     function ready() {
+        scheduleBadges(120);
         if (announced || !window.iaDesktop) return;
         announced = true;
         window.iaDesktop('ready', '');
@@ -106,6 +130,11 @@
     }
 
     window.AppShell = { refreshInbox, refreshTrash, ready };
-    refreshInbox();
-    refreshTrash();
+    if (document.querySelector('.wall-wrap')) {
+        if (typeof setTimeout === 'function') {
+            badgeFallbackTimer = setTimeout(refreshBadges, 1500);
+        }
+    } else {
+        refreshBadges();
+    }
 })();

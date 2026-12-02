@@ -2,12 +2,17 @@ package com.yuutara.illustrationarchive.desktop;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.output.ValidateResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
@@ -60,6 +65,18 @@ final class UpgradeBackup {
 		return "插画档案备份-升级前-" + FILE_TIME.format(time) + ".zip";
 	}
 
+	/** Result of inspecting the library schema read-only before starting Spring Boot. */
+	enum SchemaState {
+		/** No database file yet; Spring Flyway must initialize the schema. */
+		NO_DATABASE,
+		/** Pending migrations exist; back up first, then let Spring Flyway migrate. */
+		UPGRADE_NEEDED,
+		/** Existing database has no pending migrations and passed Flyway validation; Spring Flyway can be skipped. */
+		UP_TO_DATE_VALID,
+		/** No pending migrations, but Flyway validation failed (e.g., future schema or checksum mismatch); let Spring Flyway report it. */
+		NEEDS_FLYWAY_VALIDATION
+	}
+
 	/**
 	 * Whether starting this version would apply a migration to an existing library. The database is opened read-only,
 	 * so the file stays byte for byte as it was.
@@ -67,14 +84,29 @@ final class UpgradeBackup {
 	 * @throws MaintenanceException when the database cannot be read at all, which is a library that does not open
 	 */
 	static boolean needsUpgrade(Path home, ClassLoader loader) throws MaintenanceException {
+		return inspect(home, loader) == SchemaState.UPGRADE_NEEDED;
+	}
+
+	/**
+	 * Inspects an existing library database read-only over a single connection: checks pending migrations and, when
+	 * none are pending, validates the applied schema history so startup does not need to run Flyway a second time.
+	 *
+	 * @throws MaintenanceException when the database cannot be read at all, which is a library that does not open
+	 */
+	static SchemaState inspect(Path home, ClassLoader loader) throws MaintenanceException {
 		Path data = home.resolve("data");
 		if (!Files.isRegularFile(data.resolve("archive.mv.db"))) {
-			return false;
+			return SchemaState.NO_DATABASE;
 		}
-		try {
-			Flyway flyway = Flyway.configure(loader).dataSource(LibraryBackup.readOnlyUrl(data), "sa", "").locations(MIGRATIONS).load();
-			return flyway.info().pending().length > 0;
-		} catch (FlywayException unreadable) {
+		try (Connection connection = DriverManager.getConnection(LibraryBackup.readOnlyUrl(data), "sa", "")) {
+			SingleConnectionDataSource single = new SingleConnectionDataSource(connection, true);
+			Flyway flyway = Flyway.configure(loader).dataSource(single).locations(MIGRATIONS).load();
+			if (flyway.info().pending().length > 0) {
+				return SchemaState.UPGRADE_NEEDED;
+			}
+			ValidateResult validation = flyway.validateWithResult();
+			return validation.validationSuccessful ? SchemaState.UP_TO_DATE_VALID : SchemaState.NEEDS_FLYWAY_VALIDATION;
+		} catch (FlywayException | SQLException unreadable) {
 			throw new MaintenanceException("没能读取图库的版本，所以没有升级：" + unreadable.getMessage(), unreadable);
 		}
 	}

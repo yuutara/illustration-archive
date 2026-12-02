@@ -171,4 +171,28 @@ class DesktopShellTest {
 			selector.useManual(null);
 		}
 	}
+
+	@Test
+	void startupTimingFormatsKeyMilestonesWithoutMachinePaths() {
+		long start = System.nanoTime() - java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250);
+		StartupTiming timing = StartupTiming.forTest(320, start);
+		timing.markLockAcquired();
+		timing.markRecoverDone();
+		timing.markBackgroundStart();
+		timing.recordWindowOpen(start + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(10));
+		timing.recordUpgradeCheck(start + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(20),
+				UpgradeBackup.SchemaState.UP_TO_DATE_VALID);
+		timing.recordServerStart(start + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(40), true);
+		timing.markWindowLoad();
+		timing.markPageLoaded();
+		timing.markPageReady();
+		timing.markRevealedAndLog();
+
+		String summary = timing.formatSummary();
+		assertTrue(summary.contains("mainStartJvmMs=320"), summary);
+		assertTrue(summary.contains("UP_TO_DATE_VALID"), summary);
+		assertTrue(summary.contains("flywaySkipped=true"), summary);
+		assertTrue(summary.contains("loadToReady="), summary);
+		assertTrue(summary.contains("readyToReveal="), summary);
+	}
 }

@@ -11,34 +11,41 @@ class Element {
     closest(selector) { return this.found[selector] || null; }
 }
 
-function shell({ host = true, selection = "", wall = null, stored = {}, reduced = false } = {}) {
+function shell({ host = true, selection = "", wall = null, stored = {}, reduced = false, badges = false, timers = null } = {}) {
     const calls = [];
     const listeners = {};
     const posted = [];
     const original = { style: {} };
+    const badgeNodes = badges ? { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } } : {};
     const document = {
         querySelector: (selector) => (selector === ".wall-wrap" ? wall : null),
-        getElementById: (id) => (id === "sv-original" ? original : null),
+        getElementById: (id) => (id === "sv-original" ? original : (badgeNodes[id] || null)),
         addEventListener: (type, listener) => { listeners[type] = listener; }
     };
     const window = {
         UiCapabilities: { desktop: true },
         CTheme: { get: () => "dark" },
+        CMotion: { roll: (node, text) => { node.textContent = text; } },
         getSelection: () => selection
     };
     if (host) window.iaDesktop = (action, value) => calls.push([action, value]);
-    vm.runInNewContext(source, {
+    const sandbox = {
         window, document, Element, location: { origin: "http://127.0.0.1:47391" },
-        fetch: async (url, options) => { posted.push([url, options]); return { ok: false }; },
+        fetch: async (url, options) => { posted.push([url, options]); return { ok: true, json: async () => ({ totalItems: 3 }) }; },
         matchMedia: () => ({ matches: reduced }),
         sessionStorage: { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; } }
-    });
+    };
+    if (timers) {
+        sandbox.setTimeout = timers.setTimeout;
+        sandbox.clearTimeout = timers.clearTimeout;
+    }
+    vm.runInNewContext(source, sandbox);
     const fire = (type, event) => {
         let prevented = false;
         listeners[type]({ ...event, preventDefault: () => { prevented = true; } });
         return prevented;
     };
-    return { calls, fire, original, posted, appShell: window.AppShell };
+    return { calls, fire, original, posted, appShell: window.AppShell, badgeNodes };
 }
 
 const wall = () => {
@@ -120,4 +127,46 @@ test("in a plain browser there is no window to tell", () => {
     const works = wall();
     shell({ host: false, wall: works }).appShell.ready();
     assert.equal(works.played.length, 0);
+});
+
+test("gallery page defers nav badge fetches until after ready and does not double fetch", () => {
+    const scheduled = [];
+    const cleared = new Set();
+    let nextId = 1;
+    const timers = {
+        setTimeout: (fn, delay) => {
+            const id = nextId++;
+            scheduled.push({ id, fn, delay });
+            return id;
+        },
+        clearTimeout: (id) => { cleared.add(id); }
+    };
+    const { posted, calls, appShell } = shell({ wall: wall(), badges: true, timers });
+    assert.equal(posted.length, 0, "no badge requests before first screen ready");
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].delay, 1500);
+
+    appShell.ready();
+    assert.equal(calls.filter(([action]) => action === "ready").length, 1);
+    assert.equal(posted.length, 0, "still deferred briefly after ready so gallery paints first");
+    assert.equal(scheduled.length, 2);
+    assert.equal(scheduled[1].delay, 120);
+
+    scheduled[1].fn();
+    assert.deepEqual(posted.map(([url]) => url), [
+        "/api/x-import/inbox?page=0&size=1",
+        "/api/trash?page=0&size=1"
+    ]);
+    assert.ok(cleared.has(scheduled[0].id), "fallback timer is cleared once badges run");
+
+    scheduled[0].fn();
+    assert.equal(posted.length, 2, "badges only auto-refresh once on startup");
+});
+
+test("non-gallery pages fetch nav badges immediately on load", () => {
+    const { posted } = shell({ wall: null, badges: true });
+    assert.deepEqual(posted.map(([url]) => url), [
+        "/api/x-import/inbox?page=0&size=1",
+        "/api/trash?page=0&size=1"
+    ]);
 });

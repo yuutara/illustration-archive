@@ -120,6 +120,23 @@ class UpgradeBackupTest {
 	}
 
 	@Test
+	void inspectDistinguishesNewOldCurrentAndChecksumMismatchWithoutTouchingCurrentDatabase() throws Exception {
+		assertEquals(UpgradeBackup.SchemaState.NO_DATABASE, UpgradeBackup.inspect(home, LOADER));
+
+		JdbcTemplate seven = library("7");
+		assertEquals(UpgradeBackup.SchemaState.UPGRADE_NEEDED, UpgradeBackup.inspect(home, LOADER));
+
+		Flyway.configure().dataSource(seven.getDataSource()).locations("classpath:db/migration-h2").load().migrate();
+		String currentHash = databaseHash(home);
+		assertEquals(UpgradeBackup.SchemaState.UP_TO_DATE_VALID, UpgradeBackup.inspect(home, LOADER));
+		assertEquals(currentHash, databaseHash(home), "validating a current library must leave the database byte for byte unchanged");
+
+		// Tamper with a recorded checksum: inspect must NOT report UP_TO_DATE_VALID so Spring Flyway still rejects it.
+		seven.update("UPDATE flyway_schema_history SET checksum = checksum + 1 WHERE version = '1'");
+		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, UpgradeBackup.inspect(home, LOADER));
+	}
+
+	@Test
 	void namesSortByTime() {
 		assertEquals("插画档案备份-升级前-20261106-093005.zip", UpgradeBackup.name(LocalDateTime.of(2026, 11, 6, 9, 30, 5)));
 	}

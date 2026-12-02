@@ -69,6 +69,7 @@ final class DesktopWindow {
 	private final Consumer<URI> openExternal;
 	private final Supplier<CloseAction> closeAction;
 	private final Runnable quit;
+	private final StartupTiming timing;
 	private String appOrigin = "";
 	private WindowState.Rect normalBounds;
 	private boolean dark;
@@ -78,7 +79,8 @@ final class DesktopWindow {
 	private int closeRequest;
 
 	private DesktopWindow(Display display, Shell shell, Browser browser, Path stateFile, WindowState saved,
-			WindowState.Rect bounds, Consumer<URI> openExternal, Supplier<CloseAction> closeAction, Runnable quit) {
+			WindowState.Rect bounds, Consumer<URI> openExternal, Supplier<CloseAction> closeAction, Runnable quit,
+			StartupTiming timing) {
 		this.display = display;
 		this.shell = shell;
 		this.browser = browser;
@@ -86,13 +88,14 @@ final class DesktopWindow {
 		this.openExternal = openExternal;
 		this.closeAction = closeAction;
 		this.quit = quit;
+		this.timing = timing;
 		this.normalBounds = bounds;
 		this.dark = saved.dark();
 	}
 
 	/** @return empty when WebView2 is not available, which the launcher answers with its fallback */
 	static Optional<DesktopWindow> open(Display display, Path home, String manualProxy, Consumer<URI> openExternal,
-			Supplier<CloseAction> closeAction, Runnable quit) {
+			Supplier<CloseAction> closeAction, Runnable quit, StartupTiming timing) {
 		System.setProperty(DATA_DIR_PROPERTY, home.resolve("webview2").toString());
 		if (!manualProxy.isEmpty()) {
 			System.setProperty(BROWSER_ARGS_PROPERTY, "--proxy-server=" + manualProxy);
@@ -120,7 +123,7 @@ final class DesktopWindow {
 		}
 		shell.layout();
 		DesktopWindow window = new DesktopWindow(display, shell, browser, stateFile, saved, bounds, openExternal,
-				closeAction, quit);
+				closeAction, quit, timing);
 		window.paint();
 		window.connect();
 		return Optional.of(window);
@@ -171,6 +174,9 @@ final class DesktopWindow {
 		browser.addProgressListener(new ProgressAdapter() {
 			@Override
 			public void completed(ProgressEvent event) {
+				if (timing != null) {
+					timing.markPageLoaded();
+				}
 				display.timerExec(FIRST_SCREEN_WAIT_MILLIS, DesktopWindow.this::reveal);
 			}
 		});
@@ -245,7 +251,12 @@ final class DesktopWindow {
 				dark = "dark".equals(value);
 				paint();
 			}
-			case "ready" -> display.timerExec(PAINT_DELAY_MILLIS, this::reveal);
+			case "ready" -> {
+				if (timing != null) {
+					timing.markPageReady();
+				}
+				display.timerExec(PAINT_DELAY_MILLIS, this::reveal);
+			}
 			case "open" -> {
 				if (LinkPolicy.of(value, appOrigin) == LinkPolicy.EXTERNAL) {
 					openExternal.accept(URI.create(value));
@@ -314,6 +325,9 @@ final class DesktopWindow {
 		// Not before now: the icon's first click must find a window worth showing.
 		hasTray = DesktopTray.install(shell, TITLE, this::activate, quit);
 		display.timerExec(SPLASH_OVERLAP_MILLIS, DesktopSplash::close);
+		if (timing != null) {
+			timing.markRevealedAndLog();
+		}
 	}
 
 	void activate() {

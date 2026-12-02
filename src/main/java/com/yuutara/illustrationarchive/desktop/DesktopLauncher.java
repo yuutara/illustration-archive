@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,14 +55,19 @@ public final class DesktopLauncher {
 	private final Path home;
 	private final FileLock instanceLock;
 	private final Display display;
+	private final StartupTiming timing;
 	private final String accessToken = DesktopServer.newAccessToken();
 	private final LibraryMaintenance maintenance;
 	private volatile DesktopServer.Running running;
 	private volatile int port = PREFERRED_PORT;
 	private volatile boolean stopping;
 	private volatile boolean systemClose;
+	/** True only for the current launch when UpgradeBackup already validated an up-to-date database read-only. */
+	private volatile boolean flywayValidatedForLaunch;
 	/** Reads, backs up and starts the library off the UI thread; quitting waits for it. */
 	private final LibraryStart starter = new LibraryStart(new StartSteps(), () -> stopping);
+	private final List<Runnable> pendingUiActions = new ArrayList<>();
+	private boolean uiReady;
 	private DesktopWindow window;
 	private DesktopControls controls;
 	/** The app's pages have been opened once; until then a server that comes up still has to show the window. */
@@ -70,10 +76,11 @@ public final class DesktopLauncher {
 	private MaintenanceWindow maintenanceWindow;
 	private String startFailure;
 
-	private DesktopLauncher(Path home, FileLock instanceLock, Display display) {
+	private DesktopLauncher(Path home, FileLock instanceLock, Display display, StartupTiming timing) {
 		this.home = home;
 		this.instanceLock = instanceLock;
 		this.display = display;
+		this.timing = timing;
 		this.maintenance = new LibraryMaintenance(home, new Server(), new Dialogs(), new Screen(), appVersion());
 	}
 
@@ -83,6 +90,7 @@ public final class DesktopLauncher {
 	}
 
 	public static void main(String[] args) {
+		StartupTiming timing = StartupTiming.begin();
 		// Must be set before anything asks for the default ProxySelector, which reads it once.
 		System.setProperty("java.net.useSystemProxies", "true");
 		Path home = DesktopServer.defaultHome();
@@ -100,7 +108,9 @@ public final class DesktopLauncher {
 			return;
 		}
 		Display.setAppName(APP_ID);
-		new DesktopLauncher(home, lock, new Display()).run();
+		Display display = new Display();
+		timing.markLockAcquired();
+		new DesktopLauncher(home, lock, display, timing).run();
 	}
 
 	/** A second launch means "show me the app"; the running instance left its entry address for this. */
@@ -147,19 +157,36 @@ public final class DesktopLauncher {
 			shutDown();
 			return;
 		}
+		timing.markRecoverDone();
 		DesktopSplash.status("正在准备图库…", SERVER_STAGE_CAP);
 		// Windows asks this before a sign-out or shutdown; a window in the tray would otherwise die mid-run.
 		display.addListener(SWT.Close, event -> {
 			systemClose = true;
 			stop();
 		});
-		window = DesktopWindow.open(display, home, DesktopSettings.savedProxy(home), this::openInDefaultBrowser,
-				this::closeAction, this::stop).orElse(null);
+		String savedProxy = DesktopSettings.savedProxy(home);
+		// Start library inspection + Spring Boot in parallel with SWT/WebView2 initialization.
+		timing.markBackgroundStart();
+		startInBackground(true);
+		long windowStart = System.nanoTime();
+		window = DesktopWindow.open(display, home, savedProxy, this::openInDefaultBrowser,
+				this::closeAction, this::stop, timing).orElse(null);
+		timing.recordWindowOpen(windowStart);
 		if (window == null) {
 			DesktopSplash.close();
 			controls = new DesktopControls(display, home, this::openInBrowser, this::stop);
 		}
-		startInBackground(true);
+		uiReady = true;
+		if (!pendingUiActions.isEmpty()) {
+			List<Runnable> pending = List.copyOf(pendingUiActions);
+			pendingUiActions.clear();
+			for (Runnable action : pending) {
+				if (stopping || display.isDisposed()) {
+					break;
+				}
+				action.run();
+			}
+		}
 
 		for (;;) {
 			while (!stopping) {
@@ -173,8 +200,26 @@ public final class DesktopLauncher {
 		}
 	}
 
+	/**
+	 * Queues UI callbacks if the background start finishes while {@code new Browser(shell, SWT.EDGE)} is pumping a
+	 * nested SWT event loop before {@link #window} or {@link #controls} has been assigned.
+	 */
+	private void runOnUiWhenReady(Runnable action) {
+		display.asyncExec(() -> {
+			if (stopping || display.isDisposed()) {
+				return;
+			}
+			if (!uiReady) {
+				pendingUiActions.add(action);
+				return;
+			}
+			action.run();
+		});
+	}
+
 	/** @param backUpFirst back the library up first if this version will upgrade it */
 	private void startInBackground(boolean backUpFirst) {
+		flywayValidatedForLaunch = false;
 		// Created from the main thread so Spring sees the application's class loader.
 		starter.begin(backUpFirst, DesktopLauncher.class.getClassLoader());
 	}
@@ -184,12 +229,18 @@ public final class DesktopLauncher {
 
 		@Override
 		public boolean needsUpgrade() throws MaintenanceException {
-			return UpgradeBackup.needsUpgrade(home, DesktopLauncher.class.getClassLoader());
+			long start = System.nanoTime();
+			UpgradeBackup.SchemaState state = UpgradeBackup.inspect(home, DesktopLauncher.class.getClassLoader());
+			timing.recordUpgradeCheck(start, state);
+			flywayValidatedForLaunch = state == UpgradeBackup.SchemaState.UP_TO_DATE_VALID;
+			return state == UpgradeBackup.SchemaState.UPGRADE_NEEDED;
 		}
 
 		@Override
 		public void backUp(LibraryBackup.Progress progress) throws MaintenanceException {
+			long start = System.nanoTime();
 			UpgradeBackup.create(home, appVersion(), progress);
+			timing.recordUpgradeBackup(start);
 		}
 
 		@Override
@@ -205,18 +256,20 @@ public final class DesktopLauncher {
 
 		@Override
 		public void startServer() {
-			DesktopLauncher.this.startServer();
+			boolean skipFlyway = flywayValidatedForLaunch;
+			flywayValidatedForLaunch = false;
+			DesktopLauncher.this.startServer(skipFlyway);
 		}
 
 		@Override
 		public void unreadable(String message) {
 			// The window a library that does not open always gets, with its restore; nothing was changed.
-			display.asyncExec(() -> startFailed(message));
+			runOnUiWhenReady(() -> startFailed(message));
 		}
 
 		@Override
 		public void backupFailed(String message) {
-			display.asyncExec(() -> upgradeBackupFailed(message));
+			runOnUiWhenReady(() -> upgradeBackupFailed(message));
 		}
 	}
 
@@ -233,20 +286,20 @@ public final class DesktopLauncher {
 						new MaintenanceWindow.Action("退出", this::stop)), 1);
 	}
 
-	private void startServer() {
+	private void startServer(boolean skipFlyway) {
 		try {
-			DesktopServer.Running started = launch(false);
+			DesktopServer.Running started = launch(false, skipFlyway);
 			if (stopping) {
 				// Leave `running` populated so shutDown() drains and either closes cleanly or cancels exit.
 				return;
 			}
-			display.asyncExec(() -> show(started));
+			runOnUiWhenReady(() -> show(started));
 		} catch (RuntimeException exception) {
 			if (stopping) {
 				return;
 			}
 			String message = LibraryMaintenance.message(exception);
-			display.asyncExec(() -> startFailed(message));
+			runOnUiWhenReady(() -> startFailed(message));
 		}
 	}
 
@@ -254,13 +307,22 @@ public final class DesktopLauncher {
 	 * Starts the server on the library as it is now and connects the launcher to it; any thread but the UI's.
 	 *
 	 * @param held start with the gate closed, for a restored library that is not confirmed yet
+	 * @param skipFlyway true only when {@link UpgradeBackup#inspect} just validated an up-to-date database for this launch
 	 */
-	private DesktopServer.Running launch(boolean held) {
-		DesktopServer.Running started = DesktopServer.start(home, choosePort(port), false, accessToken,
-				Map.of(MaintenanceGate.START_CLOSED_PROPERTY, Boolean.toString(held)));
+	private DesktopServer.Running launch(boolean held, boolean skipFlyway) {
+		Map<String, String> overrides = new LinkedHashMap<>();
+		overrides.put(MaintenanceGate.START_CLOSED_PROPERTY, Boolean.toString(held));
+		if (skipFlyway) {
+			overrides.put("spring.flyway.enabled", "false");
+		}
+		long serverStart = System.nanoTime();
+		DesktopServer.Running started = DesktopServer.start(home, choosePort(port), false, accessToken, overrides);
+		if (!shown) {
+			timing.recordServerStart(serverStart, skipFlyway);
+		}
 		running = started;
 		port = started.port();
-		started.context().getBean(DesktopActivation.class).onShow(() -> display.asyncExec(this::activate));
+		started.context().getBean(DesktopActivation.class).onShow(() -> runOnUiWhenReady(this::activate));
 		started.context().getBean(MaintenanceController.class).connect(maintenance);
 		rememberEntry(started);
 		return started;
@@ -270,10 +332,12 @@ public final class DesktopLauncher {
 		shown = true;
 		if (window != null) {
 			DesktopSplash.status("正在载入作品…", PAGE_STAGE_CAP);
+			timing.markWindowLoad();
 			window.load(started.sessionUri());
 			display.timerExec(REVEAL_ANYWAY_MILLIS, window::reveal);
 		} else {
 			controls.ready(started.baseUri().toString());
+			timing.logSummary();
 			openInBrowser();
 		}
 	}
@@ -477,7 +541,7 @@ public final class DesktopLauncher {
 		@Override
 		public void start(boolean held) {
 			if (running != null) throw new IllegalStateException("上一个图库服务尚未确认关闭。");
-			launch(held);
+			launch(held, false);
 		}
 
 		@Override
