@@ -170,3 +170,104 @@ test("non-gallery pages fetch nav badges immediately on load", () => {
         "/api/trash?page=0&size=1"
     ]);
 });
+
+test("non-empty trash schedules one post-purge badge refresh and clears stale count", async () => {
+    const scheduled = [];
+    let nextId = 1;
+    const timers = {
+        setTimeout: (fn, delay) => {
+            const id = nextId++;
+            scheduled.push({ id, fn, delay });
+            return id;
+        },
+        clearTimeout: () => {}
+    };
+    const posted = [];
+    let trashReads = 0;
+    const badgeNodes = { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } };
+    const document = {
+        querySelector: (selector) => (selector === ".wall-wrap" ? wall() : null),
+        getElementById: (id) => badgeNodes[id] || null,
+        addEventListener: () => {}
+    };
+    const window = {
+        UiCapabilities: { desktop: true },
+        CTheme: { get: () => "dark" },
+        CMotion: { roll: (node, text) => { node.textContent = text; } },
+        getSelection: () => ""
+    };
+    vm.runInNewContext(source, {
+        window, document, Element, location: { origin: "http://127.0.0.1:47391" },
+        fetch: async (url) => {
+            posted.push(url);
+            if (url.startsWith("/api/trash")) {
+                trashReads++;
+                return { ok: true, json: async () => ({ totalItems: trashReads === 1 ? 1 : 0 }) };
+            }
+            return { ok: true, json: async () => ({ totalItems: 0 }) };
+        },
+        matchMedia: () => ({ matches: false }),
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        setTimeout: timers.setTimeout,
+        clearTimeout: timers.clearTimeout
+    });
+
+    window.AppShell.ready();
+    const startupTimer = scheduled.find((t) => t.delay === 120);
+    await startupTimer.fn();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(badgeNodes["nav-trash"].textContent, "1");
+    const postPurge = scheduled.filter((t) => t.delay === 17000);
+    assert.equal(postPurge.length, 1);
+
+    await postPurge[0].fn();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(badgeNodes["nav-trash"].textContent, "");
+    assert.equal(scheduled.filter((t) => t.delay === 17000).length, 1, "post-purge refresh runs only once");
+});
+
+test("empty trash does not schedule post-purge refresh", async () => {
+    const scheduled = [];
+    let nextId = 1;
+    const { appShell } = shell({
+        wall: null,
+        badges: true,
+        timers: {
+            setTimeout: (fn, delay) => {
+                const id = nextId++;
+                scheduled.push({ id, fn, delay });
+                return id;
+            },
+            clearTimeout: () => {}
+        }
+    });
+    assert.ok(appShell);
+    // Custom shell returns totalItems: 3; verify zero trash with direct context:
+    const badgeNodes = { "nav-inbox": { textContent: "" }, "nav-trash": { textContent: "" } };
+    const zeroTimers = [];
+    vm.runInNewContext(source, {
+        window: {
+            UiCapabilities: { desktop: true },
+            CTheme: { get: () => "dark" },
+            CMotion: { roll: (node, text) => { node.textContent = text; } },
+            getSelection: () => ""
+        },
+        document: {
+            querySelector: () => null,
+            getElementById: (id) => badgeNodes[id] || null,
+            addEventListener: () => {}
+        },
+        Element,
+        location: { origin: "http://127.0.0.1:47391" },
+        fetch: async () => ({ ok: true, json: async () => ({ totalItems: 0 }) }),
+        matchMedia: () => ({ matches: false }),
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        setTimeout: (fn, delay) => { zeroTimers.push({ fn, delay }); return zeroTimers.length; },
+        clearTimeout: () => {}
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(badgeNodes["nav-trash"].textContent, "");
+    assert.equal(zeroTimers.filter((t) => t.delay === 17000).length, 0);
+});

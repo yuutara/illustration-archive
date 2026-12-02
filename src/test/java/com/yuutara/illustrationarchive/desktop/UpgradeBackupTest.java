@@ -6,13 +6,16 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
@@ -134,6 +137,61 @@ class UpgradeBackupTest {
 		// Tamper with a recorded checksum: inspect must NOT report UP_TO_DATE_VALID so Spring Flyway still rejects it.
 		seven.update("UPDATE flyway_schema_history SET checksum = checksum + 1 WHERE version = '1'");
 		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, UpgradeBackup.inspect(home, LOADER));
+	}
+
+	@Test
+	void inspectRejectsFutureSchemaVersionV11FromFastSkip() throws Exception {
+		JdbcTemplate seven = library("7");
+		Flyway.configure().dataSource(seven.getDataSource()).locations("classpath:db/migration-h2").load().migrate();
+		seven.update("INSERT INTO flyway_schema_history "
+				+ "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success) "
+				+ "VALUES (11, '11', 'future', 'SQL', 'V11__future.sql', 123, 'sa', 1, TRUE)");
+
+		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, UpgradeBackup.inspect(home, LOADER));
+	}
+
+	@Test
+	void canSkipSpringFlywayGuardsExternalFlywayOverridesAndRejectsV11WithIgnoreMissing() throws Exception {
+		JdbcTemplate seven = library("7");
+		Flyway.configure().dataSource(seven.getDataSource()).locations("classpath:db/migration-h2").load().migrate();
+
+		assertTrue(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
+				Map.of(), new Properties()));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION,
+				Map.of(), new Properties()));
+
+		Properties sysOverride = new Properties();
+		sysOverride.setProperty("spring.flyway.ignore-migration-patterns", "*:missing");
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
+				Map.of(), sysOverride));
+
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
+				Map.of("SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS", "*:missing"), new Properties()));
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
+				Map.of("SPRING_APPLICATION_JSON", "{\"spring\":{\"flyway\":{\"enabled\":true}}}"), new Properties()));
+
+		Path desktopProps = Files.createDirectories(home.resolve("config")).resolve("desktop.properties");
+		Files.writeString(desktopProps, "spring.flyway.ignore-migration-patterns=*:missing\n", StandardCharsets.UTF_8);
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, UpgradeBackup.SchemaState.UP_TO_DATE_VALID,
+				Map.of(), new Properties()));
+
+		// Synthetic V11 + ignore-migration-patterns=*:missing: preflight refuses fast-skip, and Spring Flyway rejects startup.
+		seven.update("INSERT INTO flyway_schema_history "
+				+ "(installed_rank, version, description, type, script, checksum, installed_by, execution_time, success) "
+				+ "VALUES (11, '11', 'future', 'SQL', 'V11__future.sql', 123, 'sa', 1, TRUE)");
+		UpgradeBackup.SchemaState state = UpgradeBackup.inspect(home, LOADER);
+		assertEquals(UpgradeBackup.SchemaState.NEEDS_FLYWAY_VALIDATION, state);
+		assertFalse(UpgradeBackup.canSkipSpringFlyway(home, state, Map.of(), new Properties()));
+
+		DesktopServer.Running unexpected = null;
+		try {
+			assertThrows(RuntimeException.class, () -> DesktopServer.start(home, 0, true));
+		} finally {
+			if (unexpected != null) {
+				unexpected.context().close();
+			}
+			((ch.qos.logback.classic.LoggerContext) org.slf4j.LoggerFactory.getILoggerFactory()).reset();
+		}
 	}
 
 	@Test

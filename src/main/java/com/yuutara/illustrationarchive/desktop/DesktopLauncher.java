@@ -232,7 +232,7 @@ public final class DesktopLauncher {
 			long start = System.nanoTime();
 			UpgradeBackup.SchemaState state = UpgradeBackup.inspect(home, DesktopLauncher.class.getClassLoader());
 			timing.recordUpgradeCheck(start, state);
-			flywayValidatedForLaunch = state == UpgradeBackup.SchemaState.UP_TO_DATE_VALID;
+			flywayValidatedForLaunch = UpgradeBackup.canSkipSpringFlyway(home, state);
 			return state == UpgradeBackup.SchemaState.UPGRADE_NEEDED;
 		}
 

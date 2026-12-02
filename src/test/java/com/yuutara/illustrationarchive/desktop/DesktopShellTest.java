@@ -1,7 +1,11 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -194,5 +198,43 @@ class DesktopShellTest {
 		assertTrue(summary.contains("flywaySkipped=true"), summary);
 		assertTrue(summary.contains("loadToReady="), summary);
 		assertTrue(summary.contains("readyToReveal="), summary);
+	}
+
+	@Test
+	void startupTimingLogsOnceNormallyAndLogsLatePageReadyAfterFallbackReveal() {
+		Logger logger = (Logger) LoggerFactory.getLogger(StartupTiming.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			long start = System.nanoTime() - java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100);
+			StartupTiming normal = StartupTiming.forTest(200, start);
+			normal.markWindowLoad();
+			normal.markPageReady();
+			normal.markRevealedAndLog();
+			normal.markPageReady();
+			assertEquals(1, appender.list.size());
+			String normalLog = appender.list.get(0).getFormattedMessage();
+			assertTrue(normalLog.startsWith("Startup timing: "), normalLog);
+			assertFalse(normalLog.contains("pageReadyAt=-1ms"), normalLog);
+
+			appender.list.clear();
+
+			StartupTiming fallback = StartupTiming.forTest(200, start);
+			fallback.markWindowLoad();
+			fallback.markRevealedAndLog();
+			assertEquals(1, appender.list.size());
+			assertTrue(appender.list.get(0).getFormattedMessage().contains("pageReadyAt=-1ms"));
+
+			fallback.markPageReady();
+			fallback.markPageReady();
+			assertEquals(2, appender.list.size());
+			String lateLog = appender.list.get(1).getFormattedMessage();
+			assertTrue(lateLog.startsWith("Startup timing (late page ready): "), lateLog);
+			assertFalse(lateLog.contains("pageReadyAt=-1ms"), lateLog);
+			assertTrue(lateLog.contains("loadToReady="), lateLog);
+		} finally {
+			logger.detachAppender(appender);
+		}
 	}
 }

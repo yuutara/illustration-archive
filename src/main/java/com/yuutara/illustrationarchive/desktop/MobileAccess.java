@@ -6,6 +6,7 @@ import org.apache.catalina.connector.Connector;
 import org.apache.coyote.http11.Http11NioProtocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.tomcat.TomcatWebServer;
@@ -30,7 +31,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
  * Optional LAN access for phones. The desktop server always stays on 127.0.0.1; turning this on adds a second Tomcat
@@ -66,6 +69,7 @@ public class MobileAccess {
 	private final int preferredPort;
 	private final Path offMarker;
 	private final Path xInboxOffMarker;
+	private final Supplier<List<String>> lanAddresses;
 
 	private volatile CompletableFuture<Void> startupRestore;
 	private volatile boolean closing;
@@ -107,9 +111,15 @@ public class MobileAccess {
 		}
 	}
 
+	@Autowired
 	MobileAccess(DesktopSettings settings, ApplicationContext spring, MobileDeviceStore devices,
 			@Value("${" + DesktopServer.HOME_PROPERTY + "}") String home,
 			@Value("${" + LAN_PORT_PROPERTY + ":47393}") int preferredPort) {
+		this(settings, spring, devices, home, preferredPort, LanAddresses::siteLocal);
+	}
+
+	MobileAccess(DesktopSettings settings, ApplicationContext spring, MobileDeviceStore devices,
+			String home, int preferredPort, Supplier<List<String>> lanAddresses) {
 		this.settings = settings;
 		this.spring = spring;
 		this.devices = devices;
@@ -117,6 +127,7 @@ public class MobileAccess {
 		Path homeDir = Path.of(home).toAbsolutePath().normalize();
 		this.offMarker = homeDir.resolve(OFF_MARKER);
 		this.xInboxOffMarker = homeDir.resolve(X_INBOX_OFF_MARKER);
+		this.lanAddresses = Objects.requireNonNull(lanAddresses);
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
@@ -156,7 +167,12 @@ public class MobileAccess {
 				}
 			}, "mobile-access-init");
 			worker.setDaemon(true);
-			worker.start();
+			try {
+				worker.start();
+			} catch (Throwable failed) {
+				pending.complete(null);
+				throw failed;
+			}
 		}
 	}
 
@@ -169,7 +185,7 @@ public class MobileAccess {
 		if (closing) {
 			return;
 		}
-		List<String> addresses = LanAddresses.siteLocal();
+		List<String> addresses = lanAddresses.get();
 		synchronized (this) {
 			if (closing || !desiredEnabled) {
 				return;
@@ -188,9 +204,15 @@ public class MobileAccess {
 		}
 	}
 
-	private void awaitStartupRestore() {
-		CompletableFuture<Void> pending = startupRestore;
-		if (pending != null && !pending.isDone()) {
+	private <T> T withRestoredLock(Supplier<T> action) {
+		for (;;) {
+			CompletableFuture<Void> pending;
+			synchronized (this) {
+				pending = startupRestore;
+				if (pending == null || pending.isDone()) {
+					return action.get();
+				}
+			}
 			pending.join();
 		}
 	}
@@ -232,10 +254,17 @@ public class MobileAccess {
 
 	@PreDestroy
 	void close() {
-		closing = true;
-		awaitStartupRestore();
-		synchronized (this) {
-			stopConnector();
+		for (;;) {
+			CompletableFuture<Void> pending;
+			synchronized (this) {
+				closing = true;
+				pending = startupRestore;
+				if (pending == null || pending.isDone()) {
+					stopConnector();
+					return;
+				}
+			}
+			pending.join();
 		}
 	}
 
@@ -264,18 +293,12 @@ public class MobileAccess {
 	}
 
 	public Status status() {
-		awaitStartupRestore();
-		synchronized (this) {
-			return statusForAddressesLocked(LanAddresses.siteLocal());
-		}
+		return withRestoredLock(() -> statusForAddressesLocked(lanAddresses.get()));
 	}
 
 	/** Package-private seam so tests can exercise "the authorized address disappeared" without touching real adapters. */
 	Status statusForAddresses(List<String> addresses) {
-		awaitStartupRestore();
-		synchronized (this) {
-			return statusForAddressesLocked(addresses);
-		}
+		return withRestoredLock(() -> statusForAddressesLocked(addresses));
 	}
 
 	private Status statusForAddressesLocked(List<String> addresses) {
@@ -339,15 +362,12 @@ public class MobileAccess {
 
 	/** {@code requestedAddress} lets the retry button use the address currently picked in Settings. */
 	public Status setEnabled(boolean enabled, String requestedAddress) {
-		awaitStartupRestore();
-		synchronized (this) {
-			return setEnabledLocked(enabled, requestedAddress);
-		}
+		return withRestoredLock(() -> setEnabledLocked(enabled, requestedAddress));
 	}
 
 	private Status setEnabledLocked(boolean enabled, String requestedAddress) {
 		if (enabled) {
-			List<String> addresses = LanAddresses.siteLocal();
+			List<String> addresses = lanAddresses.get();
 			String saved = settings.mobileAddress();
 			String requested = requestedAddress == null ? "" : requestedAddress.trim();
 			String wanted = requested.isEmpty() ? saved : requested;
@@ -361,7 +381,7 @@ public class MobileAccess {
 				desiredEnabled = true;
 				clearMarker(offMarker, "手机关闭标记");
 				lastError = null;
-				return status();
+				return statusForAddressesLocked(lanAddresses.get());
 			}
 
 			String chosen = wanted.isEmpty() ? (addresses.isEmpty() ? null : addresses.get(0)) : wanted;
@@ -390,7 +410,7 @@ public class MobileAccess {
 				}
 				throw new MobileAccessException(lastError, failed);
 			}
-			return status();
+			return statusForAddressesLocked(lanAddresses.get());
 		}
 
 		// Stop first: "关闭" means the port is gone, not merely that the page hides a button.
@@ -407,14 +427,11 @@ public class MobileAccess {
 					: "手机访问已关闭，但关闭状态没能保存；下次启动可能仍会自动打开。请修复存储后重试。";
 			log.warn("手机访问已关闭，但设置没有保存。", failed);
 		}
-		return status();
+		return statusForAddressesLocked(lanAddresses.get());
 	}
 
 	public Status setXInboxEnabled(boolean enabled) {
-		awaitStartupRestore();
-		synchronized (this) {
-			return setXInboxEnabledLocked(enabled);
-		}
+		return withRestoredLock(() -> setXInboxEnabledLocked(enabled));
 	}
 
 	private Status setXInboxEnabledLocked(boolean enabled) {
@@ -423,7 +440,7 @@ public class MobileAccess {
 			xInboxEnabled = true;
 			clearMarker(xInboxOffMarker, "手机 X 收藏关闭标记");
 			xInboxError = null;
-			return status();
+			return statusForAddressesLocked(lanAddresses.get());
 		}
 		xInboxEnabled = false;
 		boolean markerWritten = writeMarker(xInboxOffMarker, "手机 X 收藏关闭标记");
@@ -437,21 +454,18 @@ public class MobileAccess {
 					: "手机整理 X 收藏权限已关闭，但关闭状态没能保存；下次启动可能仍会自动打开。请修复存储后重试。";
 			log.warn("手机 X 收藏权限已关闭，但设置没有保存。", failed);
 		}
-		return status();
+		return statusForAddressesLocked(lanAddresses.get());
 	}
 
 	public PairingView startPairing(String address) {
-		awaitStartupRestore();
-		synchronized (this) {
-			return startPairingLocked(address);
-		}
+		return withRestoredLock(() -> startPairingLocked(address));
 	}
 
 	private PairingView startPairingLocked(String address) {
 		if (!desiredEnabled) {
 			throw new MobileAccessException("手机访问还没有打开。");
 		}
-		List<String> addresses = LanAddresses.siteLocal();
+		List<String> addresses = lanAddresses.get();
 		String requested = address == null ? "" : address.trim();
 		String wanted = requested.isEmpty()
 				? (boundAddress != null ? boundAddress : settings.mobileAddress())

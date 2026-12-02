@@ -10,6 +10,7 @@
 
     const desktop = !!(window.UiCapabilities && window.UiCapabilities.desktop);
     const LAUNCH_KEY = 'ia-launched';
+    const TRASH_POST_PURGE_DELAY_MS = 17000;
 
     if (!desktop) return;
 
@@ -28,13 +29,20 @@
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }
 
+    let trashPostPurgeScheduled = false;
+
     async function refreshTrash() {
         const badge = document.getElementById('nav-trash');
         if (!badge) return;
         try {
             const response = await fetch('/api/trash?page=0&size=1', { headers: { Accept: 'application/json' } });
             if (!response.ok) return;
-            setBadge(badge, (await response.json()).totalItems);
+            const total = (await response.json()).totalItems;
+            setBadge(badge, total);
+            if (total > 0 && !trashPostPurgeScheduled && typeof setTimeout === 'function') {
+                trashPostPurgeScheduled = true;
+                setTimeout(refreshTrash, TRASH_POST_PURGE_DELAY_MS);
+            }
         } catch (e) { /* 数量只是提示，读不到就不显示 */ }
     }
 

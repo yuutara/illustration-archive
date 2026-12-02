@@ -2,12 +2,17 @@ package com.yuutara.illustrationarchive.desktop;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.MigrationInfo;
+import org.flywaydb.core.api.MigrationInfoService;
+import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.output.ValidateResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -15,7 +20,10 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 
 /**
  * A backup made before a new version upgrades the library's schema. The upgrade runs when the server starts, and a
@@ -101,13 +109,84 @@ final class UpgradeBackup {
 		try (Connection connection = DriverManager.getConnection(LibraryBackup.readOnlyUrl(data), "sa", "")) {
 			SingleConnectionDataSource single = new SingleConnectionDataSource(connection, true);
 			Flyway flyway = Flyway.configure(loader).dataSource(single).locations(MIGRATIONS).load();
-			if (flyway.info().pending().length > 0) {
+			MigrationInfoService info = flyway.info();
+			if (info.pending().length > 0) {
 				return SchemaState.UPGRADE_NEEDED;
+			}
+			MigrationInfo[] all = info.all();
+			if (all.length == 0) {
+				return SchemaState.NEEDS_FLYWAY_VALIDATION;
+			}
+			for (MigrationInfo migration : all) {
+				if (migration.getState() != MigrationState.SUCCESS) {
+					return SchemaState.NEEDS_FLYWAY_VALIDATION;
+				}
 			}
 			ValidateResult validation = flyway.validateWithResult();
 			return validation.validationSuccessful ? SchemaState.UP_TO_DATE_VALID : SchemaState.NEEDS_FLYWAY_VALIDATION;
 		} catch (FlywayException | SQLException unreadable) {
 			throw new MaintenanceException("没能读取图库的版本，所以没有升级：" + unreadable.getMessage(), unreadable);
 		}
+	}
+
+	static boolean canSkipSpringFlyway(Path home, SchemaState state) {
+		return canSkipSpringFlyway(home, state, System.getenv(), System.getProperties());
+	}
+
+	static boolean canSkipSpringFlyway(Path home, SchemaState state, Map<String, String> env, Properties sysProps) {
+		if (state != SchemaState.UP_TO_DATE_VALID) {
+			return false;
+		}
+		if (sysProps != null) {
+			for (String key : sysProps.stringPropertyNames()) {
+				if (isExternalFlywayOrConfigProperty(key)) {
+					return false;
+				}
+			}
+		}
+		if (env != null) {
+			for (String key : env.keySet()) {
+				if (isExternalFlywayOrConfigEnv(key)) {
+					return false;
+				}
+			}
+		}
+		Path desktopConfig = home.resolve("config").resolve("desktop.properties");
+		if (Files.exists(desktopConfig)) {
+			Properties local = new Properties();
+			try (Reader reader = Files.newBufferedReader(desktopConfig, StandardCharsets.UTF_8)) {
+				local.load(reader);
+			} catch (IOException | IllegalArgumentException unreadable) {
+				return false;
+			}
+			for (String key : local.stringPropertyNames()) {
+				if (isExternalFlywayOrConfigProperty(key)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	private static boolean isExternalFlywayOrConfigProperty(String key) {
+		if (key == null) {
+			return false;
+		}
+		String normalized = key.toLowerCase(Locale.ROOT).replace('_', '.').replace("-", "");
+		return normalized.startsWith("spring.flyway.")
+				|| normalized.startsWith("spring.config.")
+				|| normalized.startsWith("spring.profiles.")
+				|| normalized.equals("spring.application.json");
+	}
+
+	private static boolean isExternalFlywayOrConfigEnv(String key) {
+		if (key == null) {
+			return false;
+		}
+		String upper = key.toUpperCase(Locale.ROOT);
+		return upper.startsWith("SPRING_FLYWAY_")
+				|| upper.startsWith("SPRING_CONFIG_")
+				|| upper.startsWith("SPRING_PROFILES_")
+				|| upper.equals("SPRING_APPLICATION_JSON");
 	}
 }

@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.management.ManagementFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Captures desktop startup milestones in memory and writes one structured summary line to {@code desktop.log} once the
@@ -18,7 +17,8 @@ final class StartupTiming {
 
 	private final long mainStartJvmMs;
 	private final long mainStartNanos;
-	private final AtomicBoolean logged = new AtomicBoolean();
+	private boolean logged;
+	private boolean lateReadyLogged;
 
 	private volatile long lockMs = -1;
 	private volatile long recoverMs = -1;
@@ -103,23 +103,39 @@ final class StartupTiming {
 		}
 	}
 
-	void markPageReady() {
+	synchronized void markPageReady() {
 		if (pageReadyMs < 0) {
 			pageReadyMs = sinceMain(System.nanoTime());
+			if (logged && !lateReadyLogged) {
+				lateReadyLogged = true;
+				log.info(formatLateReadySummary());
+			}
 		}
 	}
 
-	void markRevealedAndLog() {
+	synchronized void markRevealedAndLog() {
 		if (revealedMs < 0) {
 			revealedMs = sinceMain(System.nanoTime());
 		}
 		logSummary();
 	}
 
-	void logSummary() {
-		if (logged.compareAndSet(false, true)) {
+	synchronized void logSummary() {
+		if (!logged) {
+			logged = true;
 			log.info(formatSummary());
 		}
+	}
+
+	String formatLateReadySummary() {
+		long totalJvmMs = mainStartJvmMs + pageReadyMs;
+		long loadToReadyMs = windowLoadMs >= 0 ? Math.max(0L, pageReadyMs - windowLoadMs) : -1;
+		long revealToReadyMs = revealedMs >= 0 ? Math.max(0L, pageReadyMs - revealedMs) : -1;
+		return "Startup timing (late page ready): totalJvmMs=" + totalJvmMs
+				+ ", pageReadyAt=" + pageReadyMs + "ms"
+				+ ", revealedAt=" + revealedMs + "ms"
+				+ ", loadToReady=" + loadToReadyMs + "ms"
+				+ ", revealToReady=" + revealToReadyMs + "ms";
 	}
 
 	String formatSummary() {
