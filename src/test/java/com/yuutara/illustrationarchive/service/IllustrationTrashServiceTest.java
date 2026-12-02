@@ -29,11 +29,13 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -323,6 +325,40 @@ class IllustrationTrashServiceTest {
 			assertEquals(1, ctx.getBeansOfType(TrashController.class).size());
 			assertEquals(1, ctx.getBeansOfType(TrashPurgeScheduler.class).size());
 		});
+	}
+
+	@Test
+	void trashControllerReadsPendingBeforeCountSoMidRequestPurgeCompletionKeepsPolling() {
+		IllustrationTrashService trashService = mock(IllustrationTrashService.class);
+		TrashPurgeScheduler scheduler = new TrashPurgeScheduler(trashService);
+		TrashController controller = new TrashController(trashService, mock(AssetContentService.class), scheduler);
+
+		AtomicLong remaining = new AtomicLong(1);
+		AtomicBoolean firstRead = new AtomicBoolean(true);
+
+		when(trashService.purgeExpiredAndCleanup(any())).thenAnswer(invocation -> {
+			remaining.set(0);
+			return new IllustrationTrashService.BackgroundPurgeOutcome(true, 1, 0, 0);
+		});
+		when(trashService.list(0, 1)).thenAnswer(invocation -> {
+			long snapshot = remaining.get();
+			if (firstRead.compareAndSet(true, false)) {
+				Thread purgeThread = new Thread(scheduler::runOnce, "test-purge-race");
+				purgeThread.start();
+				purgeThread.join(5_000);
+				assertFalse(purgeThread.isAlive(), "simulated purge thread must finish within timeout");
+			}
+			return new TrashPage(List.of(), 0, 1, snapshot, snapshot > 0 ? 1 : 0, 30);
+		});
+
+		TrashPage first = controller.list(0, 1);
+		assertEquals(1, first.totalItems());
+		assertTrue(first.startupPurgePending(), "pending must be read before list() so mid-request purge completion still triggers follow-up poll");
+		assertFalse(scheduler.isInitialPurgePending());
+
+		TrashPage second = controller.list(0, 1);
+		assertEquals(0, second.totalItems());
+		assertFalse(second.startupPurgePending());
 	}
 
 	private static byte[] validPngBytes() throws Exception {

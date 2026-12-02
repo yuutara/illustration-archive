@@ -67,8 +67,10 @@ public class TrashController {
 			@RequestParam(required = false) Integer page,
 			@RequestParam(required = false) Integer size
 	) {
-		TrashPage result = trashService.list(page, size);
+		// Read pending status before querying the database so a purge that finishes mid-request
+		// cannot pair a pre-purge count with startupPurgePending=false.
 		boolean pending = purgeScheduler != null && purgeScheduler.isInitialPurgePending();
+		TrashPage result = trashService.list(page, size);
 		return pending ? result.withStartupPurgePending(true) : result;
 	}
 
