@@ -39,8 +39,8 @@ test("popovers come in three tiers, all scaling evenly so text is never stretche
 
 test("hovering a button thickens its surface instead of lighting up a grey frame, and ink buttons keep full-strength text", () => {
     for (const token of ["--btn-lift", "--btn-hover-lift"]) assert.equal(theme.split(`${token}:`).length - 1, 2, `${token} in light and dark`);
-    // 面的颜色随配色走：三套 × 浅 / 深各一份
-    for (const token of ["--btn-hover-bg", "--btn-hover-edge", "--btn-press-bg"]) assert.equal(theme.split(`${token}:`).length - 1, 6, `${token} in every palette`);
+    // 面的颜色随配色走：八套（经典 3 + 天色 5）× 浅 / 深各一份
+    for (const token of ["--btn-hover-bg", "--btn-hover-edge", "--btn-press-bg"]) assert.equal(theme.split(`${token}:`).length - 1, 16, `${token} in every palette`);
     assert.match(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--btn-hover-edge\); background: var\(--btn-hover-bg\); box-shadow: var\(--btn-hover-lift\); \}/);
     assert.doesNotMatch(theme, /\.btn-ink:hover:not\(:disabled\) \{[^}]*opacity/);
     assert.doesNotMatch(theme, /\.btn:hover:not\(:disabled\) \{ border-color: var\(--hover-edge\); \}/);

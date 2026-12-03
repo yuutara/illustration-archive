@@ -17,8 +17,9 @@
     const PALETTE_KEY = 'ia-c-palette';
     const TYPE_KEY = 'ia-c-type';
     const GLASS_DEFAULT = 50;
-    // 美术馆纯粹中性 / 温润画纸暖炭 / 冷岩鼠尾草
-    const PALETTES = ['neutral', 'paper', 'sage'];
+    // 经典：美术馆纯粹中性 / 温润画纸暖炭 / 冷岩鼠尾草；天色（按一天里的时刻）：蓝调时刻 / 晨曦 / 晨雾 / 夕焰 / 暮紫。
+    // 第一项是默认值：存的值不在名单里（旧版本、手改）时回到美术馆中性
+    const PALETTES = ['neutral', 'paper', 'sage', 'bluehour', 'firstlight', 'haze', 'sunset', 'dusk'];
     // 现代轻无衬线 / 画集编排。默认现代：没装思源宋体的 Windows 上，画集编排的中文标题会落到发硬的宋体
     const TYPES = ['modern', 'editorial'];
     const root = document.documentElement;

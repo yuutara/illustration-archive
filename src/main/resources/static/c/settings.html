@@ -177,7 +177,8 @@
     <section class="set-section" id="look">
         <h2>外观</h2>
         <h3 class="set-subhead look-head" id="palette-heading">主题色系</h3>
-        <div class="look-cards" role="radiogroup" aria-labelledby="palette-heading">
+        <h4 class="look-group" id="palette-classic">经典</h4>
+        <div class="look-cards" role="radiogroup" aria-labelledby="palette-heading palette-classic">
             <label class="look-card" data-swatch="neutral">
                 <input class="visually-hidden" id="palette-neutral" type="radio" name="palette" value="neutral">
                 <span class="look-bar" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -195,6 +196,39 @@
                 <span class="look-bar" aria-hidden="true"><i></i><i></i><i></i></span>
                 <span class="look-name">岩灰鼠尾草</span>
                 <small>冷岩灰，鼠尾草点睛</small>
+            </label>
+        </div>
+        <h4 class="look-group" id="palette-sky">天色 <small>取自一天里不同时刻的天空渐变</small></h4>
+        <div class="look-cards" role="radiogroup" aria-labelledby="palette-heading palette-sky">
+            <label class="look-card" data-swatch="bluehour">
+                <input class="visually-hidden" id="palette-bluehour" type="radio" name="palette" value="bluehour">
+                <span class="look-bar look-sky" aria-hidden="true"><em>06:12</em></span>
+                <span class="look-name">蓝调时刻</span>
+                <small>藏青墨色，牛仔蓝点睛</small>
+            </label>
+            <label class="look-card" data-swatch="firstlight">
+                <input class="visually-hidden" id="palette-firstlight" type="radio" name="palette" value="firstlight">
+                <span class="look-bar look-sky" aria-hidden="true"><em>06:47</em></span>
+                <span class="look-name">晨曦</span>
+                <small>蜜桃画布，长春花蓝点睛</small>
+            </label>
+            <label class="look-card" data-swatch="haze">
+                <input class="visually-hidden" id="palette-haze" type="radio" name="palette" value="haze">
+                <span class="look-bar look-sky" aria-hidden="true"><em>08:30</em></span>
+                <span class="look-name">晨雾</span>
+                <small>冷雾画布，雾蓝点睛</small>
+            </label>
+            <label class="look-card" data-swatch="sunset">
+                <input class="visually-hidden" id="palette-sunset" type="radio" name="palette" value="sunset">
+                <span class="look-bar look-sky" aria-hidden="true"><em>18:22</em></span>
+                <span class="look-name">夕焰</span>
+                <small>杏色画布，梅子紫点睛</small>
+            </label>
+            <label class="look-card" data-swatch="dusk">
+                <input class="visually-hidden" id="palette-dusk" type="radio" name="palette" value="dusk">
+                <span class="look-bar look-sky" aria-hidden="true"><em>18:48</em></span>
+                <span class="look-name">暮紫</span>
+                <small>藕紫画布，兰花紫点睛</small>
             </label>
         </div>
         <h3 class="set-subhead look-head" id="type-heading">文字排版</h3>

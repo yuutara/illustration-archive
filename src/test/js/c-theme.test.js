@@ -210,7 +210,7 @@ test("palette and type default to neutral and modern, and saved choices apply be
     const first = theme();
     assert.equal(first.root.dataset.palette, "neutral");
     assert.equal(first.root.dataset.type, "modern");
-    assert.deepEqual([...first.CTheme.PALETTES], ["neutral", "paper", "sage"]);
+    assert.deepEqual([...first.CTheme.PALETTES], ["neutral", "paper", "sage", "bluehour", "firstlight", "haze", "sunset", "dusk"]);
     assert.deepEqual([...first.CTheme.TYPES], ["modern", "editorial"]);
     const saved = theme({ palette: "sage", type: "editorial" });
     assert.equal(saved.root.dataset.palette, "sage");
@@ -220,6 +220,36 @@ test("palette and type default to neutral and modern, and saved choices apply be
     const odd = theme({ palette: "purple", type: "comic" });
     assert.equal(odd.root.dataset.palette, "neutral", "an unknown saved palette falls back");
     assert.equal(odd.root.dataset.type, "modern");
+    for (const sky of ["bluehour", "firstlight", "haze", "sunset", "dusk"]) {
+        const dark = theme({ palette: sky, saved: "dark" });
+        assert.equal(dark.root.dataset.palette, sky, `a saved sky palette ${sky} applies before the first paint`);
+        assert.equal(dark.root.dataset.mode, "dark");
+    }
+    // 预设回退：大小写不对、旧版本没有的名字、空串，都回到美术馆中性，不会落到一个没有令牌的配色上
+    for (const bad of ["Dusk", "midnight", "golden", ""]) assert.equal(theme({ palette: bad }).root.dataset.palette, "neutral", `"${bad}" falls back`);
+});
+
+test("switching between classic and sky palettes keeps the mode and reveals each one from its card", async () => {
+    const { root, pending, finishes, stored, CTheme } = theme({ transitions: true, saved: "dark", palette: "sage" });
+    const card = { getBoundingClientRect: () => ({ left: 40, top: 300, width: 160, height: 80 }) };
+    for (const [i, name] of ["sunset", "haze", "neutral"].entries()) {
+        CTheme.setPalette(name, card);
+        assert.equal(CTheme.palette(), name);
+        assert.equal(stored["ia-c-palette"], name);
+        assert.ok(root.classes.has("ia-theme-vt"), `${name} opens in a circle`);
+        pending[i]();
+        assert.equal(root.dataset.palette, name);
+        assert.equal(root.dataset.mode, "dark", "switching the palette never touches light / dark");
+        finishes[i]();
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+    CTheme.set("light");
+    pending.at(-1)();
+    assert.equal(root.dataset.palette, "neutral", "switching light / dark never touches the palette");
+    CTheme.setPalette("dusk");
+    pending.at(-1)();
+    assert.equal(root.dataset.palette, "dusk");
+    assert.equal(root.dataset.mode, "light");
 });
 
 test("picking a palette reveals it in a circle from the card, and saves it", async () => {
@@ -279,7 +309,7 @@ test("picking a type switches the fonts and saves it; without view transitions i
     assert.equal(root.dataset.mode, "light", "the mode is untouched");
 });
 
-/* ---------- 样式表：三套配色 × 浅 / 深，三档玻璃 ---------- */
+/* ---------- 样式表：经典三套 + 天色五套配色 × 浅 / 深，三档玻璃 ---------- */
 
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
 const quiet = readFileSync(path.join(dir, "theme-quiet.css"), "utf8").replace(/\r\n/g, "\n");
@@ -297,9 +327,29 @@ const PALETTE_BLOCKS = {
     "sage light": 'html[data-look="quiet"][data-palette="sage"]',
     "sage dark": 'html[data-look="quiet"][data-palette="sage"][data-mode="dark"]'
 };
+const SKY_PALETTES = ["bluehour", "firstlight", "haze", "sunset", "dusk"];
+for (const sky of SKY_PALETTES) {
+    PALETTE_BLOCKS[`${sky} light`] = `html[data-look="quiet"][data-palette="${sky}"]`;
+    PALETTE_BLOCKS[`${sky} dark`] = `html[data-look="quiet"][data-palette="${sky}"][data-mode="dark"]`;
+}
 const PALETTE_TOKENS = ["--paper", "--paper-2", "--card", "--ink", "--ink-2", "--muted", "--faint", "--line", "--accent", "--accent-text", "--accent-soft",
     "--sheet-muted", "--sheet-accent", "--btn-hover-bg", "--btn-hover-edge", "--btn-press-bg", "--ink-rgb", "--tint", "--accent-rgb", "--panel-rgb", "--veil-rgb"];
 const rgbOf = (value) => (value.startsWith("#") ? [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)) : value.split(" ").map(Number));
+const contrast = (a, b) => {
+    const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+};
+
+test("every palette the script offers has a light and a dark block, and nothing else is styled", () => {
+    const { CTheme } = theme();
+    for (const name of CTheme.PALETTES.filter((p) => p !== "neutral")) {
+        blockOf(`html[data-look="quiet"][data-palette="${name}"]`);
+        blockOf(`html[data-look="quiet"][data-palette="${name}"][data-mode="dark"]`);
+    }
+    const styled = new Set([...quiet.matchAll(/\[data-palette="([a-z]+)"\] \{/g)].map((m) => m[1]));
+    assert.deepEqual([...styled].sort(), [...CTheme.PALETTES].filter((p) => p !== "neutral").sort());
+});
 
 test("every palette defines the whole colour set in light and dark, so switching never leaves a colour behind", () => {
     for (const [name, selector] of Object.entries(PALETTE_BLOCKS)) {
@@ -312,11 +362,6 @@ test("every palette defines the whole colour set in light and dark, so switching
 });
 
 test("in every palette and mode, small text and links stay readable on the canvas, the second canvas and cards", () => {
-    const { contrast } = { contrast: (a, b) => {
-        const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
-        return (hi + 0.05) / (lo + 0.05);
-    } };
     for (const [name, selector] of Object.entries(PALETTE_BLOCKS)) {
         const t = tokensOf(blockOf(selector));
         for (const back of ["--paper", "--paper-2", "--card"]) {
@@ -326,6 +371,31 @@ test("in every palette and mode, small text and links stay readable on the canva
             }
         }
     }
+});
+
+test("only the sky palettes wash the top of the canvas, and text on that wash stays as readable as on cards", () => {
+    const base = { light: tokensOf(blockOf('html[data-look="quiet"]')), dark: tokensOf(blockOf('html[data-look="quiet"][data-mode="dark"]')) };
+    for (const [name, selector] of Object.entries(PALETTE_BLOCKS)) {
+        const t = tokensOf(blockOf(selector));
+        const sky = SKY_PALETTES.includes(name.split(" ")[0]);
+        assert.equal("--wash-1" in t && "--wash-2" in t, sky, `${name} ${sky ? "has" : "has no"} wash`);
+        if (!sky) continue;
+        const danger = base[name.endsWith("dark") ? "dark" : "light"]["--danger"];
+        for (const back of ["--wash-1", "--wash-2"]) {
+            for (const [text, min] of [["--ink", 7], ["--ink-2", 4.5], ["--muted", 4.5], ["--accent-text", 4.5], ["--faint", 3], ["--accent", 3]]) {
+                const ratio = contrast(rgbOf(t[text]), rgbOf(t[back]));
+                assert.ok(ratio >= min, `${name}: ${text} on ${back} = ${ratio.toFixed(2)}`);
+            }
+            const ratio = contrast(rgbOf(danger), rgbOf(t[back]));
+            assert.ok(ratio >= 4.5, `${name}: --danger on ${back} = ${ratio.toFixed(2)}`);
+        }
+    }
+    const rule = quiet.match(/html\[data-look="quiet"\]:is\(([^)]*)\) body \{\s*background: ([^;]+);/);
+    assert.ok(rule, "one wash rule on the body");
+    assert.deepEqual([...rule[1].matchAll(/data-palette="([a-z]+)"/g)].map((m) => m[1]), SKY_PALETTES, "the wash rule lists exactly the sky palettes");
+    assert.equal(rule[2], "var(--paper) linear-gradient(180deg, var(--wash-1) 0, var(--wash-2) 300px, var(--paper) 620px) no-repeat 0 0 / 100% 620px",
+        "fades back to the canvas within 620px and never tiles on short pages");
+    assert.match(quiet, /html\[data-look="quiet"\] body \{ background: var\(--paper\); \}/, "the classic palettes stay a flat canvas");
 });
 
 test("the three crystal tiers blur 12 / 15 / 18px with the slider's saturation, contrast and brightness", () => {

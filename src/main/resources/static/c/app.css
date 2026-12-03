@@ -280,6 +280,18 @@ html[data-look] .set-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 
 html[data-mode="dark"] [data-swatch="neutral"] { --pc-bg: #0e0f10; --pc-ink: #ededeb; --pc-ac: #8fa6ff; }
 html[data-mode="dark"] [data-swatch="paper"] { --pc-bg: #171614; --pc-ink: #ece6dc; --pc-ac: #db8462; }
 html[data-mode="dark"] [data-swatch="sage"] { --pc-bg: #121513; --pc-ink: #e2e8e4; --pc-ac: #8faa98; }
+/* 分组：经典三套在前，天色五套按一天里的时刻排（清晨一行、黄昏一行） */
+.look-group { margin: 2px 0 6px; color: var(--muted); font: 400 12px/1.5 var(--sans); letter-spacing: var(--small-track); }
+.look-group:not(:first-of-type) { margin-top: 12px; }
+.look-group small { margin-left: 6px; font-size: 12px; }
+/* 天色卡片直接用原帖的四段渐变（浅色 / 深色下都一样，它是出处，不是预览），右端标出时刻 */
+.look-sky { position: relative; background: linear-gradient(90deg, var(--sky)); }
+.look-sky em { position: absolute; top: 3px; right: 4px; padding: 0 5px; border-radius: 4px; color: #fff; background: rgb(0 0 0 / .5); font: 11px/16px var(--num); font-style: normal; font-variant-numeric: tabular-nums lining-nums; }
+[data-swatch="bluehour"] { --sky: #1e2a5a, #3e5a9a, #8fa6cf, #d7c3d3; }
+[data-swatch="firstlight"] { --sky: #4b5e9c, #a58cb8, #f2a7a0, #ffd3a5; }
+[data-swatch="haze"] { --sky: #8fb8e0, #bfd6ec, #e8eef3, #f7efe2; }
+[data-swatch="sunset"] { --sky: #2b1b4a, #8a2f5e, #e8554a, #ffb45e; }
+[data-swatch="dusk"] { --sky: #141b3d, #3d2c6b, #8c4f8e, #e58a86; }
 /* 排版样字：直接用两套字体栈，不跟当前选择走 */
 .look-sample { height: 22px; font-size: 18px; line-height: 22px; letter-spacing: -.015em; }
 .look-sample-modern { font-family: "Segoe UI Variable Display", "SF Pro Display", -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei UI", sans-serif; font-weight: 350; }

@@ -70,7 +70,7 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
     app.motion = motion;
     const window = { CMotion: motion, CTheme: { get: () => "light", set() { }, glass: () => 50, GLASS_DEFAULT: 50,
         setGlass: (level, save = true) => glass.push([String(level), save]),
-        PALETTES: ["neutral", "paper", "sage"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
+        PALETTES: ["neutral", "paper", "sage", "bluehour", "firstlight", "haze", "sunset", "dusk"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
         TYPES: ["modern", "editorial"], type: () => "modern", setType: (name) => looks.push(["type", name]) } };
     app.glass = glass;
     app.looks = looks;
@@ -133,10 +133,37 @@ test("the palette and type cards show what is saved and switch the look as soon 
     editorial.checked = true;
     editorial.listeners.get("change")();
     assert.deepEqual(app.looks.at(-1), ["type", "editorial"]);
-    for (const id of ["palette-neutral", "palette-paper", "palette-sage", "type-modern", "type-editorial"]) {
+    const dusk = app.element("palette-dusk");
+    dusk.parentElement = new Node("label");
+    dusk.checked = true;
+    dusk.listeners.get("change")();
+    assert.deepEqual(app.looks.at(-1), ["palette", "dusk", dusk.parentElement], "a sky card switches the same way");
+    for (const id of ["palette-neutral", "palette-paper", "palette-sage", "palette-bluehour", "palette-firstlight", "palette-haze", "palette-sunset", "palette-dusk",
+        "type-modern", "type-editorial"]) {
         assert.match(html, new RegExp(`id="${id}" type="radio" name="(palette|type)"`), id);
     }
     assert.doesNotMatch(html, /自动加厚/, "the old auto-thickening note is gone");
+});
+
+test("the look section groups the palettes into classic and sky, sky cards in time-of-day order with the original gradient", () => {
+    const look = html.slice(html.indexOf('<section class="set-section" id="look">'), html.indexOf("</section>", html.indexOf('id="look"')));
+    const groups = [...look.matchAll(/<h4 class="look-group" id="(palette-[a-z]+)">([^<]+)/g)].map((m) => [m[1], m[2].trim()]);
+    assert.deepEqual(groups, [["palette-classic", "经典"], ["palette-sky", "天色"]]);
+    const cardsAfter = (id) => {
+        const start = look.indexOf(`aria-labelledby="palette-heading ${id}"`);
+        assert.notEqual(start, -1, id);
+        return [...look.slice(start, look.indexOf("\n        </div>", start)).matchAll(/data-swatch="([a-z]+)"/g)].map((m) => m[1]);
+    };
+    assert.deepEqual(cardsAfter("palette-classic"), ["neutral", "paper", "sage"]);
+    assert.deepEqual(cardsAfter("palette-sky"), ["bluehour", "firstlight", "haze", "sunset", "dusk"]);
+    const times = [...look.matchAll(/<span class="look-bar look-sky" aria-hidden="true"><em>(\d\d:\d\d)<\/em><\/span>/g)].map((m) => m[1]);
+    assert.deepEqual(times, ["06:12", "06:47", "08:30", "18:22", "18:48"]);
+    const css = read("app.css");
+    for (const [sky, stops] of Object.entries({ bluehour: "#1e2a5a, #3e5a9a, #8fa6cf, #d7c3d3", firstlight: "#4b5e9c, #a58cb8, #f2a7a0, #ffd3a5",
+        haze: "#8fb8e0, #bfd6ec, #e8eef3, #f7efe2", sunset: "#2b1b4a, #8a2f5e, #e8554a, #ffb45e", dusk: "#141b3d, #3d2c6b, #8c4f8e, #e58a86" })) {
+        assert.ok(css.includes(`[data-swatch="${sky}"] { --sky: ${stops}; }`), `${sky} uses the post's four stops`);
+    }
+    assert.match(css, /\.look-sky \{ position: relative; background: linear-gradient\(90deg, var\(--sky\)\); \}/);
 });
 
 test("picking a choice saves it", async () => {
