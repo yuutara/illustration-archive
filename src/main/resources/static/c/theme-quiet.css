@@ -2,7 +2,7 @@
  * C 图库主题「静展」V2：纯色干净的画布 + 水灵水晶液态玻璃。只在 html[data-look="quiet"] 下生效，不改手势与交互。
  *
  * 层次（由后到前）：
- *   1 画布    经典三套是纯色；天色五套只在页面顶部铺一层很淡的天色晕染（--wash-1 → --wash-2 → 画布色，620px 内收完），不画光晕；60 画布 · 30 墨色 · 10 点睛
+ *   1 画布    经典三套是纯色；天色五套使用视口固定的四段垂直天空渐变（--sky-1 → --sky-2 → --sky-3 → --sky-4），不画光晕；60 画布 · 30 墨色 · 10 点睛
  *   2 作品    平放，一圈极细的内描边把白底作品和页面分开；悬停时投影取作品自己的颜色
  *   3 玻璃    浮在另一层上的都是水晶玻璃，分薄 / 中 / 厚三档（模糊 12 / 15 / 18px，底色 --a1 / --a2 / --a3）：
  *             薄 = 图上的小控件；中 = 顶栏、操作条、提示条、看图器工具；厚 = 浮层、信息栏、编辑面板、对话框。
@@ -13,7 +13,7 @@
  *
  * 配色（data-palette，theme-mode.js 首屏前写上）：经典 neutral 美术馆纯粹中性 / paper 温润画纸暖炭 / sage 冷岩鼠尾草；
  *   天色 bluehour 蓝调时刻 / firstlight 晨曦 / haze 晨雾 / sunset 夕焰 / dusk 暮紫（取自一天十种天色的渐变色板）。各有浅色、深色。
- *   主按钮是黑白反色（墨色底、画布色字）；唯一的点睛色只给焦点、选中、已选条件和链接；红色只给删除。没有紫蓝发光；唯一的渐变是天色五套画布顶部那层晕染。
+ *   主按钮是黑白反色（墨色底、画布色字）；唯一的点睛色只给焦点、选中、已选条件和链接；红色只给删除。没有紫蓝发光；唯一的渐变是天色五套视口固定的四段垂直天幕。
  *   每套的小字（--muted）在画布、次画布、卡片上对比度都不低于 4.6，链接（--accent-text）不低于 4.6，c-theme.test.js 逐套核对。
  * 排版（data-type）：modern 现代轻无衬线（默认）/ editorial 画集编排（细衬线标题 + 几何无衬线）。字重不超过 500，数字等宽。
  * 圆角：作品 8、控件 8、浮层 12、对话框与看图器面板 18；胶囊只给玻璃控件。
@@ -190,81 +190,81 @@ html[data-look="quiet"][data-palette="sage"][data-mode="dark"] {
     --sheet-muted: #999e9b; --sheet-accent: #8faa98; --hover-edge: #676c69; --btn-hover-bg: #252926; --btn-hover-edge: #3c3f3d; --btn-press-bg: #2c302d;
     --ink-rgb: 226 232 228; --tint: 28 32 29; --accent-rgb: 143 170 152; --panel-rgb: 28 32 29; --veil-rgb: 14 16 14;
 }
-/* ===================== 天色（2026-12-03 定稿，来源：@ercankeskinx「Sky Gradient Palettes」）：只换颜色，玻璃配方沿用上面；--wash-1 / --wash-2 是画布顶部的天色晕染 ===================== */
+/* ===================== 天色（2026-12-03 定稿，来源：@ercankeskinx「Sky Gradient Palettes」）：只换颜色，玻璃配方沿用上面；--sky-1..4 为视口四段垂直天空渐变 ===================== */
 /* 蓝调时刻（06:12 Blue Hour）：日出前的蓝：藏青墨色、淡藕荷画布，牛仔蓝点睛；深色是深藏青夜空配长春花蓝 */
 html[data-look="quiet"][data-palette="bluehour"] {
-    --paper: #fbf5f9; --paper-2: #f2eaf0; --card: #fefbfd; --ink: #192348; --ink-2: #414b67; --muted: #61687e;
-    --faint: #818799; --line: #e4dde2; --accent: #3e5a9a; --accent-text: #3e5a9a; --accent-hi: #5e78b1; --accent-soft: #e1eafb;
-    --sheet-muted: #4e566d; --sheet-accent: #3e5a9a; --hover-edge: #818799; --btn-hover-bg: #f5eff3; --btn-hover-edge: #cec8cd; --btn-press-bg: #ede6ec;
-    --ink-rgb: 25 35 72; --tint: 254 251 253; --accent-rgb: 62 90 154; --panel-rgb: 254 251 253; --veil-rgb: 241 235 239;
-    --wash-1: #f5ebf2; --wash-2: #f4ebf1;
+    --paper: #fbf5f9; --paper-2: #f2eaf0; --card: #fefbfd; --ink: #192348; --ink-2: #2c3654; --muted: #363e56;
+    --faint: #4e566d; --line: #e4dde2; --accent: #36518e; --accent-text: #233a6e; --accent-hi: #536fa9; --accent-soft: #e1eafb; --danger: #8e1919;
+    --sheet-muted: #4e566d; --sheet-accent: #233a6e; --hover-edge: #4e566d; --btn-hover-bg: #f5eff3; --btn-hover-edge: #cec8cd; --btn-press-bg: #ede6ec;
+    --ink-rgb: 25 35 72; --tint: 254 251 253; --accent-rgb: 54 81 142; --panel-rgb: 254 251 253; --veil-rgb: 241 235 239;
+    --sky-1: #a6c0eb; --sky-2: #c3d4f2; --sky-3: #e0dceb; --sky-4: #f2e1ea;
 }
 html[data-look="quiet"][data-palette="bluehour"][data-mode="dark"] {
-    --paper: #0b0f1f; --paper-2: #0f162c; --card: #161c2c; --ink: #efe7ed; --ink-2: #c3bdc2; --muted: #8b888b;
-    --faint: #6c696b; --line: #252c40; --accent: #8fa6cf; --accent-text: #8fa6cf; --accent-hi: #8fa6cf; --accent-soft: #252a34;
-    --sheet-muted: #9f9b9f; --sheet-accent: #8fa6cf; --hover-edge: #6c696b; --btn-hover-bg: #1f2434; --btn-hover-edge: #353b4e; --btn-press-bg: #232a40;
-    --ink-rgb: 239 231 237; --tint: 22 28 44; --accent-rgb: 143 166 207; --panel-rgb: 22 28 44; --veil-rgb: 5 8 23;
-    --wash-1: #101a35; --wash-2: #111936;
+    --paper: #0b0f1f; --paper-2: #0f162c; --card: #161c2c; --ink: #efe7ed; --ink-2: #dde0ec; --muted: #c7cad8;
+    --faint: #9ea3b5; --line: #252c40; --accent: #9fb5de; --accent-text: #b7ccf0; --accent-hi: #9fb5de; --accent-soft: #252a34; --danger: #ffa2a2;
+    --sheet-muted: #9f9b9f; --sheet-accent: #b7ccf0; --hover-edge: #9ea3b5; --btn-hover-bg: #1f2434; --btn-hover-edge: #353b4e; --btn-press-bg: #232a40;
+    --ink-rgb: 239 231 237; --tint: 22 28 44; --accent-rgb: 159 181 222; --panel-rgb: 22 28 44; --veil-rgb: 5 8 23;
+    --sky-1: #0e1738; --sky-2: #1d3266; --sky-3: #314978; --sky-4: #443854;
 }
 /* 晨曦（06:47 First Light）：第一缕光：蜜桃画布、长春花蓝点睛；深色是暮蓝夜空、蜜桃色字和点睛 */
 html[data-look="quiet"][data-palette="firstlight"] {
-    --paper: #fdf5ee; --paper-2: #f5ebe1; --card: #fffbf8; --ink: #192241; --ink-2: #434b63; --muted: #62687b;
-    --faint: #828797; --line: #e6ded6; --accent: #4b5e9c; --accent-text: #4b5e9c; --accent-hi: #6a7cb3; --accent-soft: #e3e9fb;
-    --sheet-muted: #4f566a; --sheet-accent: #4b5e9c; --hover-edge: #828797; --btn-hover-bg: #f7f0e9; --btn-hover-edge: #d0c9c2; --btn-press-bg: #f0e7de;
-    --ink-rgb: 25 34 65; --tint: 255 251 248; --accent-rgb: 75 94 156; --panel-rgb: 255 251 248; --veil-rgb: 243 235 228;
-    --wash-1: #fdebda; --wash-2: #feeee0;
+    --paper: #fdf5ee; --paper-2: #f5ebe1; --card: #fffbf8; --ink: #192241; --ink-2: #2e3552; --muted: #383e54;
+    --faint: #51576c; --line: #e6ded6; --accent: #435591; --accent-text: #2b3c73; --accent-hi: #6273ab; --accent-soft: #e3e9fb; --danger: #8e1919;
+    --sheet-muted: #4f566a; --sheet-accent: #2b3c73; --hover-edge: #51576c; --btn-hover-bg: #f7f0e9; --btn-hover-edge: #d0c9c2; --btn-press-bg: #f0e7de;
+    --ink-rgb: 25 34 65; --tint: 255 251 248; --accent-rgb: 67 85 145; --panel-rgb: 255 251 248; --veil-rgb: 243 235 228;
+    --sky-1: #b4bce9; --sky-2: #d5c2e8; --sky-3: #f7c4be; --sky-4: #ffe1b3;
 }
 html[data-look="quiet"][data-palette="firstlight"][data-mode="dark"] {
-    --paper: #0d0f1e; --paper-2: #13152b; --card: #191b2b; --ink: #f1e8de; --ink-2: #c4beb8; --muted: #8c8884;
-    --faint: #6d6a66; --line: #282b3e; --accent: #f4c1a5; --accent-text: #f4c1a5; --accent-hi: #f4c1a5; --accent-soft: #332721;
-    --sheet-muted: #a19c97; --sheet-accent: #f4c1a5; --hover-edge: #6d6a66; --btn-hover-bg: #212332; --btn-hover-edge: #383a4d; --btn-press-bg: #27293e;
+    --paper: #0d0f1e; --paper-2: #13152b; --card: #191b2b; --ink: #f1e8de; --ink-2: #e6dee0; --muted: #cfc6cb;
+    --faint: #a79fa4; --line: #282b3e; --accent: #f4c1a5; --accent-text: #ffd1b8; --accent-hi: #f4c1a5; --accent-soft: #332721; --danger: #ffa4a4;
+    --sheet-muted: #a19c97; --sheet-accent: #ffd1b8; --hover-edge: #a79fa4; --btn-hover-bg: #212332; --btn-hover-edge: #383a4d; --btn-press-bg: #27293e;
     --ink-rgb: 241 232 222; --tint: 25 27 43; --accent-rgb: 244 193 165; --panel-rgb: 25 27 43; --veil-rgb: 7 8 22;
-    --wash-1: #20152f; --wash-2: #141932;
+    --sky-1: #161e45; --sky-2: #35275c; --sky-3: #5c2c42; --sky-4: #633e28;
 }
 /* 晨雾（08:30 Morning Haze）：薄雾天光：冷雾画布、石板蓝墨色，雾蓝点睛；深色是石板蓝配奶油色字 */
 html[data-look="quiet"][data-palette="haze"] {
-    --paper: #f3f7fb; --paper-2: #e8eef2; --card: #fafcfe; --ink: #142332; --ink-2: #414d59; --muted: #616a73;
-    --faint: #818990; --line: #dce0e4; --accent: #6289af; --accent-text: #476d91; --accent-hi: #86a7c9; --accent-soft: #dfebf8;
-    --sheet-muted: #4e5861; --sheet-accent: #476d91; --hover-edge: #818990; --btn-hover-bg: #eef2f4; --btn-hover-edge: #c7cbce; --btn-press-bg: #e5e9ed;
-    --ink-rgb: 20 35 50; --tint: 250 252 254; --accent-rgb: 98 137 175; --panel-rgb: 250 252 254; --veil-rgb: 233 237 241;
-    --wash-1: #e6f0fa; --wash-2: #f4f5f6;
+    --paper: #f3f7fb; --paper-2: #e8eef2; --card: #fafcfe; --ink: #142332; --ink-2: #2d3a47; --muted: #36404a;
+    --faint: #4f5963; --line: #dce0e4; --accent: #3f6992; --accent-text: #264666; --accent-hi: #5e86ad; --accent-soft: #dfebf8; --danger: #8e1919;
+    --sheet-muted: #4e5861; --sheet-accent: #264666; --hover-edge: #4f5963; --btn-hover-bg: #eef2f4; --btn-hover-edge: #c7cbce; --btn-press-bg: #e5e9ed;
+    --ink-rgb: 20 35 50; --tint: 250 252 254; --accent-rgb: 63 105 146; --panel-rgb: 250 252 254; --veil-rgb: 233 237 241;
+    --sky-1: #a4cdf1; --sky-2: #c6dff6; --sky-3: #e7eff5; --sky-4: #f8ebd4;
 }
 html[data-look="quiet"][data-palette="haze"][data-mode="dark"] {
-    --paper: #091119; --paper-2: #0d1923; --card: #151d25; --ink: #efe9de; --ink-2: #c3bfb7; --muted: #8c8984;
-    --faint: #6c6a66; --line: #242e37; --accent: #8fb8e0; --accent-text: #8fb8e0; --accent-hi: #8fb8e0; --accent-soft: #222b35;
-    --sheet-muted: #a09c97; --sheet-accent: #8fb8e0; --hover-edge: #6c6a66; --btn-hover-bg: #1e252d; --btn-hover-edge: #343d46; --btn-press-bg: #222d37;
-    --ink-rgb: 239 233 222; --tint: 21 29 37; --accent-rgb: 143 184 224; --panel-rgb: 21 29 37; --veil-rgb: 4 10 17;
-    --wash-1: #0f1d28; --wash-2: #091d2e;
+    --paper: #091119; --paper-2: #0d1923; --card: #151d25; --ink: #efe9de; --ink-2: #dce2e6; --muted: #c5cbd1;
+    --faint: #9ca3aa; --line: #242e37; --accent: #9ec4e8; --accent-text: #aed0f2; --accent-hi: #9ec4e8; --accent-soft: #222b35; --danger: #ff9e9e;
+    --sheet-muted: #a09c97; --sheet-accent: #aed0f2; --hover-edge: #9ca3aa; --btn-hover-bg: #1e252d; --btn-hover-edge: #343d46; --btn-press-bg: #222d37;
+    --ink-rgb: 239 233 222; --tint: 21 29 37; --accent-rgb: 158 196 232; --panel-rgb: 21 29 37; --veil-rgb: 4 10 17;
+    --sky-1: #10243b; --sky-2: #1e3d59; --sky-3: #2c4454; --sky-4: #3d3a2f;
 }
 /* 夕焰（18:22 Sunset Fire）：晚霞烧起来：杏色画布、深紫墨色，梅子紫点睛；深色是茄紫夜、杏色字、浅梅子点睛。红橙不用，留给删除 */
 html[data-look="quiet"][data-palette="sunset"] {
-    --paper: #fdf5ee; --paper-2: #f5ebe1; --card: #fffbf8; --ink: #2a1e44; --ink-2: #4e4664; --muted: #6a657b;
-    --faint: #898597; --line: #e6ded6; --accent: #7c3367; --accent-text: #7c3367; --accent-hi: #965581; --accent-soft: #f6e3ef;
-    --sheet-muted: #58536a; --sheet-accent: #7c3367; --hover-edge: #898597; --btn-hover-bg: #f7f0e9; --btn-hover-edge: #d0c9c2; --btn-press-bg: #f0e7de;
+    --paper: #fdf5ee; --paper-2: #f5ebe1; --card: #fffbf8; --ink: #2a1e44; --ink-2: #372e4d; --muted: #3e384e;
+    --faint: #565066; --line: #e6ded6; --accent: #7c3367; --accent-text: #551a45; --accent-hi: #965581; --accent-soft: #f6e3ef; --danger: #8c1717;
+    --sheet-muted: #58536a; --sheet-accent: #551a45; --hover-edge: #565066; --btn-hover-bg: #f7f0e9; --btn-hover-edge: #d0c9c2; --btn-press-bg: #f0e7de;
     --ink-rgb: 42 30 68; --tint: 255 251 248; --accent-rgb: 124 51 103; --panel-rgb: 255 251 248; --veil-rgb: 243 235 228;
-    --wash-1: #fdebda; --wash-2: #faecdd;
+    --sky-1: #ccb0e0; --sky-2: #ebb2c9; --sky-3: #fcbaa5; --sky-4: #ffd796;
 }
 html[data-look="quiet"][data-palette="sunset"][data-mode="dark"] {
-    --paper: #120d1e; --paper-2: #1a122b; --card: #1e192a; --ink: #f3e7dc; --ink-2: #c6beb6; --muted: #8d8883;
-    --faint: #6e6a66; --line: #2e293e; --accent: #eb98cf; --accent-text: #eb98cf; --accent-hi: #eb98cf; --accent-soft: #36232f;
-    --sheet-muted: #a29c96; --sheet-accent: #eb98cf; --hover-edge: #6e6a66; --btn-hover-bg: #262132; --btn-hover-edge: #3d384c; --btn-press-bg: #2d273e;
-    --ink-rgb: 243 231 220; --tint: 30 25 42; --accent-rgb: 235 152 207; --panel-rgb: 30 25 42; --veil-rgb: 11 6 22;
-    --wash-1: #291224; --wash-2: #1d1331;
+    --paper: #120d1e; --paper-2: #1a122b; --card: #1e192a; --ink: #f3e7dc; --ink-2: #ede2da; --muted: #d9ccc4;
+    --faint: #b3a59c; --line: #2e293e; --accent: #f0a3d6; --accent-text: #f7b2df; --accent-hi: #f0a3d6; --accent-soft: #36232f; --danger: #ffadad;
+    --sheet-muted: #a29c96; --sheet-accent: #f7b2df; --hover-edge: #b3a59c; --btn-hover-bg: #262132; --btn-hover-edge: #3d384c; --btn-press-bg: #2d273e;
+    --ink-rgb: 243 231 220; --tint: 30 25 42; --accent-rgb: 240 163 214; --panel-rgb: 30 25 42; --veil-rgb: 11 6 22;
+    --sky-1: #1b1038; --sky-2: #4c1a42; --sky-3: #75282c; --sky-4: #6f3f1c;
 }
 /* 暮紫（18:48 Dusk Violet）：天色转暗：藕紫画布、深靛墨色，兰花紫点睛；深色是靛紫夜配浅兰花紫 */
 html[data-look="quiet"][data-palette="dusk"] {
-    --paper: #faf5fa; --paper-2: #f2eaf2; --card: #fefbfe; --ink: #151c3e; --ink-2: #434a65; --muted: #62687c;
-    --faint: #828798; --line: #e4dde4; --accent: #8c4f8e; --accent-text: #8c4f8e; --accent-hi: #a671a8; --accent-soft: #f3e4f3;
-    --sheet-muted: #4f566b; --sheet-accent: #8c4f8e; --hover-edge: #828798; --btn-hover-bg: #f4eff4; --btn-hover-edge: #cec8ce; --btn-press-bg: #ede6ed;
-    --ink-rgb: 21 28 62; --tint: 254 251 254; --accent-rgb: 140 79 142; --panel-rgb: 254 251 254; --veil-rgb: 240 235 240;
-    --wash-1: #fee8e9; --wash-2: #ffe8ea;
+    --paper: #faf5fa; --paper-2: #f2eaf2; --card: #fefbfe; --ink: #151c3e; --ink-2: #2e3450; --muted: #393e53;
+    --faint: #52576b; --line: #e4dde4; --accent: #814483; --accent-text: #59285c; --accent-hi: #9d639f; --accent-soft: #f3e4f3; --danger: #8c1717;
+    --sheet-muted: #4f566b; --sheet-accent: #59285c; --hover-edge: #52576b; --btn-hover-bg: #f4eff4; --btn-hover-edge: #cec8ce; --btn-press-bg: #ede6ed;
+    --ink-rgb: 21 28 62; --tint: 254 251 254; --accent-rgb: 129 68 131; --panel-rgb: 254 251 254; --veil-rgb: 240 235 240;
+    --sky-1: #b3b7e4; --sky-2: #cfbce7; --sky-3: #e6bce5; --sky-4: #f6c3ca;
 }
 html[data-look="quiet"][data-palette="dusk"][data-mode="dark"] {
-    --paper: #0f0e1f; --paper-2: #16142c; --card: #1b1a2b; --ink: #eee7ee; --ink-2: #c2bdc2; --muted: #8b888b;
-    --faint: #6c696c; --line: #2a2a3f; --accent: #cf98d0; --accent-text: #cf98d0; --accent-hi: #cf98d0; --accent-soft: #322532;
-    --sheet-muted: #9f9b9f; --sheet-accent: #cf98d0; --hover-edge: #6c696c; --btn-hover-bg: #232233; --btn-hover-edge: #3a394e; --btn-press-bg: #29283f;
-    --ink-rgb: 238 231 238; --tint: 27 26 43; --accent-rgb: 207 152 208; --panel-rgb: 27 26 43; --veil-rgb: 8 7 23;
-    --wash-1: #1b1633; --wash-2: #11142c;
+    --paper: #0f0e1f; --paper-2: #16142c; --card: #1b1a2b; --ink: #eee7ee; --ink-2: #e8dfe9; --muted: #d2c8d8;
+    --faint: #aba0b2; --line: #2a2a3f; --accent: #d8a5d9; --accent-text: #e3b2e4; --accent-hi: #d8a5d9; --accent-soft: #322532; --danger: #ffa4a4;
+    --sheet-muted: #9f9b9f; --sheet-accent: #e3b2e4; --hover-edge: #aba0b2; --btn-hover-bg: #232233; --btn-hover-edge: #3a394e; --btn-press-bg: #29283f;
+    --ink-rgb: 238 231 238; --tint: 27 26 43; --accent-rgb: 216 165 217; --panel-rgb: 27 26 43; --veil-rgb: 8 7 23;
+    --sky-1: #0d1336; --sky-2: #2b1d59; --sky-3: #542a63; --sky-4: #6b3143;
 }
 
 /* ===================== 排版：画集编排（细衬线标题 + 几何无衬线 + 等宽数字） ===================== */
@@ -279,9 +279,24 @@ html[data-look="quiet"][data-type="editorial"] {
 
 /* ===================== 骨架 ===================== */
 html[data-look="quiet"] body { background: var(--paper); }
-/* 天色晕染：只铺页面顶部 620px，跟着页面滚走；浅色不比 --paper-2 暗、深色不比 --card 亮，晕染上的字不比卡片上的难读 */
-html[data-look="quiet"]:is([data-palette="bluehour"], [data-palette="firstlight"], [data-palette="haze"], [data-palette="sunset"], [data-palette="dusk"]) body {
-    background: var(--paper) linear-gradient(180deg, var(--wash-1) 0, var(--wash-2) 300px, var(--paper) 620px) no-repeat 0 0 / 100% 620px;
+/* 天色天幕：视口固定的四段垂直天空渐变（天顶 → 中空 → 云霞 → 地平线余晖），经典三套保持纯色；卡片与输入框提透浮在天幕上 */
+html[data-look="quiet"]:is([data-palette="bluehour"], [data-palette="firstlight"], [data-palette="haze"], [data-palette="sunset"], [data-palette="dusk"]) {
+    --well: rgb(var(--tint) / .48);
+    --well-hover: rgb(var(--tint) / .64);
+    --well-edge: inset 0 0 0 1px rgb(var(--ink-rgb) / .10);
+}
+html[data-look="quiet"][data-mode="dark"]:is([data-palette="bluehour"], [data-palette="firstlight"], [data-palette="haze"], [data-palette="sunset"], [data-palette="dusk"]) {
+    --well: rgb(var(--tint) / .44);
+    --well-hover: rgb(var(--tint) / .58);
+    --well-edge: inset 0 0 0 1px rgb(var(--ink-rgb) / .13);
+}
+html[data-look="quiet"]:is([data-palette="bluehour"], [data-palette="firstlight"], [data-palette="haze"], [data-palette="sunset"], [data-palette="dusk"]) body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(180deg, var(--sky-1) 0%, var(--sky-2) 34%, var(--sky-3) 70%, var(--sky-4) 100%);
 }
 /* ===================== 排版（V5） ===================== */
 /* 等宽数字只给“会变的数”：计数、页码、时间、尺寸。正文和标题里的数字用比例字形，字距才匀 */

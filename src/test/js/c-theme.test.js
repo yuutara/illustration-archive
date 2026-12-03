@@ -373,15 +373,19 @@ test("in every palette and mode, small text and links stay readable on the canva
     }
 });
 
-test("only the sky palettes wash the top of the canvas, and text on that wash stays as readable as on cards", () => {
+test("only the sky palettes paint the fixed 4-stop vertical sky, and text stays readable across every stop", () => {
     const base = { light: tokensOf(blockOf('html[data-look="quiet"]')), dark: tokensOf(blockOf('html[data-look="quiet"][data-mode="dark"]')) };
+    const stops = ["--sky-1", "--sky-2", "--sky-3", "--sky-4"];
     for (const [name, selector] of Object.entries(PALETTE_BLOCKS)) {
         const t = tokensOf(blockOf(selector));
         const sky = SKY_PALETTES.includes(name.split(" ")[0]);
-        assert.equal("--wash-1" in t && "--wash-2" in t, sky, `${name} ${sky ? "has" : "has no"} wash`);
-        if (!sky) continue;
-        const danger = base[name.endsWith("dark") ? "dark" : "light"]["--danger"];
-        for (const back of ["--wash-1", "--wash-2"]) {
+        assert.equal(stops.every((s) => s in t), sky, `${name} ${sky ? "has" : "has no"} 4 sky stops`);
+        if (!sky) {
+            for (const s of stops) assert.equal(s in t, false, `${name} must not define ${s}`);
+            continue;
+        }
+        const danger = t["--danger"] || base[name.endsWith("dark") ? "dark" : "light"]["--danger"];
+        for (const back of stops) {
             for (const [text, min] of [["--ink", 7], ["--ink-2", 4.5], ["--muted", 4.5], ["--accent-text", 4.5], ["--faint", 3], ["--accent", 3]]) {
                 const ratio = contrast(rgbOf(t[text]), rgbOf(t[back]));
                 assert.ok(ratio >= min, `${name}: ${text} on ${back} = ${ratio.toFixed(2)}`);
@@ -390,11 +394,14 @@ test("only the sky palettes wash the top of the canvas, and text on that wash st
             assert.ok(ratio >= 4.5, `${name}: --danger on ${back} = ${ratio.toFixed(2)}`);
         }
     }
-    const rule = quiet.match(/html\[data-look="quiet"\]:is\(([^)]*)\) body \{\s*background: ([^;]+);/);
-    assert.ok(rule, "one wash rule on the body");
-    assert.deepEqual([...rule[1].matchAll(/data-palette="([a-z]+)"/g)].map((m) => m[1]), SKY_PALETTES, "the wash rule lists exactly the sky palettes");
-    assert.equal(rule[2], "var(--paper) linear-gradient(180deg, var(--wash-1) 0, var(--wash-2) 300px, var(--paper) 620px) no-repeat 0 0 / 100% 620px",
-        "fades back to the canvas within 620px and never tiles on short pages");
+    const rule = quiet.match(/html\[data-look="quiet"\]:is\(([^)]*)\) body::before \{\s*([^}]+)\s*\}/);
+    assert.ok(rule, "one fixed sky layer rule on body::before");
+    assert.deepEqual([...rule[1].matchAll(/data-palette="([a-z]+)"/g)].map((m) => m[1]), SKY_PALETTES, "the sky rule lists exactly the sky palettes");
+    assert.match(rule[2], /position:\s*fixed;/);
+    assert.match(rule[2], /inset:\s*0;/);
+    assert.match(rule[2], /z-index:\s*-1;/);
+    assert.match(rule[2], /pointer-events:\s*none;/);
+    assert.match(rule[2], /background:\s*linear-gradient\(180deg,\s*var\(--sky-1\) 0%,\s*var\(--sky-2\) 34%,\s*var\(--sky-3\) 70%,\s*var\(--sky-4\) 100%\);/);
     assert.match(quiet, /html\[data-look="quiet"\] body \{ background: var\(--paper\); \}/, "the classic palettes stay a flat canvas");
 });
 
