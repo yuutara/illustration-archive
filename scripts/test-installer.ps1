@@ -1,4 +1,4 @@
-# Runs the real installer script over a tiny fake app in a throwaway folder: install, upgrade, refusals, the WebView2
+﻿# Runs the real installer script over a tiny fake app in a throwaway folder: install, upgrade, refusals, the WebView2
 # branches and uninstall, all silent, so these paths can be repeated without a desktop. It never starts the real app.
 # Its AppId, app name and WebView2 key are its own, and it removes them at the end, so a real install is not involved.
 # This does not replace Tier C: the fake bootstrapper proves the branches, not that Microsoft's installer works.
@@ -16,6 +16,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $testGuid ='8B4CDF78-5740-40A5-9EAA-39696BFBDA16'
 $appName = 'IA Installer Test'
+$legacyAppName = 'IA Installer Test Legacy'
 $runtimeSubKey = 'Software\IllustrationArchiveInstallerTest\WebView2'
 $runtimeKey = "HKCU:\$runtimeSubKey"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$testGuid}_is1"
@@ -99,24 +100,24 @@ function Write-Manifest([string]$Image, [string]$Target, [string]$WrongDigestFor
     [IO.File]::WriteAllLines($Target, [string[]]$lines, [Text.UTF8Encoding]::new($false))
 }
 
-function New-Setup([string]$Version, [string]$Label, [string]$WrongDigestFor = '', [string]$ProcessClass = 'Win32_Process') {
+function New-Setup([string]$Version, [string]$Label, [string]$WrongDigestFor = '', [string]$ProcessClass = 'Win32_Process', [string]$DisplayName = $appName, [string]$LegacyName = $legacyAppName) {
     $stage = Join-Path $work "stage-$Label"
     New-Item -ItemType Directory $stage | Out-Null
     Copy-Item -LiteralPath $fakeBootstrapper (Join-Path $stage 'MicrosoftEdgeWebview2Setup.exe')
     $image = Join-Path $work "image-$Version"
     Write-Manifest $image (Join-Path $stage 'install-manifest.txt') $WrongDigestFor
     $output = & $Compiler '/Qp' "/DAppVersion=$Version" "/DImageDir=$image" "/DStageDir=$stage" `
-        "/DLibraryParent=$work\synthetic-local-appdata" "/DAppGuid=$testGuid" "/DAppDisplayName=$appName" "/DWebView2Key=$runtimeSubKey" "/DProcessClass=$ProcessClass" `
+        "/DLibraryParent=$work\synthetic-local-appdata" "/DAppGuid=$testGuid" "/DAppDisplayName=$DisplayName" "/DLegacyDisplayName=$LegacyName" "/DWebView2Key=$runtimeSubKey" "/DProcessClass=$ProcessClass" `
         "/O$work" "/Fsetup-$Label" $iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed for ${Label}:`n$($output -join "`n")" }
     Join-Path $work "setup-$Label.exe"
 }
 
-function Invoke-Setup([string]$Setup, [string]$Dir) {
+function Invoke-Setup([string]$Setup, [string]$Dir, [string[]]$ExtraArgs = @()) {
     $script:runs++
     $log = Join-Path $logs ('{0:000}-{1}.log' -f $script:runs, (Split-Path -LeafBase $Setup))
-    (Start-Process -FilePath $Setup -Wait -PassThru -ArgumentList @(
-        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$Dir`"", "/LOG=`"$log`"")).ExitCode
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$Dir`"", "/LOG=`"$log`"") + $ExtraArgs
+    (Start-Process -FilePath $Setup -Wait -PassThru -ArgumentList $arguments).ExitCode
 }
 
 function Invoke-Uninstall([string]$Dir) {
@@ -382,6 +383,22 @@ function Test-InstallerRuns {
 
     Report 'second uninstall' ((Invoke-Uninstall $dir) -eq 0)
     Report 'reinstall after uninstall is possible' (Wait-Removed (& $installed 'unins000.exe'))
+
+    $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk"
+    $legacyStartShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$legacyAppName.lnk"
+    $legacyDesktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$legacyAppName.lnk"
+    $v19Legacy = New-Setup '1.9' '1.9-legacy' -DisplayName $legacyAppName -LegacyName 'IA Installer Test Unused'
+    Report 'legacy display-name install' ((Invoke-Setup $v19Legacy $dir @('/TASKS="desktopicon"')) -eq 0)
+    Report 'legacy start menu shortcut exists before upgrade' (Test-Path -LiteralPath $legacyStartShortcut)
+    Report 'legacy desktop shortcut exists before upgrade' (Test-Path -LiteralPath $legacyDesktopShortcut)
+    Report 'upgrade from legacy display name' ((Invoke-Setup $v110 $dir @('/TASKS="desktopicon"')) -eq 0)
+    Report 'legacy start menu shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyStartShortcut))
+    Report 'legacy desktop shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyDesktopShortcut))
+    Report 'new start menu shortcut exists after upgrade' (Test-Path -LiteralPath $shortcut)
+    Report 'new desktop shortcut exists after upgrade' (Test-Path -LiteralPath $desktopShortcut)
+    Report 'uninstall after renamed upgrade' ((Invoke-Uninstall $dir) -eq 0)
+    Report 'new start menu shortcut is gone' (Wait-Removed $shortcut)
+    Report 'new desktop shortcut is gone' (Wait-Removed $desktopShortcut)
 }
 
 $fakeBootstrapper = Join-Path $work 'fake-bootstrapper.exe'
@@ -420,6 +437,14 @@ if (-not $Compiler) {
         }
         Remove-Item -LiteralPath $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath 'HKCU:\Software\IllustrationArchiveInstallerTest' -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($extraShortcut in @(
+            (Join-Path ([Environment]::GetFolderPath('Programs')) "$appName.lnk"),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk"),
+            (Join-Path ([Environment]::GetFolderPath('Programs')) "$legacyAppName.lnk"),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) "$legacyAppName.lnk")
+        )) {
+            Remove-Item -LiteralPath $extraShortcut -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

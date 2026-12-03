@@ -265,15 +265,15 @@ public final class LegacyMigration {
 				applied.add(MigrationVersion.fromVersion(versions.getString(1)));
 			}
 		} catch (SQLException | RuntimeException unreadable) {
-			throw new MaintenanceException("这个数据库读不到插画档案的升级记录，不像是插画档案的图库，没有导入。", unreadable);
+			throw new MaintenanceException("这个数据库读不到 Amairo 的升级记录，不像是 Amairo 的图库，没有导入。", unreadable);
 		}
 		if (applied.isEmpty()) {
-			throw new MaintenanceException("这个数据库还没有插画档案的表，没有导入。");
+			throw new MaintenanceException("这个数据库还没有 Amairo 的表，没有导入。");
 		}
 		MigrationVersion latest = applied.last();
 		MigrationVersion newest = known.get(known.size() - 1);
 		if (latest.compareTo(newest) > 0) {
-			throw new MaintenanceException("旧版图库来自更新版本的插画档案（数据库版本 V" + latest.getVersion()
+			throw new MaintenanceException("旧版图库来自更新版本的 Amairo（数据库版本 V" + latest.getVersion()
 					+ "），请先升级本应用再导入。");
 		}
 		Set<MigrationVersion> expected = known.stream().filter(version -> version.compareTo(latest) <= 0)

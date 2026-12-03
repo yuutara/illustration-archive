@@ -230,12 +230,12 @@ public class XAuthorizationService {
 				Map<String, String> query = query(exchange.getRequestURI().getRawQuery());
 				if (!"GET".equals(exchange.getRequestMethod()) || !sameState(current.state(), query.get("state"))) {
 					// A stray or forged request must not end the login the user is in the middle of.
-					respond(exchange, 400, "无法识别这次授权", "请回到插画档案重新开始。");
+					respond(exchange, 400, "无法识别这次授权", "请回到 Amairo 重新开始。");
 					return;
 				}
 				claimed = claim(current);
 				if (!claimed) {
-					respond(exchange, 409, "这次授权已经处理过", "请回到插画档案查看结果。");
+					respond(exchange, 409, "这次授权已经处理过", "请回到 Amairo 查看结果。");
 					return;
 				}
 				finishLogin(current, query, exchange);
@@ -249,7 +249,7 @@ public class XAuthorizationService {
 		String code = query.get("code");
 		if (code == null || code.isBlank()) {
 			finish(current, "access_denied".equals(query.get("error")) ? "DENIED" : "REJECTED");
-			respond(exchange, 200, "没有完成授权", "没有连接 X 账号。可以关闭这个页面，回到插画档案。");
+			respond(exchange, 200, "没有完成授权", "没有连接 X 账号。可以关闭这个页面，回到 Amairo。");
 			return;
 		}
 		XTokenCredentialStore.Credentials issued;
@@ -258,21 +258,21 @@ public class XAuthorizationService {
 		} catch (XApiException rejected) {
 			log.warn("X authorization code exchange failed. upstreamStatus={}", rejected.upstreamStatus());
 			finish(current, rejected.upstreamStatus() == null ? "NETWORK" : "EXCHANGE_FAILED");
-			respond(exchange, 200, "没有完成授权", "X 没有接受这次授权，请回到插画档案查看原因。");
+			respond(exchange, 200, "没有完成授权", "X 没有接受这次授权，请回到 Amairo 查看原因。");
 			return;
 		}
 		try {
 			if (install(current, issued)) {
-				respond(exchange, 200, "授权已完成", "还没有读取任何 X 数据。可以关闭这个页面，回到插画档案的 X 收藏，点“同步”时才会读取并确认账号。");
+				respond(exchange, 200, "授权已完成", "还没有读取任何 X 数据。可以关闭这个页面，回到 Amairo 的 X 收藏，点“同步”时才会读取并确认账号。");
 				return;
 			}
 			revokeUnused(issued);
-			respond(exchange, 409, "这次授权已取消", "没有保存这次授权。可以关闭这个页面，回到插画档案。");
+			respond(exchange, 409, "这次授权已取消", "没有保存这次授权。可以关闭这个页面，回到 Amairo。");
 		} catch (XApiException unsaved) {
 			log.warn("The tokens of a finished X login could not be saved.");
 			finish(current, "SAVE_FAILED");
 			revokeUnused(issued);
-			respond(exchange, 200, "没有完成授权", "本机没能保存这次授权，请回到插画档案查看原因。");
+			respond(exchange, 200, "没有完成授权", "本机没能保存这次授权，请回到 Amairo 查看原因。");
 		}
 	}
 

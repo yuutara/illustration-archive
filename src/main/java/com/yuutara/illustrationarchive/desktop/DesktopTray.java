@@ -36,7 +36,7 @@ final class DesktopTray {
 		item.setImage(new Image(display, (ImageDataProvider) zoom -> icon));
 
 		Menu menu = new Menu(shell, SWT.POP_UP);
-		MenuItem open = menuItem(menu, "打开" + title, show);
+		MenuItem open = menuItem(menu, "打开 " + title, show);
 		new MenuItem(menu, SWT.SEPARATOR);
 		menuItem(menu, "退出", quit);
 		menu.setDefaultItem(open);

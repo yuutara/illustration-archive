@@ -154,7 +154,7 @@ try {
         --name IllustrationArchive `
         --app-version $AppVersion `
         --vendor yuutara `
-        --description 'Illustration Archive' `
+        --description 'Amairo' `
         --icon packaging\icon\app.ico `
         --runtime-image $runtime `
         --input $inputDir `

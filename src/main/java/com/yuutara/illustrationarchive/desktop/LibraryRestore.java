@@ -163,7 +163,7 @@ final class LibraryRestore {
 					throw mismatch("备份里的数据库有一次没有完成的升级");
 				}
 				if (state.isApplied() && !state.isResolved()) {
-					throw new MaintenanceException("这个备份来自更新版本的插画档案（数据库版本 V" + info.getVersion()
+					throw new MaintenanceException("这个备份来自更新版本的 Amairo（数据库版本 V" + info.getVersion()
 							+ "），请先升级本应用再恢复。");
 				}
 			}

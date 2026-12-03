@@ -10,7 +10,7 @@
 
     const MARKUP = `
         <section class="sheet sheet-small" role="dialog" aria-modal="true" aria-labelledby="close-title">
-            <h2 id="close-title">关闭插画档案</h2>
+            <h2 id="close-title">关闭 Amairo</h2>
             <div class="close-options">
                 <button class="close-option" id="close-tray" type="button">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v9m0 0-4-4m4 4 4-4M5 19h14"/></svg>

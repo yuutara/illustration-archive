@@ -46,7 +46,7 @@ import java.util.stream.IntStream;
  */
 final class DesktopWindow {
 
-	private static final String TITLE = "插画档案";
+	private static final String TITLE = "Amairo";
 	private static final String DATA_DIR_PROPERTY = "org.eclipse.swt.browser.EdgeDataDir";
 	private static final String BROWSER_ARGS_PROPERTY = "org.eclipse.swt.browser.EdgeArgs";
 	static final int[] ICON_SIZES = {16, 20, 24, 30, 32, 36, 40, 48, 64, 256};
@@ -212,7 +212,7 @@ final class DesktopWindow {
 	private void askNatively() {
 		MessageBox box = new MessageBox(shell, SWT.ICON_QUESTION | SWT.YES | SWT.NO | SWT.CANCEL);
 		box.setText(TITLE);
-		box.setMessage("要让" + TITLE + "留在系统托盘吗？\n\n是：最小化到托盘，继续在后台运行\n否：退出应用");
+		box.setMessage("要让 " + TITLE + " 留在系统托盘吗？\n\n是：最小化到托盘，继续在后台运行\n否：退出应用");
 		switch (box.open()) {
 			case SWT.YES -> toTray();
 			case SWT.NO -> quit.run();

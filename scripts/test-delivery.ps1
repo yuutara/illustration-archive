@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 # Runs the real delivery scripts over fake inputs in a throwaway folder: the checks that refuse a bad package, the
 # checksums, and the third-party notice. No Java build, so it takes seconds. A real build is build-release.ps1.
 param(
@@ -89,7 +89,7 @@ function New-List([string]$Name, [string]$Text) {
 $version = '9.8.7'
 $setup = New-FakeSetup (Join-Path $work 'setup-good') $version $version
 $guide = Join-Path $work 'guide.txt'
-Set-Content -LiteralPath $guide -Encoding utf8BOM -Value "插画档案 $version 使用说明", '', '默认在 %LOCALAPPDATA%\IllustrationArchive。', 'https://example.com/a/b'
+Set-Content -LiteralPath $guide -Encoding utf8BOM -Value "Amairo $version 使用说明", '', '默认在 %LOCALAPPDATA%\IllustrationArchive。', 'https://example.com/a/b'
 $notice = Join-Path $work 'notice.txt'
 Set-Content -LiteralPath $notice -Encoding utf8BOM -Value '第三方许可', 'com.example:name:1.0  http://example.com/'
 
@@ -169,7 +169,7 @@ Expect-NoPackage 'an installer with a non-numeric product version is refused' 'V
 Report 'the same version in another form is accepted' $(
     $short = New-FakeSetup (Join-Path $work 'setup-short') '9.8' '9.8.0.0'
     $shortGuide = Join-Path $work 'guide-short.txt'
-    Set-Content -LiteralPath $shortGuide -Encoding utf8BOM -Value '插画档案 9.8 使用说明'
+    Set-Content -LiteralPath $shortGuide -Encoding utf8BOM -Value 'Amairo 9.8 使用说明'
     try { Invoke-Assemble (Join-Path $work 'out-short') -Ver '9.8' -SetupFile $short -GuideFile $shortGuide 6>$null; $true } catch { $false })
 
 function New-Text([string]$Name, [string[]]$Lines) {
@@ -178,8 +178,8 @@ function New-Text([string]$Name, [string[]]$Lines) {
     $path
 }
 
-$firstLine = "插画档案 $version 使用说明"
-Expect-NoPackage "a guide for another version is refused" "first line" @{ GuideFile = (New-Text 'guide-old.txt' '插画档案 0.0.1 使用说明') }
+$firstLine = "Amairo $version 使用说明"
+Expect-NoPackage "a guide for another version is refused" "first line" @{ GuideFile = (New-Text 'guide-old.txt' 'Amairo 0.0.1 使用说明') }
 Expect-NoPackage 'a guide with a drive path is refused' 'local path' @{ GuideFile = (New-Text 'guide-path.txt' $firstLine, '数据在 D:\Temp\library') }
 Expect-NoPackage 'a guide with a forward-slash drive path is refused' 'local path' @{ GuideFile = (New-Text 'guide-slash.txt' $firstLine, 'c:/work/x') }
 Expect-NoPackage 'a guide with a user folder is refused' 'local path' @{ GuideFile = (New-Text 'guide-user.txt' $firstLine, '\\server\Users\someone') }
@@ -193,7 +193,7 @@ $guideText = [Text.Encoding]::UTF8.GetString($guideBytes)
 Report 'the guide starts with a byte order mark' ($guideBytes[0] -eq 0xEF -and $guideBytes[1] -eq 0xBB -and $guideBytes[2] -eq 0xBF)
 Report 'the guide uses Windows line ends' (($guideText -split "`r`n").Count -gt 10 -and $guideText -notmatch "[^`r]`n")
 $guideTitle = Get-Content -LiteralPath $realGuide -Encoding utf8 -TotalCount 1
-Report 'the guide has one version, in its first line' ($guideTitle -match '^插画档案 \d+(\.\d+){1,3} 使用说明$' -and -not ($guideText -split "`r`n" | Select-Object -Skip 1 | Where-Object { $_ -match '\d+\.\d+\.\d+' }))
+Report 'the guide has one version, in its first line' ($guideTitle -match '^Amairo \d+(\.\d+){1,3} 使用说明$' -and -not ($guideText -split "`r`n" | Select-Object -Skip 1 | Where-Object { $_ -match '\d+\.\d+\.\d+' }))
 Report 'the guide contains the SmartScreen notice Microsoft requires' ($guideText.Contains('Microsoft Defender SmartScreen') -and $guideText.Contains('privacy-whitepaper#smartscreen'))
 $pathHits = Select-String -LiteralPath $realGuide -Pattern '(?<![A-Za-z])[A-Za-z]:[\\/](?![\\/])' -Encoding utf8
 Report 'the guide has no drive path' (-not $pathHits) ($pathHits.Line -join ' ')

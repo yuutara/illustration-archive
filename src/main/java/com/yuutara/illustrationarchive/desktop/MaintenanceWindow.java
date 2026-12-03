@@ -46,7 +46,7 @@ final class MaintenanceWindow {
 	MaintenanceWindow(Display display, Shell parent) {
 		shell = parent == null ? new Shell(display, SWT.DIALOG_TRIM)
 				: new Shell(parent, SWT.DIALOG_TRIM | SWT.APPLICATION_MODAL);
-		shell.setText("插画档案");
+		shell.setText("Amairo");
 		Image[] icons = IntStream.of(ICON_SIZES).mapToObj(size -> new Image(display, DesktopWindow.iconData(size)))
 				.toArray(Image[]::new);
 		shell.setImages(icons);

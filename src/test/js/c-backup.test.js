@@ -32,7 +32,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((reso
 const READY = {
     phase: "READY", id: "20261103-150000-ab12", stage: null, fraction: 1, message: null,
     preview: {
-        fileName: "插画档案备份-20261103.zip", createdAt: "2026-11-03T15:00:00+08:00", appVersion: "0.6.0",
+        fileName: "Amairo-备份-20261103.zip", createdAt: "2026-11-03T15:00:00+08:00", appVersion: "0.6.0",
         schemaBefore: "7", schemaAfter: "8",
         summary: { works: 12, assets: 30, authors: 4, tags: 8, inbox: 20, files: 55, bytes: 3 * 1024 * 1024 }
     }
@@ -119,7 +119,7 @@ test("a check in progress shows its stage and can be cancelled; a checked backup
     assert.equal(app.document.activeElement, app.element("restore-cancel"), "the focus starts on 取消");
     assert.equal(app.element("main").inert, true);
     const facts = app.element("restore-facts").children.map((node) => node.textContent).join("|");
-    assert.match(facts, /插画档案备份-20261103\.zip/);
+    assert.match(facts, /Amairo-备份-20261103\.zip/);
     assert.match(facts, /12 件作品、30 张图片或视频/);
     assert.match(facts, /备份时为 V7，恢复时升级到 V8/);
     assert.match(facts, /3\.0 MB/);
@@ -149,7 +149,7 @@ test("Esc, the backdrop and 取消 all drop the checked backup", async () => {
 });
 
 test("a refused backup is explained once", async () => {
-    const app = await setup({ views: [{ phase: "FAILED", message: "这个备份来自更新版本的插画档案，请先升级本应用再恢复。" }] });
+    const app = await setup({ views: [{ phase: "FAILED", message: "这个备份来自更新版本的 Amairo，请先升级本应用再恢复。" }] });
     assert.match(app.element("backup-error").textContent, /没有恢复：这个备份来自更新版本/);
     assert.equal(app.sent[0][0], "/api/desktop/restore/cancel");
     assert.equal(app.element("restore-choose").disabled, false);

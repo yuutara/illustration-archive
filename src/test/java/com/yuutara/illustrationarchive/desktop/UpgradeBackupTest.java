@@ -60,7 +60,7 @@ class UpgradeBackupTest {
 		assertEquals(before, databaseHash(home), "so does backing it up");
 
 		assertEquals(home.resolve("backups"), backup.getParent());
-		assertTrue(backup.getFileName().toString().startsWith("插画档案备份-升级前-"), backup.toString());
+		assertTrue(backup.getFileName().toString().startsWith("Amairo-备份-升级前-"), backup.toString());
 		LibraryBackup.Manifest manifest = LibraryBackup.read(backup, null, QUIET, "", 0, 1);
 		assertEquals("7", manifest.migrations().get(manifest.migrations().size() - 1).version(), "the backup is of the library before the upgrade");
 		assertEquals(1, manifest.summary().works());
@@ -282,7 +282,7 @@ class UpgradeBackupTest {
 
 	@Test
 	void namesSortByTime() {
-		assertEquals("插画档案备份-升级前-20261106-093005.zip", UpgradeBackup.name(LocalDateTime.of(2026, 11, 6, 9, 30, 5)));
+		assertEquals("Amairo-备份-升级前-20261106-093005.zip", UpgradeBackup.name(LocalDateTime.of(2026, 11, 6, 9, 30, 5)));
 	}
 
 	/** A closed library at schema {@code version}, with one work and its original. */

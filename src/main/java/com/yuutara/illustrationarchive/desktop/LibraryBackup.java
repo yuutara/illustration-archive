@@ -111,7 +111,7 @@ final class LibraryBackup {
 	}
 
 	static String suggestedName() {
-		return "插画档案备份-" + FILE_TIME.format(LocalDateTime.now()) + ".zip";
+		return "Amairo-备份-" + FILE_TIME.format(LocalDateTime.now()) + ".zip";
 	}
 
 	/** @return where the backup will be written: outside the library, under a name nothing has yet */
@@ -413,7 +413,7 @@ final class LibraryBackup {
 			}
 			return manifest;
 		} catch (ZipException | JacksonException | ArithmeticException corrupt) {
-			throw new MaintenanceException("这个文件不是可用的插画档案备份，或已经损坏。", corrupt);
+			throw new MaintenanceException("这个文件不是可用的 Amairo 备份，或已经损坏。", corrupt);
 		} catch (IOException failed) {
 			throw new MaintenanceException("读取备份失败：" + reason(failed), failed);
 		}
@@ -432,7 +432,7 @@ final class LibraryBackup {
 			throw notABackup("清单为空");
 		}
 		if (manifest.format() > FORMAT) {
-			throw new MaintenanceException("这个备份来自更新版本的插画档案，请先升级本应用再恢复。");
+			throw new MaintenanceException("这个备份来自更新版本的 Amairo，请先升级本应用再恢复。");
 		}
 		if (manifest.format() != FORMAT || manifest.h2Version() == null || manifest.migrations() == null
 				|| manifest.summary() == null || manifest.entries() == null || manifest.entries().size() > MAX_ENTRIES) {
@@ -442,7 +442,7 @@ final class LibraryBackup {
 	}
 
 	private static MaintenanceException notABackup(String detail) {
-		return new MaintenanceException("这个文件不是可用的插画档案备份，或已经损坏（" + detail + "）。");
+		return new MaintenanceException("这个文件不是可用的 Amairo 备份，或已经损坏（" + detail + "）。");
 	}
 
 	/**

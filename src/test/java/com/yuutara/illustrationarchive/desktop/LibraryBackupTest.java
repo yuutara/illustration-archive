@@ -445,6 +445,33 @@ class LibraryBackupTest {
 		assertThrows(IllegalArgumentException.class, () -> LibraryRestore.operation(home, "..\\..\\x"));
 	}
 
+	@Test
+	void suggestedNameUsesAmairoPrefix() {
+		assertTrue(LibraryBackup.suggestedName().matches("^Amairo-备份-\\d{8}-\\d{6}\\.zip$"),
+				LibraryBackup.suggestedName());
+	}
+
+	@Test
+	void legacyNamedBackupZipRestoresCleanly() throws Exception {
+		Path legacyManualBackup = outside.resolve("插画档案备份-20261103-150000.zip");
+		Path legacyUpgradeBackup = outside.resolve("插画档案备份-升级前-20261106-093005.zip");
+		LibraryBackup.create(home, legacyManualBackup, "0.7.1", QUIET);
+		LibraryBackup.create(home, legacyUpgradeBackup, "0.7.1", QUIET);
+
+		jdbc(home, null).update("INSERT INTO tag (name) VALUES ('恢复前才有')");
+
+		LibraryRestore.Candidate upgradeCandidate = LibraryRestore.prepare(home, legacyUpgradeBackup, QUIET);
+		assertEquals("插画档案备份-升级前-20261106-093005.zip", upgradeCandidate.fileName());
+
+		LibraryRestore.Candidate manualCandidate = LibraryRestore.prepare(home, legacyManualBackup, QUIET);
+		assertEquals("插画档案备份-20261103-150000.zip", manualCandidate.fileName());
+		LibraryRestore.switchTo(home, manualCandidate.id());
+
+		assertEquals(0, jdbc(home, null).queryForObject(
+				"SELECT COUNT(*) FROM tag WHERE name = '恢复前才有'", Integer.class));
+		assertEquals(1, jdbc(home, null).queryForObject("SELECT COUNT(*) FROM illustration", Integer.class));
+	}
+
 	private static JdbcTemplate jdbc(Path base, String library) {
 		Path data = (library == null ? base : base.resolve(library)).resolve("data");
 		String url = "jdbc:h2:file:" + data.resolve("archive") + DesktopServer.H2_COMPATIBILITY + ";DB_CLOSE_ON_EXIT=FALSE";

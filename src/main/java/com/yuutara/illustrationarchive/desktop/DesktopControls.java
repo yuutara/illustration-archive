@@ -24,7 +24,7 @@ final class DesktopControls {
 
 	DesktopControls(Display display, Path home, Runnable openApp, Runnable quit) {
 		shell = new Shell(display, SWT.DIALOG_TRIM | SWT.MIN);
-		shell.setText("插画档案");
+		shell.setText("Amairo");
 		GridLayout layout = new GridLayout(3, false);
 		layout.marginWidth = 16;
 		layout.marginHeight = 16;

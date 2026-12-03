@@ -65,7 +65,7 @@
 
     function renderInfo(detail) {
         const title = detail.title || '未命名作品';
-        document.title = title + ' · 插画档案';
+        document.title = title + ' · Amairo';
         $('m-title').textContent = title;
 
         const by = $('m-by');

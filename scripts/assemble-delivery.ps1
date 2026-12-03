@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 # Puts a finished installer, the user guide and the third-party notice into one delivery folder and writes its checksums.
 # It builds nothing, so these checks run quickly on their own: see test-delivery.ps1.
 # Output: <OutputDir>\IllustrationArchive-<Version>\, created only when every check passes.
@@ -40,7 +40,7 @@ foreach ($found in @($setupInfo.FileVersion, $setupInfo.ProductVersion)) {
     }
 }
 
-$title = "插画档案 $Version 使用说明"
+$title = "Amairo $Version 使用说明"
 $firstLine = Get-Content -LiteralPath $Guide -Encoding utf8 -TotalCount 1
 if ($firstLine -ne $title) { throw "The guide's first line is '$firstLine', not '$title'." }
 

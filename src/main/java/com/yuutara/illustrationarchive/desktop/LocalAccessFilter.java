@@ -335,6 +335,6 @@ public class LocalAccessFilter extends OncePerRequestFilter {
 		response.setStatus(HttpServletResponse.SC_FORBIDDEN);
 		response.setContentType("text/plain;charset=UTF-8");
 		response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-		response.getWriter().write("本机访问保护：请从 Illustration Archive 控制窗口点击“打开图库”重新进入。");
+		response.getWriter().write("本机访问保护：请从 Amairo 控制窗口点击“打开图库”重新进入。");
 	}
 }

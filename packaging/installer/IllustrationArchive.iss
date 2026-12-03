@@ -12,7 +12,7 @@
   #error Pass /DStageDir. scripts\build-installer.ps1 does this.
 #endif
 
-; scripts\test-installer.ps1 overrides the next four: its runs stay apart from a real install, and it can make the
+; scripts\test-installer.ps1 overrides the next five: its runs stay apart from a real install, and it can make the
 ; process query fail. Never change the real AppGuid: it is how Windows and later installers recognise the installed app.
 #ifndef AppGuid
   #define AppGuid "A4E73DBE-917A-4832-8CE6-0A9F0753A3CF"
@@ -21,7 +21,10 @@
   #define LibraryParent "{localappdata}"
 #endif
 #ifndef AppDisplayName
-  #define AppDisplayName "插画档案"
+  #define AppDisplayName "Amairo"
+#endif
+#ifndef LegacyDisplayName
+  #define LegacyDisplayName "插画档案"
 #endif
 ; The Evergreen Runtime's client ID, from Microsoft's distribution guide.
 #ifndef WebView2Key
@@ -66,19 +69,19 @@ TimeStampsInUTC=yes
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [CustomMessages]
-AppRunning=插画档案正在运行。%n%n请在通知区域（托盘）的图标上右键选择“退出”，窗口和图标都消失后再重试。
-AppStateUnknown=无法确认插画档案是否正在运行，为避免损坏程序文件，已停止操作。%n%n请确认它已退出后重试；仍然失败时，请重新启动电脑后再试。
+AppRunning=Amairo 正在运行。%n%n请在通知区域（托盘）的图标上右键选择“退出”，窗口和图标都消失后再重试。
+AppStateUnknown=无法确认 Amairo 是否正在运行，为避免损坏程序文件，已停止操作。%n%n请确认它已退出后重试；仍然失败时，请重新启动电脑后再试。
 OlderThanInstalled=当前已安装 %1，不能用较低的版本 %2 覆盖。%n%n如需回退，请先卸载当前版本。图库数据不会被删除，但旧版程序可能打不开已升级的图库。
 InstalledVersionUnknown=无法识别已安装的版本（%1）。%n%n请先卸载现有版本，再运行安装程序。图库数据不会被删除。
 DirOverlapsData=不能安装到这个位置，它与图库数据目录重叠：%n%n%1%n%n请选择其他文件夹。
-WebView2Needed=插画档案的窗口需要 Microsoft Edge WebView2 运行环境，这台电脑还没有安装。%n%n接下来会联网从微软下载并安装。是否继续？
-WebView2Declined=没有安装 Microsoft Edge WebView2 运行环境，插画档案的程序文件未作改动。
+WebView2Needed=Amairo 的窗口需要 Microsoft Edge WebView2 运行环境，这台电脑还没有安装。%n%n接下来会联网从微软下载并安装。是否继续？
+WebView2Declined=没有安装 Microsoft Edge WebView2 运行环境，Amairo 的程序文件未作改动。
 WebView2Installing=正在下载并安装 Microsoft Edge WebView2 运行环境…
-WebView2Failed=Microsoft Edge WebView2 运行环境没有装好（代码 %1），插画档案的程序文件未作改动。%n%n这一步需要联网，请检查网络后重试。
-FilesNotReplaced=有 %1 个程序文件没有写入成功，安装没有完成。%n%n第一个是：%2%n%n请确认插画档案已退出，然后重新运行安装程序。图库数据不受影响。
+WebView2Failed=Microsoft Edge WebView2 运行环境没有装好（代码 %1），Amairo 的程序文件未作改动。%n%n这一步需要联网，请检查网络后重试。
+FilesNotReplaced=有 %1 个程序文件没有写入成功，安装没有完成。%n%n第一个是：%2%n%n请确认 Amairo 已退出，然后重新运行安装程序。图库数据不受影响。
 StaleFilesLeft=有 %1 个旧版程序文件没能删除。它们不影响使用，卸载时会一并清理。
 FinishedFailedHeading=安装没有完成
-FinishedFailedText=部分程序文件没有写入成功。请确认插画档案已退出，然后重新运行安装程序。图库数据不受影响。
+FinishedFailedText=部分程序文件没有写入成功。请确认 Amairo 已退出，然后重新运行安装程序。图库数据不受影响。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -95,6 +98,11 @@ Source: "{#StageDir}\install-manifest.txt"; Flags: dontcopy
 ; The ID is the one DesktopLauncher gives its window, so a pinned shortcut and the running app share a taskbar button.
 Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"
 Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"; Tasks: desktopicon
+
+[InstallDelete]
+; Releases before 1.0 created shortcuts under the old display name; remove them on upgrade so only one remains.
+Type: files; Name: "{autoprograms}\{#LegacyDisplayName}.lnk"
+Type: files; Name: "{autodesktop}\{#LegacyDisplayName}.lnk"
 
 [Run]
 Filename: "{app}\IllustrationArchive.exe"; Description: "{cm:LaunchProgram,{#AppDisplayName}}"; Flags: nowait postinstall skipifsilent unchecked; Check: FilesInstalled

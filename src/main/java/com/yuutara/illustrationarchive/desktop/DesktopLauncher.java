@@ -122,7 +122,7 @@ public final class DesktopLauncher {
 			}
 			// With no entry the app is still starting, and its window will appear by itself.
 		} catch (IOException | IllegalArgumentException unavailable) {
-			showMessage(SWT.ICON_INFORMATION, "插画档案已在运行。\n请在任务栏中找到已打开的窗口。");
+			showMessage(SWT.ICON_INFORMATION, "Amairo 已在运行。\n请在任务栏中找到已打开的窗口。");
 		}
 		DesktopSplash.close();
 	}
@@ -343,7 +343,7 @@ public final class DesktopLauncher {
 	private void startFailed(String message) {
 		DesktopSplash.close();
 		startFailure = message;
-		maintenanceWindow().result("插画档案没能打开图库", message + "\n\n详见日志：" + home.resolve("logs").resolve("desktop.log")
+		maintenanceWindow().result("Amairo 没能打开图库", message + "\n\n详见日志：" + home.resolve("logs").resolve("desktop.log")
 				+ "\n\n如果是数据库损坏或丢失，可以从本应用生成的备份恢复整个图库；恢复前的图库会原样保留在数据文件夹里。",
 				List.of(new MaintenanceWindow.Action("从备份恢复…", this::restoreAfterFailedStart),
 						new MaintenanceWindow.Action("退出", this::stop)), 1);
@@ -355,7 +355,7 @@ public final class DesktopLauncher {
 	 */
 	private void stuck(String message) {
 		DesktopSplash.close();
-		maintenanceWindow().result("插画档案不能继续打开图库", message + "\n\n详见日志：" + home.resolve("logs").resolve("desktop.log"),
+		maintenanceWindow().result("Amairo 不能继续打开图库", message + "\n\n详见日志：" + home.resolve("logs").resolve("desktop.log"),
 				List.of(new MaintenanceWindow.Action("退出", this::stop)), 0);
 	}
 
@@ -482,7 +482,7 @@ public final class DesktopLauncher {
 	private Optional<Path> chooseBackup(Shell parent) {
 		FileDialog dialog = new FileDialog(parent, SWT.OPEN);
 		dialog.setText("选择要恢复的备份");
-		dialog.setFilterNames(new String[] {"插画档案备份 (*.zip)"});
+		dialog.setFilterNames(new String[] {"Amairo 备份 (*.zip)"});
 		dialog.setFilterExtensions(new String[] {"*.zip"});
 		dialog.setFilterPath(documents().toString());
 		return Optional.ofNullable(dialog.open()).map(Path::of);
@@ -560,7 +560,7 @@ public final class DesktopLauncher {
 			return onUiThread(() -> {
 				FileDialog dialog = new FileDialog(dialogParent(), SWT.SAVE);
 				dialog.setText("保存备份");
-				dialog.setFilterNames(new String[] {"插画档案备份 (*.zip)"});
+				dialog.setFilterNames(new String[] {"Amairo 备份 (*.zip)"});
 				dialog.setFilterExtensions(new String[] {"*.zip"});
 				dialog.setFilterPath(documents().toString());
 				dialog.setFileName(suggestedName);
@@ -785,7 +785,7 @@ public final class DesktopLauncher {
 	private static void showMessage(int icon, String message) {
 		Display display = Display.getCurrent() == null ? new Display() : Display.getCurrent();
 		MessageBox box = new MessageBox(new Shell(display), icon | SWT.OK);
-		box.setText("插画档案");
+		box.setText("Amairo");
 		box.setMessage(message);
 		box.open();
 	}

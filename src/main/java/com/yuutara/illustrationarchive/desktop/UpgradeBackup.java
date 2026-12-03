@@ -79,7 +79,7 @@ final class UpgradeBackup {
 	}
 
 	static String name(LocalDateTime time) {
-		return "插画档案备份-升级前-" + FILE_TIME.format(time) + ".zip";
+		return "Amairo-备份-升级前-" + FILE_TIME.format(time) + ".zip";
 	}
 
 	/** Result of inspecting the library schema read-only before starting Spring Boot. */
