@@ -140,6 +140,27 @@ public class TrashRepository {
 		return count == null ? 0L : count;
 	}
 
+	public record TrashedStorage(long works, List<String> storageKeys) {}
+
+	public TrashedStorage findTrashedStorage() {
+		var workIds = new java.util.HashSet<Long>();
+		var keys = new java.util.LinkedHashSet<String>();
+		jdbcTemplate.query("""
+				SELECT i.id, a.storage_key
+				FROM illustration i
+				LEFT JOIN asset a ON a.illustration_id = i.id
+				WHERE i.trashed_at IS NOT NULL
+				ORDER BY i.id ASC, a.id ASC
+				""", rs -> {
+			workIds.add(rs.getLong(1));
+			String key = rs.getString(2);
+			if (key != null && !key.isBlank()) {
+				keys.add(key);
+			}
+		});
+		return new TrashedStorage(workIds.size(), List.copyOf(keys));
+	}
+
 	public List<TrashItem> findTrashedPage(int size, long offset, int retentionDays) {
 		Duration retention = Duration.ofDays(retentionDays);
 		return jdbcTemplate.query("""

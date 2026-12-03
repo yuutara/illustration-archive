@@ -234,6 +234,7 @@ public final class DesktopServer {
 		properties.put("illustration.maintenance.sha256-backfill", "false");
 		properties.put("illustration.maintenance.thumbnail-backfill", "false");
 		properties.put("illustration-archive.ui.desktop", "true");
+		properties.put(DataFolderUsage.TEST_MODE_PROPERTY, "");
 
 		properties.put("logging.file.name", root.resolve("logs").resolve("desktop.log").toString());
 		return properties;

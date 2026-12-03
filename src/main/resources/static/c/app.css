@@ -177,6 +177,51 @@ html[data-look] .set-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 
 .set-switch input[type="checkbox"]:disabled { opacity: .5; cursor: default; }
 .set-switch input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-path { overflow-wrap: anywhere; font: 13px/1.5 Consolas, monospace; }
+.usage-card { margin: 10px 0 12px; padding: 14px 16px; border-radius: 10px; background: var(--well); box-shadow: var(--well-edge); }
+.usage-card[hidden], .usage-head[hidden], .usage-disk[hidden], .usage-disk-warn[hidden], .usage-loading[hidden],
+.usage-progress[hidden], .usage-scanned[hidden], .usage-error-row[hidden], .usage-bar[hidden],
+.usage-list[hidden], .usage-note[hidden], .usage-sep[hidden] { display: none; }
+.usage-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.set-section .usage-total { margin: 0; color: var(--ink); font: 500 20px/1.3 var(--num); font-variant-numeric: tabular-nums lining-nums; }
+.usage-meta { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font: 12px/1.5 var(--num); font-variant-numeric: tabular-nums lining-nums; }
+.usage-meta .link { font-size: 12px; }
+.set-section .usage-disk { margin: 4px 0 0; color: var(--muted); font: 13px/1.5 var(--num); font-variant-numeric: tabular-nums lining-nums; }
+.set-section .usage-disk.is-low, .set-section .usage-disk-warn { color: var(--warn); }
+.set-section .usage-disk-warn { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
+.usage-loading { display: grid; gap: 8px; }
+.set-section .usage-loading-title { margin: 0; color: var(--ink-2); font-size: 13px; }
+.set-section .usage-scanned { margin: 0; color: var(--muted); font: 12px/1.4 var(--num); font-variant-numeric: tabular-nums lining-nums; }
+.usage-error-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0 0; }
+.set-section .usage-error { margin: 0; color: var(--danger); font-size: 13px; line-height: 1.5; }
+.usage-error-row .link { font-size: 13px; }
+.usage-bar { display: flex; gap: 2px; height: 8px; margin: 12px 0; border-radius: 4px; overflow: hidden; }
+.usage-seg { flex: 0 0 0; min-width: 3px; border-radius: 2px; transition: opacity .15s ease; }
+.usage-bar.is-hovering .usage-seg { opacity: .24; }
+.usage-bar.is-hovering .usage-seg.is-active { opacity: 1; }
+[data-part="ORIGINALS"] { --usage-color: var(--accent); }
+[data-part="THUMBNAILS"] { --usage-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+[data-part="DATABASE"] { --usage-color: color-mix(in srgb, var(--accent-text) 32%, transparent); }
+[data-part="TRASH"] { --usage-color: rgb(var(--ink-rgb) / .45); }
+[data-part="UPGRADE_BACKUPS"] { --usage-color: rgb(var(--ink-rgb) / .28); }
+[data-part="RECOVERY"] { --usage-color: rgb(var(--ink-rgb) / .18); }
+[data-part="OTHER"] { --usage-color: rgb(var(--ink-rgb) / .12); }
+.usage-seg, .usage-swatch { background: var(--usage-color); }
+.usage-list { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.usage-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; margin: 0 -4px; padding: 3px 4px; border-radius: 6px; font-size: 13px; line-height: 1.5; transition: background-color .12s; }
+.usage-row:hover { background: var(--well-hover); }
+.usage-swatch { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+.usage-name { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.usage-sub { margin-left: 6px; color: var(--muted); font-size: 12px; }
+.usage-sub.usage-sub-inline { margin-left: 0; }
+.usage-size { color: var(--ink-2); font-family: var(--num); font-variant-numeric: tabular-nums lining-nums; text-align: right; white-space: nowrap; }
+.usage-action { justify-self: end; font-size: 12px; white-space: nowrap; text-decoration: none; }
+.usage-action:hover { text-decoration: underline; }
+.set-section .usage-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.set-section .usage-note + .usage-note { margin-top: 4px; }
+@media (max-width: 560px) {
+    .usage-list { grid-template-columns: 10px minmax(0, 1fr) auto; }
+    .usage-action { grid-column: 2 / -1; justify-self: start; margin-top: 1px; }
+}
 #x-setup[hidden] { display: none; }
 .set-choices { display: grid; gap: 2px; margin: 0 0 8px; }
 .set-limit { margin: 4px 0 12px; }

@@ -112,4 +112,8 @@ public class MaintenanceGate extends OncePerRequestFilter {
 	public synchronized void open() {
 		closed = false;
 	}
+
+	public synchronized boolean isClosed() {
+		return closed;
+	}
 }

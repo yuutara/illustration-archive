@@ -16,6 +16,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +28,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Opt-in tool for browser acceptance of the C gallery, not part of the normal test run.
@@ -44,10 +50,10 @@ import java.util.concurrent.locks.LockSupport;
  * can be taken through authorize, sync and analyze with made-up values; {@code <home>/acceptance-fakes.txt} lists them.
  * The server is headless, so no browser opens by itself: the authorize link is copied from Settings.
  */
-@EnabledIfSystemProperty(named = "c.acceptance.home", matches = ".+")
 class CGalleryAcceptanceServer {
 
 	@Test
+	@EnabledIfSystemProperty(named = "c.acceptance.home", matches = ".+")
 	void serveIsolatedLibraryUntilStopped() throws Exception {
 		Path home = Path.of(System.getProperty("c.acceptance.home")).toAbsolutePath().normalize();
 		Files.createDirectories(home);
@@ -61,6 +67,14 @@ class CGalleryAcceptanceServer {
 			String base = "http://127.0.0.1:" + mockCdn.getAddress().getPort();
 			overrides.put("x.media.photo-cdn-base-url", base);
 			overrides.put("x.media.video-cdn-base-url", base);
+		}
+		String usageSim = System.getProperty("c.acceptance.usageSim");
+		if (usageSim != null && !usageSim.isBlank()) {
+			overrides.put(DataFolderUsage.TEST_MODE_PROPERTY, usageSim.trim());
+		}
+		int usageFiles = Integer.getInteger("c.acceptance.usageFiles", 0);
+		if (usageFiles > 0) {
+			seedSyntheticUsageFiles(home, usageFiles);
 		}
 		DesktopServer.Running running = DesktopServer.start(home, 0, true, overrides);
 		try {
@@ -175,5 +189,123 @@ class CGalleryAcceptanceServer {
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		ImageIO.write(image, "png", out);
 		return out.toByteArray();
+	}
+
+	private static void seedSyntheticUsageFiles(Path home, int count) throws IOException {
+		Path root = Files.createDirectories(home.resolve("media").resolve("synthetic"));
+		byte[] payload = new byte[512];
+		for (int i = 0; i < count; i++) {
+			Path bucket = root.resolve(String.format("b%03d", i / 500));
+			if (i % 500 == 0) {
+				Files.createDirectories(bucket);
+			}
+			Path file = bucket.resolve("f" + i + ".bin");
+			if (!Files.exists(file)) {
+				Files.write(file, payload);
+			}
+		}
+		Path backupSample = home.resolve("backups").resolve("sample-backup.zip");
+		if (!Files.exists(backupSample)) {
+			Files.createDirectories(backupSample.getParent());
+			Files.write(backupSample, new byte[4096]);
+		}
+		Path recoverySample = home.resolve("recovery").resolve("sample-op").resolve("note.txt");
+		if (!Files.exists(recoverySample)) {
+			Files.createDirectories(recoverySample.getParent());
+			Files.writeString(recoverySample, "sample recovery marker\n", StandardCharsets.UTF_8);
+		}
+	}
+
+	@Test
+	@EnabledIfSystemProperty(named = "c.acceptance.usageBenchHome", matches = ".+")
+	void measureStorageUsagePerformanceWith50kFiles() throws Exception {
+		Path benchHome = Path.of(System.getProperty("c.acceptance.usageBenchHome")).toAbsolutePath().normalize();
+		Files.createDirectories(benchHome);
+		int targetFiles = Integer.getInteger("c.acceptance.usageBenchFiles", 50_000);
+		seedSyntheticUsageFiles(benchHome, targetFiles);
+
+		DesktopServer.Running running = DesktopServer.start(benchHome, 0, true);
+		try {
+			HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+			HttpResponse<String> session = http.send(HttpRequest.newBuilder(running.sessionUri()).GET().build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(302, session.statusCode());
+			String setCookie = session.headers().firstValue("Set-Cookie").orElseThrow();
+			String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+			// Warm up DispatcherServlet / Jackson once before timing endpoints
+			assertEquals(200, timedGet(http, running, cookie, "/api/desktop/settings").statusCode());
+
+			long settingsBeforeStart = System.nanoTime();
+			assertEquals(200, timedGet(http, running, cookie, "/api/desktop/settings").statusCode());
+			long settingsBeforeMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - settingsBeforeStart);
+
+			long getIdleStart = System.nanoTime();
+			assertEquals(200, timedGet(http, running, cookie, "/api/desktop/storage-usage").statusCode());
+			long getIdleMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - getIdleStart);
+
+			long scanStart = System.nanoTime();
+			HttpResponse<String> startedScan = http.send(HttpRequest.newBuilder(running.baseUri().resolve("/api/desktop/storage-usage/scan"))
+					.header("Cookie", cookie).header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString("{\"force\":true}")).build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertEquals(200, startedScan.statusCode());
+
+			long getRunningStart = System.nanoTime();
+			HttpResponse<String> runningSnap = timedGet(http, running, cookie, "/api/desktop/storage-usage");
+			long getRunningMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - getRunningStart);
+			assertEquals(200, runningSnap.statusCode());
+
+			String finalBody = null;
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+			while (System.nanoTime() < deadline) {
+				HttpResponse<String> poll = timedGet(http, running, cookie, "/api/desktop/storage-usage");
+				assertEquals(200, poll.statusCode());
+				if (poll.body().contains("\"state\":\"DONE\"")) {
+					finalBody = poll.body();
+					break;
+				}
+				Thread.sleep(20);
+			}
+			long scanDurationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - scanStart);
+			assertTrue(finalBody != null, "50k scan must complete within 60s");
+
+			long getDoneStart = System.nanoTime();
+			assertEquals(200, timedGet(http, running, cookie, "/api/desktop/storage-usage").statusCode());
+			long getDoneMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - getDoneStart);
+
+			long settingsAfterStart = System.nanoTime();
+			assertEquals(200, timedGet(http, running, cookie, "/api/desktop/settings").statusCode());
+			long settingsAfterMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - settingsAfterStart);
+
+			// Hard gate 2: MaintenanceGate.close() returns quickly during active 50k scan
+			assertEquals(200, http.send(HttpRequest.newBuilder(running.baseUri().resolve("/api/desktop/storage-usage/scan"))
+					.header("Cookie", cookie).header("Content-Type", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofString("{\"force\":true}")).build(),
+					HttpResponse.BodyHandlers.ofString()).statusCode());
+			MaintenanceGate gate = running.context().getBean(MaintenanceGate.class);
+			long gateStart = System.nanoTime();
+			boolean gateClosed = gate.close(Duration.ofSeconds(5), () -> false);
+			long gateCloseMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gateStart);
+			gate.open();
+
+			System.out.printf("USAGE_BENCH files=%d settingsBeforeMs=%d settingsAfterMs=%d getIdleMs=%d getRunningMs=%d getDoneMs=%d scanDurationMs=%d gateClosed=%s gateCloseMs=%d%n",
+					targetFiles, settingsBeforeMs, settingsAfterMs, getIdleMs, getRunningMs, getDoneMs, scanDurationMs, gateClosed, gateCloseMs);
+
+			assertTrue(getIdleMs <= 50, "GET idle took " + getIdleMs + " ms");
+			assertTrue(getRunningMs <= 50, "GET running took " + getRunningMs + " ms");
+			assertTrue(getDoneMs <= 50, "GET done took " + getDoneMs + " ms");
+			assertTrue(gateClosed, "MaintenanceGate.close() must return true while scan is active");
+			assertTrue(gateCloseMs <= 50, "MaintenanceGate.close() took " + gateCloseMs + " ms");
+		} finally {
+			running.context().close();
+			((ch.qos.logback.classic.LoggerContext) org.slf4j.LoggerFactory.getILoggerFactory()).reset();
+		}
+	}
+
+	private static HttpResponse<String> timedGet(HttpClient http, DesktopServer.Running running, String cookie, String path)
+			throws IOException, InterruptedException {
+		return http.send(HttpRequest.newBuilder(running.baseUri().resolve(path)).header("Cookie", cookie).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
 	}
 }

@@ -14,9 +14,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Set;
 
@@ -29,6 +33,7 @@ public class DesktopController {
 	/** Where the app may send the default browser; anything else stays in the app window. */
 	private static final Set<String> EXTERNAL_HOSTS = Set.of("x.com", "console.x.com", "developer.x.com", "docs.x.com",
 			"aistudio.google.com", "ai.google.dev");
+	private static final Set<String> OPEN_SUBFOLDERS = Set.of("backups", "recovery");
 
 	private final XAuthorizationService authorization;
 	private final DesktopSettings settings;
@@ -36,17 +41,19 @@ public class DesktopController {
 	private final DesktopActivation activation;
 	private final DesktopEvidence evidence;
 	private final GeminiKeyStore geminiKeys;
+	private final DataFolderUsage storageUsage;
 	private final Path home;
 
 	public DesktopController(XAuthorizationService authorization, DesktopSettings settings, DesktopExternal external,
 			DesktopActivation activation, DesktopEvidence evidence, GeminiKeyStore geminiKeys,
-			@Value("${" + DesktopServer.HOME_PROPERTY + "}") String home) {
+			DataFolderUsage storageUsage, @Value("${" + DesktopServer.HOME_PROPERTY + "}") String home) {
 		this.authorization = authorization;
 		this.settings = settings;
 		this.external = external;
 		this.activation = activation;
 		this.evidence = evidence;
 		this.geminiKeys = geminiKeys;
+		this.storageUsage = storageUsage;
 		this.home = Path.of(home);
 	}
 
@@ -84,6 +91,12 @@ public class DesktopController {
 	}
 
 	public record OpenResult(boolean opened) {
+	}
+
+	public record OpenFolderRequest(String folder) {
+	}
+
+	public record StorageScanRequest(boolean force) {
 	}
 
 	public record ErrorResponse(String message) {
@@ -166,9 +179,39 @@ public class DesktopController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@GetMapping("/api/desktop/storage-usage")
+	public DataFolderUsage.Snapshot storageUsage() {
+		return storageUsage.snapshot();
+	}
+
+	@PostMapping("/api/desktop/storage-usage/scan")
+	public DataFolderUsage.Snapshot scanStorageUsage(@RequestBody(required = false) StorageScanRequest request) {
+		return storageUsage.scan(request != null && request.force());
+	}
+
 	@PostMapping("/api/desktop/open-data-folder")
-	public OpenResult openDataFolder() {
-		return new OpenResult(external.open(home));
+	public OpenResult openDataFolder(@RequestBody(required = false) OpenFolderRequest request) {
+		if (request == null || request.folder() == null || request.folder().isBlank()) {
+			return new OpenResult(external.open(home));
+		}
+		String folder = request.folder();
+		if (!OPEN_SUBFOLDERS.contains(folder)) {
+			throw new IllegalArgumentException("Only backups and recovery subfolders can be opened.");
+		}
+		Path root = home.toAbsolutePath().normalize();
+		Path target = root.resolve(folder).normalize();
+		if (!target.startsWith(root) || target.equals(root)) {
+			return new OpenResult(false);
+		}
+		try {
+			BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			if (!attrs.isDirectory() || attrs.isSymbolicLink() || attrs.isOther()) {
+				return new OpenResult(false);
+			}
+		} catch (IOException | SecurityException unavailable) {
+			return new OpenResult(false);
+		}
+		return new OpenResult(external.open(target));
 	}
 
 	@PostMapping("/api/desktop/open-external")

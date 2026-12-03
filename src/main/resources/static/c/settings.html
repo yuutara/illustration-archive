@@ -20,6 +20,7 @@
     <script src="c-x-model.js" defer></script>
     <script src="c-settings.js" defer></script>
     <script src="c-backup.js" defer></script>
+    <script src="c-usage.js" defer></script>
 </head>
 <body>
 <header class="masthead masthead-page">
@@ -245,6 +246,32 @@
     <section class="set-section" id="data">
         <h2>数据</h2>
         <p class="set-path" id="data-dir"></p>
+        <div class="usage-card" id="usage-card">
+            <div class="usage-head" id="usage-head" hidden>
+                <p class="usage-total" id="usage-total"></p>
+                <div class="usage-meta" id="usage-meta">
+                    <span id="usage-time"></span>
+                    <span class="usage-sep" id="usage-sep" aria-hidden="true">·</span>
+                    <button class="link" id="usage-refresh" type="button">重新统计</button>
+                </div>
+            </div>
+            <p class="usage-disk" id="usage-disk" hidden></p>
+            <p class="usage-disk-warn" id="usage-disk-warn" hidden></p>
+            <div class="usage-loading" id="usage-loading" role="status" hidden>
+                <p class="usage-loading-title" id="usage-loading-title">正在统计占用…</p>
+                <div class="set-bar usage-progress" id="usage-progress" data-unknown="true" hidden><span></span></div>
+                <p class="usage-scanned" id="usage-scanned" hidden></p>
+            </div>
+            <div class="usage-error-row" id="usage-error-row" role="alert" hidden>
+                <p class="usage-error" id="usage-error"></p>
+                <button class="link" id="usage-retry" type="button" hidden>重新统计</button>
+            </div>
+            <div class="usage-bar" id="usage-bar" aria-hidden="true" hidden></div>
+            <ul class="usage-list" id="usage-list" hidden></ul>
+            <p class="usage-note" id="usage-empty" hidden>还没有作品，现在的占用主要是运行缓存和设置。</p>
+            <p class="usage-note" id="usage-unreadable" hidden></p>
+            <p class="usage-note" id="usage-safety" hidden>升级前备份和恢复留存是应用保留的安全副本，应用不会自动删除；确认不再需要后，可在文件夹中手动清理。</p>
+        </div>
         <div class="set-actions">
             <button class="btn" id="data-open" type="button">打开数据文件夹</button>
         </div>
