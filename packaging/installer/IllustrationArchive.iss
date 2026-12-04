@@ -99,10 +99,8 @@ Source: "{#StageDir}\install-manifest.txt"; Flags: dontcopy
 Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"
 Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"; Tasks: desktopicon
 
-[InstallDelete]
-; Releases before 1.0 created shortcuts under the old display name; remove them on upgrade so only one remains.
-Type: files; Name: "{autoprograms}\{#LegacyDisplayName}.lnk"
-Type: files; Name: "{autodesktop}\{#LegacyDisplayName}.lnk"
+; Releases before 1.0 created shortcuts under the old display name. RemoveLegacyShortcuts in [Code] removes them on
+; upgrade, never by name alone: the user may own a shortcut with that name.
 
 [Run]
 Filename: "{app}\IllustrationArchive.exe"; Description: "{cm:LaunchProgram,{#AppDisplayName}}"; Flags: nowait postinstall skipifsilent unchecked; Check: FilesInstalled
@@ -125,6 +123,9 @@ const
 var
   { Stays False until every installed file has been checked, so no path can end in a false success. }
   InstallVerified: Boolean;
+  { Where the registration found at start says the earlier install is, or empty when there was none to trust. Read
+    before Setup rewrites that registration. }
+  PreviousAppDir: String;
 
 function IsSilent: Boolean;
 begin
@@ -185,7 +186,7 @@ end;
   StrToVersion compares each part as a number, so 1.10 is newer than 1.9. }
 function InitializeSetup: Boolean;
 var
-  Installed: String;
+  Installed, Location: String;
   InstalledVersion, ThisVersion: Int64;
 begin
   Result := True;
@@ -197,7 +198,8 @@ begin
   end else if ComparePackedVersion(ThisVersion, InstalledVersion) < 0 then begin
     SuppressibleMsgBox(FmtMessage(CustomMessage('OlderThanInstalled'), [Installed, '{#AppVersion}']), mbCriticalError, MB_OK, IDOK);
     Result := False;
-  end;
+  end else if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Location) then
+    PreviousAppDir := Trim(Location);
 end;
 
 function PathAttributes(Name: String): LongWord;
@@ -495,10 +497,93 @@ begin
   Result := CopyFile(Built, Recorded, False);
 end;
 
+{ Only a full path on a drive or a share: anything else would be read against Setup's working folder. }
+function IsAbsolutePath(const Path: String): Boolean;
+begin
+  Result := ((Length(Path) >= 3) and (Path[2] = ':') and (Path[3] = '\')) or (Copy(Path, 1, 2) = '\\');
+end;
+
+{ Compares where both paths really lead, so case, short names and links in between do not decide. False whenever
+  either one cannot be resolved. }
+function SamePath(const Left, Right: String): Boolean;
+var
+  A, B: String;
+begin
+  Result := False;
+  if not (IsAbsolutePath(Left) and IsAbsolutePath(Right)) then Exit;
+  A := RealPath(RemoveBackslashUnlessRoot(ExpandFileName(Left)));
+  B := RealPath(RemoveBackslashUnlessRoot(ExpandFileName(Right)));
+  Result := (A <> '') and (B <> '') and (AnsiLowerCase(A) = AnsiLowerCase(B));
+end;
+
+{ CreateShortcut only loads the file; nothing is written unless Save is called. A file it cannot read comes back with
+  an empty target, which counts as unreadable too. }
+function ReadShortcut(const Link: String; var Target, Arguments: String): Boolean;
+var
+  Shell, Shortcut: Variant;
+begin
+  Result := False;
+  Target := '';
+  Arguments := '';
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Link);
+    Target := Shortcut.TargetPath;
+    Arguments := Shortcut.Arguments;
+    Result := Target <> '';
+  except
+    Log('Could not read shortcut ' + Link + ': ' + GetExceptionMessage);
+  end;
+end;
+
+{ Releases before 1.0 named their shortcuts after the old display name. One goes only when it is provably the one an
+  earlier release made for this install: the registration found at start names this very folder, the shortcut opens
+  this folder's launcher with no arguments, and the new shortcut already stands in its place, so no entry is lost.
+  The same name may be the user's own, so anything that cannot be confirmed stays. }
+procedure RemoveLegacyShortcuts;
+var
+  Folders: array[0..1] of String;
+  I: Integer;
+  AppDir, AppExe, OldLink, NewLink, Target, Arguments: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  AppExe := AddBackslash(AppDir) + ProcessName;
+  Folders[0] := ExpandConstant('{autoprograms}');
+  Folders[1] := ExpandConstant('{autodesktop}');
+  for I := 0 to 1 do begin
+    OldLink := AddBackslash(Folders[I]) + '{#LegacyDisplayName}.lnk';
+    NewLink := AddBackslash(Folders[I]) + '{#AppDisplayName}.lnk';
+    if not FileExists(OldLink) then
+      Continue;
+    if PreviousAppDir = '' then
+      Log('Kept ' + OldLink + ': no earlier install was registered.')
+    else if not SamePath(PreviousAppDir, AppDir) then
+      Log('Kept ' + OldLink + ': the earlier install was registered at ' + PreviousAppDir + '.')
+    else if not FileExists(AppExe) then
+      Log('Kept ' + OldLink + ': ' + AppExe + ' is missing.')
+    else if not FileExists(NewLink) then
+      Log('Kept ' + OldLink + ': ' + NewLink + ' was not created.')
+    else if not ReadShortcut(OldLink, Target, Arguments) then
+      Log('Kept ' + OldLink + ': it could not be read.')
+    else if not SamePath(Target, AppExe) then
+      Log('Kept ' + OldLink + ': it opens ' + Target + '.')
+    else if Trim(Arguments) <> '' then
+      Log('Kept ' + OldLink + ': it passes arguments.')
+    else if DeleteFile(OldLink) then
+      Log('Removed old shortcut: ' + OldLink)
+    else
+      Log('Could not remove old shortcut: ' + OldLink);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssPostInstall then begin
     InstallVerified := RecordInstalledFiles;
+    { After the shortcuts of this install exist; an install that did not land leaves the old ones alone. }
+    if InstallVerified then
+      RemoveLegacyShortcuts;
+  end;
 end;
 
 function FilesInstalled: Boolean;

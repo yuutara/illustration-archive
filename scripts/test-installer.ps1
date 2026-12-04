@@ -149,6 +149,19 @@ function Test-SameBytes([string]$Left, [string]$Right) {
     (Get-FileHash -LiteralPath $Left -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Right -Algorithm SHA256).Hash
 }
 
+function Set-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '') {
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    $link.TargetPath = $Target
+    $link.Arguments = $Arguments
+    $link.Save()
+}
+
+function Test-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '') {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    ($link.TargetPath -eq $Target) -and ($link.Arguments -eq $Arguments)
+}
+
 function Set-Runtime([string]$Pv) {
     Remove-Item -LiteralPath $runtimeKey -Force -ErrorAction SilentlyContinue
     if ($Pv) {
@@ -384,18 +397,89 @@ function Test-InstallerRuns {
     Report 'second uninstall' ((Invoke-Uninstall $dir) -eq 0)
     Report 'reinstall after uninstall is possible' (Wait-Removed (& $installed 'unins000.exe'))
 
+    # Shortcuts under the old display name: only the ones an earlier install made for this folder may go, because the
+    # user can own a shortcut with the same name. Every name here is the test's own, so the user's real ones are safe.
     $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk"
     $legacyStartShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$legacyAppName.lnk"
     $legacyDesktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$legacyAppName.lnk"
+    $installedExe = & $installed 'IllustrationArchive.exe'
+    $otherExe = Join-Path ([Environment]::SystemDirectory) 'notepad.exe'
+    $otherCopy = Join-Path $elsewhere 'IllustrationArchive.exe'
     $v19Legacy = New-Setup '1.9' '1.9-legacy' -DisplayName $legacyAppName -LegacyName 'IA Installer Test Unused'
-    Report 'legacy display-name install' ((Invoke-Setup $v19Legacy $dir @('/TASKS="desktopicon"')) -eq 0)
-    Report 'legacy start menu shortcut exists before upgrade' (Test-Path -LiteralPath $legacyStartShortcut)
-    Report 'legacy desktop shortcut exists before upgrade' (Test-Path -LiteralPath $legacyDesktopShortcut)
-    Report 'upgrade from legacy display name' ((Invoke-Setup $v110 $dir @('/TASKS="desktopicon"')) -eq 0)
+    $withDesktop = @('/TASKS="desktopicon"')
+
+    function Remove-TestInstall([string]$Label) {
+        Report "uninstall after $Label" ((Invoke-Uninstall $dir) -eq 0)
+        Report "uninstaller is gone after $Label" (Wait-Removed (& $installed 'unins000.exe'))
+    }
+
+    # 1. A first install has no earlier install to own anything, whether or not it makes a desktop icon.
+    foreach ($desktopIcon in $false, $true) {
+        $label = if ($desktopIcon) { 'first install with desktop icon' } else { 'first install without desktop icon' }
+        $tasks = @()
+        if ($desktopIcon) { $tasks = $withDesktop }
+        Set-Shortcut $legacyStartShortcut $otherExe
+        Set-Shortcut $legacyDesktopShortcut $otherExe
+        Report $label ((Invoke-Setup $v110 $dir $tasks) -eq 0)
+        Report "$label keeps the user's start menu link under the old name" (Test-Shortcut $legacyStartShortcut $otherExe)
+        Report "$label keeps the user's desktop link under the old name" (Test-Shortcut $legacyDesktopShortcut $otherExe)
+        Report "$label makes its start menu shortcut" (Test-Shortcut $shortcut $installedExe)
+        Report "$label makes a desktop icon only when asked" ((Test-Path -LiteralPath $desktopShortcut) -eq $desktopIcon)
+        Remove-TestInstall $label
+        Report "user's links under the old name survive the uninstall after $label" (
+            (Test-Shortcut $legacyStartShortcut $otherExe) -and (Test-Shortcut $legacyDesktopShortcut $otherExe))
+        Remove-Item -LiteralPath $legacyStartShortcut, $legacyDesktopShortcut -Force
+    }
+
+    # 2. The old version made no desktop icon; the user later put their own link under the old name there.
+    Report 'old version without desktop icon' ((Invoke-Setup $v19Legacy $dir) -eq 0)
+    Report 'old version made no desktop icon' (-not (Test-Path -LiteralPath $legacyDesktopShortcut))
+    Set-Shortcut $legacyDesktopShortcut $otherExe
+    Report 'upgrade keeping the old tasks' ((Invoke-Setup $v110 $dir) -eq 0)
+    Report "user's desktop link under the old name survives the upgrade" (Test-Shortcut $legacyDesktopShortcut $otherExe)
+    Report 'old start menu shortcut is replaced' (
+        -not (Test-Path -LiteralPath $legacyStartShortcut) -and (Test-Shortcut $shortcut $installedExe))
+    Report 'upgrade adds no desktop icon nobody asked for' (-not (Test-Path -LiteralPath $desktopShortcut))
+    Remove-TestInstall 'the upgrade without desktop icon'
+    Report "user's desktop link under the old name survives the uninstall" (Test-Shortcut $legacyDesktopShortcut $otherExe)
+    Remove-Item -LiteralPath $legacyDesktopShortcut -Force
+
+    # 3. Old shortcuts the user pointed elsewhere or gave arguments are theirs now, even with the new ones in place.
+    Report 'old version with desktop icon, to be retargeted' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
+    Set-Shortcut $legacyStartShortcut $otherCopy
+    Set-Shortcut $legacyDesktopShortcut $otherExe
+    Report 'upgrade over retargeted old shortcuts' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report 'old start menu shortcut to a launcher in another folder stays' (Test-Shortcut $legacyStartShortcut $otherCopy)
+    Report 'old desktop shortcut to another program stays' (Test-Shortcut $legacyDesktopShortcut $otherExe)
+    Report 'new shortcuts are made beside them' ((Test-Shortcut $shortcut $installedExe) -and (Test-Shortcut $desktopShortcut $installedExe))
+    Remove-TestInstall 'the upgrade over retargeted shortcuts'
+    Remove-Item -LiteralPath $legacyStartShortcut, $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+
+    Report 'old version, to get arguments' ((Invoke-Setup $v19Legacy $dir) -eq 0)
+    Set-Shortcut $legacyStartShortcut $installedExe '--from-user'
+    Report 'upgrade over an old shortcut with arguments' ((Invoke-Setup $v110 $dir) -eq 0)
+    Report 'old shortcut with arguments stays' (Test-Shortcut $legacyStartShortcut $installedExe '--from-user')
+    Remove-TestInstall 'the upgrade over a shortcut with arguments'
+    Remove-Item -LiteralPath $legacyStartShortcut -Force -ErrorAction SilentlyContinue
+
+    # A registration that names another folder does not vouch for shortcuts into this one.
+    Report 'old version with desktop icon, registration to be changed' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
+    Set-ItemProperty -LiteralPath $uninstallKey -Name InstallLocation -Value "$elsewhere\"
+    Report 'upgrade with a registration naming another folder' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report 'old shortcuts stay when the registration does not match' (
+        (Test-Shortcut $legacyStartShortcut $installedExe) -and (Test-Shortcut $legacyDesktopShortcut $installedExe))
+    Remove-TestInstall 'the upgrade with a changed registration'
+    Remove-Item -LiteralPath $legacyStartShortcut, $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+
+    # 4. The old version's own shortcuts into this folder become the new ones.
+    Report 'legacy display-name install' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
+    Report 'legacy start menu shortcut exists before upgrade' (Test-Shortcut $legacyStartShortcut $installedExe)
+    Report 'legacy desktop shortcut exists before upgrade' (Test-Shortcut $legacyDesktopShortcut $installedExe)
+    Report 'upgrade from legacy display name' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
     Report 'legacy start menu shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyStartShortcut))
     Report 'legacy desktop shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyDesktopShortcut))
-    Report 'new start menu shortcut exists after upgrade' (Test-Path -LiteralPath $shortcut)
-    Report 'new desktop shortcut exists after upgrade' (Test-Path -LiteralPath $desktopShortcut)
+    Report 'new start menu shortcut opens the installed launcher' (Test-Shortcut $shortcut $installedExe)
+    Report 'new desktop shortcut opens the installed launcher' (Test-Shortcut $desktopShortcut $installedExe)
     Report 'uninstall after renamed upgrade' ((Invoke-Uninstall $dir) -eq 0)
     Report 'new start menu shortcut is gone' (Wait-Removed $shortcut)
     Report 'new desktop shortcut is gone' (Wait-Removed $desktopShortcut)
