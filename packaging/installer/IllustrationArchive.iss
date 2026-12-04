@@ -35,6 +35,8 @@
 #endif
 
 #define AppIdKey "{" + AppGuid + "}"
+; Every release puts it on its shortcuts (see [Icons]); RemoveLegacyShortcuts tells the product's own shortcuts by it.
+#define AppUserModelID "IllustrationArchive"
 
 [Setup]
 AppId={#"{" + AppIdKey}
@@ -96,8 +98,8 @@ Source: "{#StageDir}\install-manifest.txt"; Flags: dontcopy
 
 [Icons]
 ; The ID is the one DesktopLauncher gives its window, so a pinned shortcut and the running app share a taskbar button.
-Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"
-Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "IllustrationArchive"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"
+Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon
 
 ; Releases before 1.0 created shortcuts under the old display name. RemoveLegacyShortcuts in [Code] removes them on
 ; upgrade, never by name alone: the user may own a shortcut with that name.
@@ -516,35 +518,93 @@ begin
   Result := (A <> '') and (B <> '') and (AnsiLowerCase(A) = AnsiLowerCase(B));
 end;
 
-{ CreateShortcut only loads the file; nothing is written unless Save is called. A file it cannot read comes back with
-  an empty target, which counts as unreadable too. }
-function ReadShortcut(const Link: String; var Target, Arguments: String): Boolean;
+{ Both objects are used through late-bound IDispatch, so nothing here depends on Setup being 32 or 64 bit.
+  CreateShortcut only loads the file; nothing is written unless Save is called. A file it cannot read comes back with
+  an empty target. The AppUserModelID is the shell property the shortcut stores, read through the folder item;
+  a shortcut without one gives an empty value. Any failure, from either object, leaves Result False. }
+function ReadShortcut(const Link: String; var Target, Arguments, Hotkey, AppId: String): Boolean;
 var
-  Shell, Shortcut: Variant;
+  Shell, Shortcut, Folder, Item, Value: Variant;
 begin
   Result := False;
   Target := '';
   Arguments := '';
+  Hotkey := '';
+  AppId := '';
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(Link);
     Target := Shortcut.TargetPath;
     Arguments := Shortcut.Arguments;
+    Hotkey := Shortcut.Hotkey;
+    Hotkey := Trim(Hotkey);
+    Shell := CreateOleObject('Shell.Application');
+    Folder := Shell.NameSpace(ExtractFileDir(Link));
+    Item := Folder.ParseName(ExtractFileName(Link));
+    Value := Item.ExtendedProperty('System.AppUserModel.ID');
+    if not (VarIsNull(Value) or VarIsEmpty(Value)) then
+      AppId := Value;
     Result := Target <> '';
   except
     Log('Could not read shortcut ' + Link + ': ' + GetExceptionMessage);
   end;
 end;
 
-{ Releases before 1.0 named their shortcuts after the old display name. One goes only when it is provably the one an
-  earlier release made for this install: the registration found at start names this very folder, the shortcut opens
-  this folder's launcher with no arguments, and the new shortcut already stands in its place, so no entry is lost.
-  The same name may be the user's own, so anything that cannot be confirmed stays. }
+{ Returns why Link is not a shortcut this installer makes for AppExe, or an empty string when it is one. }
+function NotProductShortcut(const Link, AppExe: String; var Hotkey: String): String;
+var
+  Target, Arguments, AppId: String;
+begin
+  if not FileExists(Link) then
+    Result := Link + ' does not exist'
+  else if not ReadShortcut(Link, Target, Arguments, Hotkey, AppId) then
+    Result := Link + ' could not be read'
+  else if not SamePath(Target, AppExe) then
+    Result := Link + ' opens ' + Target
+  else if Trim(Arguments) <> '' then
+    Result := Link + ' passes arguments'
+  else if AppId <> '{#AppUserModelID}' then
+    Result := Link + ' has the AppUserModelID "' + AppId + '"'
+  else
+    Result := '';
+end;
+
+{ Returns why OldLink must stay, or an empty string once it is provably the shortcut an earlier release made for this
+  install and a working one from this install stands in its place: the registration found at start names this very
+  folder, both shortcuts open this folder's launcher with no arguments and carry the product's AppUserModelID, and the
+  old one has no hotkey the user set. A shortcut the user made has no AppUserModelID; one the user changed keeps
+  their change. On the desktop, only an install that makes the desktop icon replaces anything. }
+function WhyKeepLegacyShortcut(const OldLink, NewLink, AppDir, AppExe: String; OnDesktop: Boolean): String;
+var
+  Hotkey: String;
+begin
+  if OnDesktop and not WizardIsTaskSelected('desktopicon') then
+    Result := 'no desktop icon was asked for'
+  else if PreviousAppDir = '' then
+    Result := 'no earlier install was registered'
+  else if not SamePath(PreviousAppDir, AppDir) then
+    Result := 'the earlier install was registered at ' + PreviousAppDir
+  else if not FileExists(AppExe) then
+    Result := AppExe + ' is missing'
+  else begin
+    Result := NotProductShortcut(NewLink, AppExe, Hotkey);
+    if Result <> '' then
+      Result := 'no replacement, ' + Result
+    else begin
+      Result := NotProductShortcut(OldLink, AppExe, Hotkey);
+      if (Result = '') and (Hotkey <> '') and (Hotkey <> '0') then
+        Result := 'it has the hotkey ' + Hotkey;
+    end;
+  end;
+end;
+
+{ Releases before 1.0 named their shortcuts after the old display name. The same name may be the user's own, so
+  anything WhyKeepLegacyShortcut cannot confirm stays. }
 procedure RemoveLegacyShortcuts;
 var
   Folders: array[0..1] of String;
   I: Integer;
-  AppDir, AppExe, OldLink, NewLink, Target, Arguments: String;
+  AppDir, AppExe, OldLink, NewLink, Reason: String;
 begin
   AppDir := ExpandConstant('{app}');
   AppExe := AddBackslash(AppDir) + ProcessName;
@@ -555,20 +615,9 @@ begin
     NewLink := AddBackslash(Folders[I]) + '{#AppDisplayName}.lnk';
     if not FileExists(OldLink) then
       Continue;
-    if PreviousAppDir = '' then
-      Log('Kept ' + OldLink + ': no earlier install was registered.')
-    else if not SamePath(PreviousAppDir, AppDir) then
-      Log('Kept ' + OldLink + ': the earlier install was registered at ' + PreviousAppDir + '.')
-    else if not FileExists(AppExe) then
-      Log('Kept ' + OldLink + ': ' + AppExe + ' is missing.')
-    else if not FileExists(NewLink) then
-      Log('Kept ' + OldLink + ': ' + NewLink + ' was not created.')
-    else if not ReadShortcut(OldLink, Target, Arguments) then
-      Log('Kept ' + OldLink + ': it could not be read.')
-    else if not SamePath(Target, AppExe) then
-      Log('Kept ' + OldLink + ': it opens ' + Target + '.')
-    else if Trim(Arguments) <> '' then
-      Log('Kept ' + OldLink + ': it passes arguments.')
+    Reason := WhyKeepLegacyShortcut(OldLink, NewLink, AppDir, AppExe, I = 1);
+    if Reason <> '' then
+      Log('Kept ' + OldLink + ': ' + Reason + '.')
     else if DeleteFile(OldLink) then
       Log('Removed old shortcut: ' + OldLink)
     else

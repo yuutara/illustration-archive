@@ -149,17 +149,31 @@ function Test-SameBytes([string]$Left, [string]$Right) {
     (Get-FileHash -LiteralPath $Left -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $Right -Algorithm SHA256).Hash
 }
 
-function Set-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '') {
+function Set-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '', [string]$Hotkey = '') {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
     $link.TargetPath = $Target
     $link.Arguments = $Arguments
+    if ($Hotkey) { $link.Hotkey = $Hotkey }
     $link.Save()
 }
 
-function Test-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '') {
+# WScript may give the modifiers in another order than they were set, and "0" for none.
+function Format-Hotkey([string]$Hotkey) {
+    if ($Hotkey -eq '0') { return '' }
+    (($Hotkey -split '\+' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ }) | Sort-Object) -join '+'
+}
+
+function Test-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '', [string]$Hotkey = '') {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
-    ($link.TargetPath -eq $Target) -and ($link.Arguments -eq $Arguments)
+    ($link.TargetPath -eq $Target) -and ($link.Arguments -eq $Arguments) -and ((Format-Hotkey $link.Hotkey) -eq (Format-Hotkey $Hotkey))
+}
+
+# The same shell property, read the same way, the installer goes by.
+function Get-AppUserModelId([string]$Path) {
+    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path -Parent $Path)).ParseName((Split-Path -Leaf $Path))
+    $value = $item.ExtendedProperty('System.AppUserModel.ID')
+    if ($null -eq $value) { '' } else { [string]$value }
 }
 
 function Set-Runtime([string]$Pv) {
@@ -407,6 +421,7 @@ function Test-InstallerRuns {
     $otherCopy = Join-Path $elsewhere 'IllustrationArchive.exe'
     $v19Legacy = New-Setup '1.9' '1.9-legacy' -DisplayName $legacyAppName -LegacyName 'IA Installer Test Unused'
     $withDesktop = @('/TASKS="desktopicon"')
+    $productAppId = 'IllustrationArchive'
 
     function Remove-TestInstall([string]$Label) {
         Report "uninstall after $Label" ((Invoke-Uninstall $dir) -eq 0)
@@ -475,14 +490,56 @@ function Test-InstallerRuns {
     Report 'legacy display-name install' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
     Report 'legacy start menu shortcut exists before upgrade' (Test-Shortcut $legacyStartShortcut $installedExe)
     Report 'legacy desktop shortcut exists before upgrade' (Test-Shortcut $legacyDesktopShortcut $installedExe)
+    Report 'legacy shortcuts carry the product AppUserModelID' (
+        (Get-AppUserModelId $legacyStartShortcut) -eq $productAppId -and (Get-AppUserModelId $legacyDesktopShortcut) -eq $productAppId)
     Report 'upgrade from legacy display name' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
     Report 'legacy start menu shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyStartShortcut))
     Report 'legacy desktop shortcut is removed on upgrade' (-not (Test-Path -LiteralPath $legacyDesktopShortcut))
     Report 'new start menu shortcut opens the installed launcher' (Test-Shortcut $shortcut $installedExe)
     Report 'new desktop shortcut opens the installed launcher' (Test-Shortcut $desktopShortcut $installedExe)
+    Report 'new shortcuts carry the product AppUserModelID' (
+        (Get-AppUserModelId $shortcut) -eq $productAppId -and (Get-AppUserModelId $desktopShortcut) -eq $productAppId)
     Report 'uninstall after renamed upgrade' ((Invoke-Uninstall $dir) -eq 0)
     Report 'new start menu shortcut is gone' (Wait-Removed $shortcut)
     Report 'new desktop shortcut is gone' (Wait-Removed $desktopShortcut)
+    Report 'uninstaller is gone after renamed upgrade' (Wait-Removed (& $installed 'unins000.exe'))
+
+    # 5. Same target and no arguments, yet the user's: made by hand (no product AppUserModelID), or given a hotkey.
+    $userHotkey = 'Ctrl+Alt+I'
+    $otherHotkey = 'Ctrl+Alt+K'
+    Report 'old version without desktop icon, before personal links' ((Invoke-Setup $v19Legacy $dir) -eq 0)
+    Set-Shortcut $legacyDesktopShortcut $installedExe '' $userHotkey
+    Set-Shortcut $legacyStartShortcut $installedExe '' $otherHotkey
+    Report 'a link made by hand has no product AppUserModelID' ((Get-AppUserModelId $legacyDesktopShortcut) -eq '')
+    Report 'the old start menu shortcut keeps its product AppUserModelID beside a new hotkey' (
+        (Get-AppUserModelId $legacyStartShortcut) -eq $productAppId)
+    Report 'upgrade adding a desktop icon over personal links' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report "user's desktop link under the old name keeps its hotkey" (Test-Shortcut $legacyDesktopShortcut $installedExe '' $userHotkey)
+    Report 'old start menu shortcut the user gave a hotkey stays' (Test-Shortcut $legacyStartShortcut $installedExe '' $otherHotkey)
+    Report 'new shortcuts are made beside personal links' ((Test-Shortcut $shortcut $installedExe) -and (Test-Shortcut $desktopShortcut $installedExe))
+    Remove-TestInstall 'the upgrade over personal links'
+    Remove-Item -LiteralPath $legacyStartShortcut, $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+
+    Report 'old version without desktop icon, before a plain hand-made link' ((Invoke-Setup $v19Legacy $dir) -eq 0)
+    Set-Shortcut $legacyDesktopShortcut $installedExe
+    Report 'upgrade adding a desktop icon over a plain hand-made link' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report 'a hand-made link without the product AppUserModelID stays' (Test-Shortcut $legacyDesktopShortcut $installedExe)
+    Report 'the untouched old start menu shortcut is still replaced' (
+        -not (Test-Path -LiteralPath $legacyStartShortcut) -and (Test-Shortcut $shortcut $installedExe))
+    Remove-TestInstall 'the upgrade over a plain hand-made link'
+    Remove-Item -LiteralPath $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+
+    # 6. The user's own link under the new name is no replacement, and turning the desktop icon off replaces nothing.
+    Report 'old version with desktop icon, before a personal new-name link' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
+    Set-Shortcut $desktopShortcut $otherExe
+    Report 'upgrade turning the desktop icon off' ((Invoke-Setup $v110 $dir @('/MERGETASKS="!desktopicon"')) -eq 0)
+    Report 'old desktop shortcut stays without a desktop icon to replace it' (Test-Shortcut $legacyDesktopShortcut $installedExe)
+    Report "user's desktop link under the new name stays" (Test-Shortcut $desktopShortcut $otherExe)
+    Report 'old start menu shortcut is still replaced' (
+        -not (Test-Path -LiteralPath $legacyStartShortcut) -and (Test-Shortcut $shortcut $installedExe))
+    Remove-TestInstall 'the upgrade turning the desktop icon off'
+    Report "user's desktop link under the new name survives the uninstall" (Test-Shortcut $desktopShortcut $otherExe)
+    Remove-Item -LiteralPath $desktopShortcut, $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
 }
 
 $fakeBootstrapper = Join-Path $work 'fake-bootstrapper.exe'
