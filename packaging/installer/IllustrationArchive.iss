@@ -98,8 +98,9 @@ Source: "{#StageDir}\install-manifest.txt"; Flags: dontcopy
 
 [Icons]
 ; The ID is the one DesktopLauncher gives its window, so a pinned shortcut and the running app share a taskbar button.
-Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"
-Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon
+; ShouldWriteShortcut leaves a shortcut of the same name alone unless an earlier install of this folder made it.
+Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"; Check: ShouldWriteShortcut('{autoprograms}')
+Name: "{autodesktop}\{#AppDisplayName}"; Filename: "{app}\IllustrationArchive.exe"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon; Check: ShouldWriteShortcut('{autodesktop}')
 
 ; Releases before 1.0 created shortcuts under the old display name. RemoveLegacyShortcuts in [Code] removes them on
 ; upgrade, never by name alone: the user may own a shortcut with that name.
@@ -550,10 +551,11 @@ begin
   end;
 end;
 
-{ Returns why Link is not a shortcut this installer makes for AppExe, or an empty string when it is one. }
-function NotProductShortcut(const Link, AppExe: String; var Hotkey: String): String;
+{ Returns why Link is not a shortcut this installer makes for AppExe, as an installer leaves it, or an empty string when
+  it is one. A shortcut the user made has no AppUserModelID; a hotkey is always the user's. }
+function NotProductShortcut(const Link, AppExe: String): String;
 var
-  Target, Arguments, AppId: String;
+  Target, Arguments, Hotkey, AppId: String;
 begin
   if not FileExists(Link) then
     Result := Link + ' does not exist'
@@ -565,35 +567,65 @@ begin
     Result := Link + ' passes arguments'
   else if AppId <> '{#AppUserModelID}' then
     Result := Link + ' has the AppUserModelID "' + AppId + '"'
+  else if (Hotkey <> '') and (Hotkey <> '0') then
+    Result := Link + ' has the hotkey ' + Hotkey
   else
     Result := '';
 end;
 
-{ Returns why OldLink must stay, or an empty string once it is provably the shortcut an earlier release made for this
-  install and a working one from this install stands in its place: the registration found at start names this very
-  folder, both shortcuts open this folder's launcher with no arguments and carry the product's AppUserModelID, and the
-  old one has no hotkey the user set. A shortcut the user made has no AppUserModelID; one the user changed keeps
-  their change. On the desktop, only an install that makes the desktop icon replaces anything. }
-function WhyKeepLegacyShortcut(const OldLink, NewLink, AppDir, AppExe: String; OnDesktop: Boolean): String;
-var
-  Hotkey: String;
+{ Returns why this is not an upgrade or reinstall of the install registered at start, in its own folder, or an empty
+  string when it is one. Only such an install can have made a shortcut that opens AppExe. }
+function NotUpgradeInPlace(const AppDir, AppExe: String): String;
 begin
-  if OnDesktop and not WizardIsTaskSelected('desktopicon') then
-    Result := 'no desktop icon was asked for'
-  else if PreviousAppDir = '' then
+  if PreviousAppDir = '' then
     Result := 'no earlier install was registered'
   else if not SamePath(PreviousAppDir, AppDir) then
     Result := 'the earlier install was registered at ' + PreviousAppDir
   else if not FileExists(AppExe) then
     Result := AppExe + ' is missing'
+  else
+    Result := '';
+end;
+
+{ Check for [Icons]. Setup would overwrite a file of the same name and record it for uninstall, so a shortcut is
+  written only where nothing stands, or over the untouched one an earlier install of this folder made. Anything else
+  is the user's and stays as it is, outside the uninstall log. }
+function ShouldWriteShortcut(const Folder: String): Boolean;
+var
+  AppDir, AppExe, Link, Reason: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  AppExe := AddBackslash(AppDir) + ProcessName;
+  Link := AddBackslash(ExpandConstant(Folder)) + '{#AppDisplayName}.lnk';
+  if DirExists(Link) then
+    Reason := 'it is a folder'
+  else if not FileExists(Link) then
+    Reason := ''
   else begin
-    Result := NotProductShortcut(NewLink, AppExe, Hotkey);
-    if Result <> '' then
-      Result := 'no replacement, ' + Result
-    else begin
-      Result := NotProductShortcut(OldLink, AppExe, Hotkey);
-      if (Result = '') and (Hotkey <> '') and (Hotkey <> '0') then
-        Result := 'it has the hotkey ' + Hotkey;
+    Reason := NotUpgradeInPlace(AppDir, AppExe);
+    if Reason = '' then
+      Reason := NotProductShortcut(Link, AppExe);
+  end;
+  Result := Reason = '';
+  if not Result then
+    Log('Kept ' + Link + ': ' + Reason + '.');
+end;
+
+{ Returns why OldLink must stay, or an empty string once it is provably the shortcut an earlier release made for this
+  install and an untouched one from this install stands in its place. On the desktop, only an install that makes the
+  desktop icon replaces anything. }
+function WhyKeepLegacyShortcut(const OldLink, NewLink, AppDir, AppExe: String; OnDesktop: Boolean): String;
+begin
+  if OnDesktop and not WizardIsTaskSelected('desktopicon') then
+    Result := 'no desktop icon was asked for'
+  else begin
+    Result := NotUpgradeInPlace(AppDir, AppExe);
+    if Result = '' then begin
+      Result := NotProductShortcut(NewLink, AppExe);
+      if Result <> '' then
+        Result := 'no replacement, ' + Result
+      else
+        Result := NotProductShortcut(OldLink, AppExe);
     end;
   end;
 end;

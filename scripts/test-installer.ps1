@@ -540,6 +540,54 @@ function Test-InstallerRuns {
     Remove-TestInstall 'the upgrade turning the desktop icon off'
     Report "user's desktop link under the new name survives the uninstall" (Test-Shortcut $desktopShortcut $otherExe)
     Remove-Item -LiteralPath $desktopShortcut, $legacyDesktopShortcut -Force -ErrorAction SilentlyContinue
+
+    # 7. The user's own links under the new name are neither overwritten nor taken as a replacement, desktop icon or not.
+    $newNameHotkey = 'Ctrl+Alt+M'
+    $allShortcuts = $shortcut, $desktopShortcut, $legacyStartShortcut, $legacyDesktopShortcut
+    Report 'old version with desktop icon, before personal new-name links' ((Invoke-Setup $v19Legacy $dir $withDesktop) -eq 0)
+    Set-Shortcut $shortcut $otherExe
+    Set-Shortcut $desktopShortcut $otherExe '' $newNameHotkey
+    Report 'upgrade adding a desktop icon over personal new-name links' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report "user's start menu link under the new name is not overwritten" (
+        (Test-Shortcut $shortcut $otherExe) -and (Get-AppUserModelId $shortcut) -eq '')
+    Report "user's desktop link under the new name keeps its hotkey" (
+        (Test-Shortcut $desktopShortcut $otherExe '' $newNameHotkey) -and (Get-AppUserModelId $desktopShortcut) -eq '')
+    Report 'old shortcuts stay without a replacement' (
+        (Test-Shortcut $legacyStartShortcut $installedExe) -and (Test-Shortcut $legacyDesktopShortcut $installedExe))
+    Remove-TestInstall 'the upgrade over personal new-name links'
+    Report "user's links under the new name survive the uninstall after the upgrade" (
+        (Test-Shortcut $shortcut $otherExe) -and (Test-Shortcut $desktopShortcut $otherExe '' $newNameHotkey))
+    Remove-Item -LiteralPath $allShortcuts -Force -ErrorAction SilentlyContinue
+
+    # 8. A first install finds the user's own links under the new name.
+    Set-Shortcut $shortcut $otherExe
+    Set-Shortcut $desktopShortcut $otherExe '' $newNameHotkey
+    Report 'first install with desktop icon over personal new-name links' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Report "first install leaves the user's start menu link under the new name" (
+        (Test-Shortcut $shortcut $otherExe) -and (Get-AppUserModelId $shortcut) -eq '')
+    Report "first install leaves the user's desktop link under the new name and its hotkey" (
+        (Test-Shortcut $desktopShortcut $otherExe '' $newNameHotkey) -and (Get-AppUserModelId $desktopShortcut) -eq '')
+    Remove-TestInstall 'the first install over personal new-name links'
+    Report "user's links under the new name survive the uninstall of a first install" (
+        (Test-Shortcut $shortcut $otherExe) -and (Test-Shortcut $desktopShortcut $otherExe '' $newNameHotkey))
+    Remove-Item -LiteralPath $allShortcuts -Force -ErrorAction SilentlyContinue
+
+    # 9. A shortcut this installer made and the user then gave a hotkey is theirs, so it replaces no old shortcut either.
+    # The old shortcuts here are copies of the new ones, so they carry the product AppUserModelID too.
+    Report 'install making the new shortcuts' ((Invoke-Setup $v110 $dir $withDesktop) -eq 0)
+    Copy-Item -LiteralPath $shortcut $legacyStartShortcut
+    Copy-Item -LiteralPath $desktopShortcut $legacyDesktopShortcut
+    Report 'copies under the old name are product shortcuts' (
+        (Get-AppUserModelId $legacyStartShortcut) -eq $productAppId -and (Get-AppUserModelId $legacyDesktopShortcut) -eq $productAppId)
+    Set-Shortcut $shortcut $installedExe '' $newNameHotkey
+    Report 'a hotkey added to the new shortcut leaves its AppUserModelID' ((Get-AppUserModelId $shortcut) -eq $productAppId)
+    Report 'upgrade over a new shortcut the user gave a hotkey' ((Invoke-Setup $v111 $dir $withDesktop) -eq 0)
+    Report 'the new shortcut keeps the hotkey the user gave it' (Test-Shortcut $shortcut $installedExe '' $newNameHotkey)
+    Report 'the old start menu shortcut stays beside it' (Test-Shortcut $legacyStartShortcut $installedExe)
+    Report 'the untouched desktop shortcut still replaces the old one there' (
+        (Test-Shortcut $desktopShortcut $installedExe) -and -not (Test-Path -LiteralPath $legacyDesktopShortcut))
+    Remove-TestInstall 'the upgrade over a new shortcut with a hotkey'
+    Remove-Item -LiteralPath $allShortcuts -Force -ErrorAction SilentlyContinue
 }
 
 $fakeBootstrapper = Join-Path $work 'fake-bootstrapper.exe'
