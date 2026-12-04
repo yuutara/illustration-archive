@@ -164,12 +164,11 @@ public final class DesktopLauncher {
 			systemClose = true;
 			stop();
 		});
-		String savedProxy = DesktopSettings.savedProxy(home);
 		// Start library inspection + Spring Boot in parallel with SWT/WebView2 initialization.
 		timing.markBackgroundStart();
 		startInBackground(true);
 		long windowStart = System.nanoTime();
-		window = DesktopWindow.open(display, home, savedProxy, this::openInDefaultBrowser,
+		window = DesktopWindow.open(display, home, this::openInDefaultBrowser,
 				this::closeAction, this::stop, timing).orElse(null);
 		timing.recordWindowOpen(windowStart);
 		if (window == null) {
@@ -663,7 +662,7 @@ public final class DesktopLauncher {
 		Optional<BrowserWindow> browserWindow = BrowserWindow.find(home, System.getenv());
 		if (browserWindow.isPresent()) {
 			try {
-				browserWindow.get().open(current.sessionUri(), current.context().getBean(DesktopSettings.class).proxy());
+				browserWindow.get().open(current.sessionUri());
 				return;
 			} catch (IOException exception) {
 				exception.printStackTrace();

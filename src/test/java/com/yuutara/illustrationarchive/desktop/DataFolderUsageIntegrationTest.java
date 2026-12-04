@@ -59,7 +59,7 @@ class DataFolderUsageIntegrationTest {
 		HttpResponse<String> settingsBefore = send(running, cookie, get(running, "/api/desktop/settings"));
 		assertEquals(200, settingsBefore.statusCode());
 		JsonNode settingsJson = mapper.readTree(settingsBefore.body());
-		assertEquals(List.of("dataDirectory", "version", "proxy", "geminiKeySaved", "geminiVerifiedAt", "closeAction"),
+		assertEquals(List.of("dataDirectory", "version", "geminiKeySaved", "geminiVerifiedAt", "closeAction"),
 				fieldNames(settingsJson));
 
 		// GET before any scan does not walk the filesystem

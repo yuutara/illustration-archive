@@ -65,14 +65,11 @@ public class DesktopController {
 			int scanBudget, List<Integer> scanBudgets, String verifiedAt, String verifiedAccount) {
 	}
 
-	public record SettingsView(String dataDirectory, String version, String proxy, boolean geminiKeySaved,
+	public record SettingsView(String dataDirectory, String version, boolean geminiKeySaved,
 			String geminiVerifiedAt, CloseAction closeAction) {
 	}
 
 	public record ClientIdRequest(String clientId) {
-	}
-
-	public record ProxyRequest(String address) {
 	}
 
 	public record ReadLimitRequest(Integer reads) {
@@ -133,7 +130,7 @@ public class DesktopController {
 	@GetMapping("/api/desktop/settings")
 	public SettingsView settings() {
 		// jpackage writes the release number here; the jar's manifest only has Maven's version.
-		return new SettingsView(home.toString(), System.getProperty("jpackage.app-version", "开发版"), settings.proxy(),
+		return new SettingsView(home.toString(), System.getProperty("jpackage.app-version", "开发版"),
 				geminiKeys.saved(), evidence.aiVerifiedAt(), settings.closeAction());
 	}
 
@@ -153,12 +150,6 @@ public class DesktopController {
 		}
 		settings.saveReads(request.reads());
 		return connection(authorization.status());
-	}
-
-	@PutMapping("/api/desktop/settings/proxy")
-	public ResponseEntity<Void> saveProxy(@RequestBody ProxyRequest request) {
-		settings.saveProxy(request.address() == null ? "" : request.address().trim());
-		return ResponseEntity.noContent().build();
 	}
 
 	@PutMapping("/api/desktop/settings/gemini-key")

@@ -1279,17 +1279,10 @@ class DesktopXIntegrationTest {
 	}
 
 	@Test
-	void settingsValidateProxyAndOnlyOpenAllowedExternalLinks() throws Exception {
+	void settingsOnlyOpenAllowedExternalLinks() throws Exception {
 		DesktopServer.Running running = start();
 		String cookie = sessionCookie(running);
-		assertEquals(400, send(running, cookie, "PUT", "/api/desktop/settings/proxy", "{\"address\":\"not a proxy\"}").statusCode());
-		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/proxy", "{\"address\":\"127.0.0.1:7897\"}").statusCode());
-		assertEquals("127.0.0.1:7897", json(send(running, cookie, "GET", "/api/desktop/settings", null)).path("proxy").asText());
-		var selector = (java.net.ProxySelector.getDefault());
-		assertEquals(java.net.Proxy.Type.HTTP, selector.select(URI.create("https://api.x.com/2/users/me")).get(0).type());
-		assertEquals(java.net.Proxy.NO_PROXY, selector.select(URI.create("http://127.0.0.1:47391/")).get(0));
-		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/proxy", "{\"address\":\"\"}").statusCode());
-		assertEquals(java.net.Proxy.NO_PROXY, selector.select(URI.create("https://api.x.com/")).get(0));
+		assertFalse(json(send(running, cookie, "GET", "/api/desktop/settings", null)).has("proxy"));
 
 		assertEquals(400, send(running, cookie, "POST", "/api/desktop/open-external", "{\"url\":\"https://evil.example/\"}").statusCode());
 		assertEquals(400, send(running, cookie, "POST", "/api/desktop/open-external", "{\"url\":\"file:///C:/Windows/notepad.exe\"}").statusCode());

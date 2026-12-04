@@ -41,22 +41,18 @@ final class BrowserWindow {
 		return Optional.empty();
 	}
 
-	void open(URI uri, String manualProxy) throws IOException {
-		new ProcessBuilder(command(uri, manualProxy, Files.exists(profile))).start();
+	void open(URI uri) throws IOException {
+		new ProcessBuilder(command(uri, Files.exists(profile))).start();
 	}
 
 	/** Size is only set on first use: afterwards the profile remembers where the user put the window. */
-	List<String> command(URI uri, String manualProxy, boolean profileExists) {
+	List<String> command(URI uri, boolean profileExists) {
 		// Without the last two, Edge signs the Windows account into this profile and asks about syncing it.
 		List<String> command = new ArrayList<>(List.of(executable.toString(), "--app=" + uri,
 				"--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
 				"--disable-sync", "--disable-features=msImplicitSignin"));
 		if (!profileExists) {
 			command.add("--window-size=1440,900");
-		}
-		if (!manualProxy.isEmpty()) {
-			// Inbox images load from X's CDN in this window, so they need the same route as the server.
-			command.add("--proxy-server=" + manualProxy);
 		}
 		return command;
 	}

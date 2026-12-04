@@ -94,19 +94,6 @@
         <p class="set-note"><b>上传</b>：只有在看图器点“翻译画面文字”时，才会把这件作品的静态图片（最多 4 张，最长边缩到 2048 px）从本机上传到 Google Gemini。<b>费用</b>：Key 所属项目没有启用结算时使用免费额度，用完后会提示稍后再试；启用了结算的项目按 Google 价目计费，所以不能保证一定免费。<b>隐私</b>：使用免费额度时，Google 可能用这些内容改进产品，也可能由人工审核，请不要分析隐私或敏感图片。<b>地区</b>：Gemini API 仅在<a data-external href="https://ai.google.dev/gemini-api/docs/available-regions" target="_blank" rel="noreferrer">官方支持的国家或地区</a>提供，且官方条款要求年满 18 岁并面向专业或商业用途。详见 <a data-external href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">Google 官方价格说明</a>。</p>
     </section>
 
-    <section class="set-section" id="network">
-        <h2>网络</h2>
-        <label class="set-field">
-            <span>代理地址</span>
-            <input id="proxy" type="text" autocomplete="off" spellcheck="false" maxlength="128" placeholder="留空则跟随 Windows 代理设置，例如 127.0.0.1:7890">
-        </label>
-        <p class="set-error" id="proxy-error" role="alert" hidden></p>
-        <div class="set-actions">
-            <button class="btn btn-ink" id="proxy-save" type="button">保存</button>
-        </div>
-        <p class="set-note">连接 X 和 Gemini 时使用。留空时跟随 Windows 代理设置，应用不会更改系统代理。修改后，X 收藏里的图片需要重新打开应用才会走新的代理。</p>
-    </section>
-
     <section class="set-section" id="mobile">
         <h2>手机访问</h2>
         <p>在同一个 Wi-Fi 下，用手机扫码就能浏览、搜索图库，长按图片保存到相册或发给朋友。默认关闭，只有配对过的手机能看。</p>

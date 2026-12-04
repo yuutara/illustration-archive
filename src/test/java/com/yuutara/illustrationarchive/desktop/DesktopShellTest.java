@@ -8,9 +8,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Proxy;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,11 +39,11 @@ class DesktopShellTest {
 
 		Path chrome = install("Google\\Chrome\\Application\\chrome.exe");
 		assertEquals(chrome.toString(), BrowserWindow.find(home, environment).orElseThrow()
-				.command(URI.create("http://127.0.0.1:1/"), "", true).get(0));
+				.command(URI.create("http://127.0.0.1:1/"), true).get(0));
 
 		Path edge = install("Microsoft\\Edge\\Application\\msedge.exe");
 		assertEquals(edge.toString(), BrowserWindow.find(home, environment).orElseThrow()
-				.command(URI.create("http://127.0.0.1:1/"), "", true).get(0));
+				.command(URI.create("http://127.0.0.1:1/"), true).get(0));
 	}
 
 	@Test
@@ -56,16 +53,15 @@ class DesktopShellTest {
 		BrowserWindow window = BrowserWindow.find(home, Map.of("ProgramFiles", base.toString())).orElseThrow();
 		URI session = URI.create("http://127.0.0.1:47391/desktop/session?token=abc");
 
-		List<String> first = window.command(session, "", false);
+		List<String> first = window.command(session, false);
 		assertTrue(first.contains("--app=" + session));
 		assertTrue(first.contains("--user-data-dir=" + home.resolve("window")));
 		assertTrue(first.contains("--window-size=1440,900"));
 		assertTrue(first.contains("--disable-sync") && first.contains("--disable-features=msImplicitSignin"),
 				"the app window must not sign in or ask to sync the Windows account");
 
-		List<String> later = window.command(session, "127.0.0.1:7897", true);
+		List<String> later = window.command(session, true);
 		assertFalse(later.contains("--window-size=1440,900"), "the profile remembers where the user put the window");
-		assertTrue(later.contains("--proxy-server=127.0.0.1:7897"));
 	}
 
 	@Test
@@ -126,14 +122,6 @@ class DesktopShellTest {
 	}
 
 	@Test
-	void theLauncherReadsTheManualProxyBeforeSpringStarts() throws IOException {
-		assertEquals("", DesktopSettings.savedProxy(base));
-		Files.createDirectories(base.resolve("config"));
-		Files.writeString(base.resolve("config").resolve("settings.properties"), "proxy.address=127.0.0.1\\:1080\n");
-		assertEquals("127.0.0.1:1080", DesktopSettings.savedProxy(base));
-	}
-
-	@Test
 	void anEarlierLibraryStaysWhereItIsAndANewOneGetsTheProductName() throws IOException {
 		assertEquals(base.resolve("IllustrationArchive"), DesktopServer.homeUnder(base));
 
@@ -162,18 +150,6 @@ class DesktopShellTest {
 		assertEquals(32, DesktopTray.iconSize(32), "200 %");
 		assertEquals(30, DesktopTray.iconSize(28), "between sizes it picks the next larger one");
 		assertEquals(256, DesktopTray.iconSize(512));
-	}
-
-	@Test
-	void aManualProxyNeverAppliesToLoopback() {
-		DesktopProxySelector selector = DesktopProxySelector.installed();
-		try {
-			selector.useManual(InetSocketAddress.createUnresolved("127.0.0.1", 7897));
-			assertEquals(Proxy.Type.HTTP, ProxySelector.getDefault().select(URI.create("https://api.x.com/")).get(0).type());
-			assertEquals(Proxy.NO_PROXY, ProxySelector.getDefault().select(URI.create("http://localhost:47392/x/callback")).get(0));
-		} finally {
-			selector.useManual(null);
-		}
 	}
 
 	@Test

@@ -34,8 +34,7 @@ import java.util.stream.IntStream;
 
 /**
  * The app's window: an SWT shell holding WebView2, owned by this JVM. WebView2 keeps its own profile in the data
- * folder and, unless Settings names a proxy, follows the Windows proxy settings by itself, so nothing here touches
- * the network.
+ * folder and follows the Windows network settings automatically, so nothing here touches the network.
  *
  * <p>The shell opens fully transparent and appears once the page reports its first screen, or shortly after the load
  * if it never does, which avoids a white flash and an empty wall. The splash image covers that time.
@@ -48,7 +47,6 @@ final class DesktopWindow {
 
 	private static final String TITLE = "Amairo";
 	private static final String DATA_DIR_PROPERTY = "org.eclipse.swt.browser.EdgeDataDir";
-	private static final String BROWSER_ARGS_PROPERTY = "org.eclipse.swt.browser.EdgeArgs";
 	static final int[] ICON_SIZES = {16, 20, 24, 30, 32, 36, 40, 48, 64, 256};
 	private static final String ASK_SCRIPT = "window.CClose && window.CClose.ask()";
 	/** How long the page has to confirm it is asking before the window asks by itself. */
@@ -94,12 +92,9 @@ final class DesktopWindow {
 	}
 
 	/** @return empty when WebView2 is not available, which the launcher answers with its fallback */
-	static Optional<DesktopWindow> open(Display display, Path home, String manualProxy, Consumer<URI> openExternal,
+	static Optional<DesktopWindow> open(Display display, Path home, Consumer<URI> openExternal,
 			Supplier<CloseAction> closeAction, Runnable quit, StartupTiming timing) {
 		System.setProperty(DATA_DIR_PROPERTY, home.resolve("webview2").toString());
-		if (!manualProxy.isEmpty()) {
-			System.setProperty(BROWSER_ARGS_PROPERTY, "--proxy-server=" + manualProxy);
-		}
 		Path stateFile = home.resolve("config").resolve("window.properties");
 		WindowState saved = WindowState.load(stateFile);
 		WindowState.Rect bounds = saved.placedOn(monitors(display), rect(display.getPrimaryMonitor().getClientArea()));

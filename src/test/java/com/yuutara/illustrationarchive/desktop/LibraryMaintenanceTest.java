@@ -126,7 +126,7 @@ class LibraryMaintenanceTest {
 		importPng("red.png", Color.RED);
 		importPng("blue.png", Color.BLUE);
 		assertEquals(201, send("POST", "/api/tags", "{\"name\":\"备份前\"}").statusCode());
-		assertEquals(204, send("PUT", "/api/desktop/settings/proxy", "{\"address\":\"127.0.0.1:7890\"}").statusCode());
+		assertEquals(204, send("PUT", "/api/desktop/settings/close-action", "{\"action\":\"TRAY\"}").statusCode());
 		saveTo = backups.resolve("library");
 
 		HttpResponse<String> started = send("POST", "/api/desktop/backup", null);
@@ -146,7 +146,7 @@ class LibraryMaintenanceTest {
 		assertTrue(deleted.statusCode() < 300, deleted.body());
 		assertEquals(1, jdbc().queryForObject("SELECT COUNT(*) FROM illustration WHERE trashed_at IS NULL", Integer.class));
 		assertEquals(201, send("POST", "/api/tags", "{\"name\":\"备份后\"}").statusCode());
-		assertEquals(204, send("PUT", "/api/desktop/settings/proxy", "{\"address\":\"127.0.0.1:7891\"}").statusCode());
+		assertEquals(204, send("PUT", "/api/desktop/settings/close-action", "{\"action\":\"EXIT\"}").statusCode());
 		Map<Path, byte[]> config = files(home.resolve("config"));
 
 		openFrom = backup;
@@ -174,7 +174,7 @@ class LibraryMaintenanceTest {
 		Map<Path, byte[]> after = files(home.resolve("config"));
 		assertEquals(config.keySet(), after.keySet());
 		config.forEach((file, bytes) -> assertArrayEquals(bytes, after.get(file), file + " must not change"));
-		assertTrue(body(send("GET", "/api/desktop/settings", null)).get("proxy").asString().endsWith("7891"));
+		assertEquals("EXIT", body(send("GET", "/api/desktop/settings", null)).get("closeAction").asString());
 		assertEquals(home.resolve("recovery").resolve(id).resolve("previous"), restored.location());
 		assertEquals(1, new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
 				LibraryBackup.url(restored.location().resolve("data")), "sa", ""))
@@ -461,7 +461,7 @@ class LibraryMaintenanceTest {
 	void anImportFromSettingsReplacesTheWholeLibraryWithTheOldOneUpgradedAndKeepsThePreviousOne() throws Exception {
 		importPng("red.png", Color.RED);
 		assertEquals(201, send("POST", "/api/tags", "{\"name\":\"导入前才有\"}").statusCode());
-		assertEquals(204, send("PUT", "/api/desktop/settings/proxy", "{\"address\":\"127.0.0.1:7890\"}").statusCode());
+		assertEquals(204, send("PUT", "/api/desktop/settings/close-action", "{\"action\":\"TRAY\"}").statusCode());
 		Map<Path, byte[]> config = files(home.resolve("config"));
 		JdbcTemplate old = oldLibrary(null);
 		List<String> v7Tables = LegacyMigrationTest.TABLES.subList(0, LegacyMigrationTest.TABLES.size() - 1);

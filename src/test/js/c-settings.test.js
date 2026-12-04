@@ -58,7 +58,7 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
     const fetch = async (url, options = {}) => {
         app.reads.push(url);
         if (url === "/api/x-auth/status") return reply(200, app.connection);
-        if (url === "/api/desktop/settings") return reply(200, { dataDirectory: "D:\\data", version: "1", proxy: "", geminiKeySaved: keySaved, geminiVerifiedAt: verifiedAt, closeAction: saved });
+        if (url === "/api/desktop/settings") return reply(200, { dataDirectory: "D:\\data", version: "1", geminiKeySaved: keySaved, geminiVerifiedAt: verifiedAt, closeAction: saved });
         if (url === "/api/desktop/mobile") return reply(200, app.mobile);
         sent.push([url, options]);
         if (answer) return reply(...await answer(url, options));
@@ -627,13 +627,10 @@ test("a successful save morphs the button itself into 已保存, and a failed on
     await settle();
     assert.deepEqual(app.motion.calls.filter(([kind]) => kind === "saved").map(([, button]) => button), [app.element("ai-save")]);
     assert.equal(app.element("ai-save").textContent, "替换", "the label to morph back to is already the new one");
-    app.element("proxy").value = "127.0.0.1:7890";
-    app.element("proxy-save").listeners.get("click")({});
-    await settle();
-    assert.equal(app.motion.calls.filter(([kind]) => kind === "saved").at(-1)[1], app.element("proxy-save"));
 
     const failing = await setup({ accept: false });
-    failing.element("proxy-save").listeners.get("click")({});
+    failing.element("ai-key").value = "fake-key";
+    failing.element("ai-save").listeners.get("click")({});
     await settle();
     assert.equal(failing.motion.calls.filter(([kind]) => kind === "saved").length, 0);
 });
@@ -655,11 +652,6 @@ test("a missing or malformed value marks its box and shakes it, every time, and 
     app.element("x-client-id").value = " ";
     app.element("x-actions").click("在浏览器中授权");
     assert.equal(shakes().at(-1), app.element("x-client-id"));
-    app.element("proxy").value = "nonsense";
-    app.element("proxy-save").listeners.get("click")({});
-    await settle();
-    assert.equal(shakes().at(-1), app.element("proxy"));
-    assert.equal(app.element("proxy-error").textContent, "格式应类似 127.0.0.1:7890");
 });
 
 test("the phone permission is a switch whose flip only animates once someone has touched it", () => {

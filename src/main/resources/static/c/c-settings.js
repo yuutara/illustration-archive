@@ -34,7 +34,7 @@
      * 校验失败：输入框标红（aria-invalid，错误态）并轻颤一下（CMotion.shake，只是一次动画）。
      * 两者分开：同一个错误再点一次照样会颤，开始改字时只撤掉红框
      */
-    const VALIDATED = ['x-client-id', 'ai-key', 'proxy'];
+    const VALIDATED = ['x-client-id', 'ai-key'];
     function invalid(inputId, errorId, text) {
         showError(errorId, text);
         $(inputId).setAttribute('aria-invalid', 'true');
@@ -628,17 +628,6 @@
         });
     }
 
-    async function saveProxy() {
-        showError('proxy-error', '');
-        try {
-            await send('/api/desktop/settings/proxy', 'PUT', { address: $('proxy').value.trim() });
-            showSaved($('proxy-save'));
-            toast('已保存');
-        } catch (e) {
-            invalid('proxy', 'proxy-error', '格式应类似 127.0.0.1:7890');
-        }
-    }
-
     const closeChoices = () => [...document.querySelectorAll('input[name="close-action"]')];
     let closeAction = 'ASK';
 
@@ -663,7 +652,6 @@
             const settings = await send('/api/desktop/settings', 'GET');
             $('data-dir').textContent = settings.dataDirectory;
             $('version').textContent = settings.version;
-            $('proxy').value = settings.proxy;
             renderKey(settings.geminiKeySaved, settings.geminiVerifiedAt);
             closeAction = settings.closeAction;
             renderCloseAction();
@@ -675,7 +663,6 @@
 
     $('ai-save').addEventListener('click', saveKey);
     $('ai-clear').addEventListener('click', clearKey);
-    $('proxy-save').addEventListener('click', saveProxy);
     closeChoices().forEach((choice) => choice.addEventListener('change', () => saveCloseAction(choice.value)));
     $('data-open').addEventListener('click', async () => {
         try {
