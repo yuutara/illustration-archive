@@ -53,7 +53,7 @@ test("upstream failures become an action the user can take", () => {
     assert.match(failed(403), /权限/);
     assert.match(failed(429), /过一会儿/);
     assert.match(failed(503), /暂时不可用/);
-    assert.match(failed(null), /网络或设置中的代理/);
+    assert.match(failed(null), /检查网络连接.*进度已保存/);
 });
 
 test("an invalid cursor is named instead of being reported as a network problem", () => {

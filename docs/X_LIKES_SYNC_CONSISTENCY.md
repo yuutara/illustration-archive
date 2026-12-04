@@ -2,7 +2,7 @@
 
 V0.5 maintenance 修复工作包。2026-10-14 至 10-15 在独立分支 `codex/x-likes-sync-consistency` 实施（修复提交 `5800c64`），2026-10-15 经 PR #1 合并到 `v0.5-ai-analysis`（合并提交 `4645b22`），`v0.5.0` tag 未改变。当时最终 Patch 通过 Review，V7 真实迁移与首次受控真实 X Sync 均验收成功；**首次验收时 Recent 追赶和 History 补齐都没有完成，首次同步成功不等于全量 Likes 已同步。**
 
-实施阶段的完整测试流水与 29 个修改文件清单已移入 [PROJECT_HISTORY.md](PROJECT_HISTORY.md#x-likes-同步一致性改进)；当前项目阶段见 [PROJECT_STATE.md](PROJECT_STATE.md)。
+早期实施与测试明细已归档至项目历史记录；当前项目阶段见 [PROJECT_STATE.md](PROJECT_STATE.md)。
 
 ## 同步与预算
 

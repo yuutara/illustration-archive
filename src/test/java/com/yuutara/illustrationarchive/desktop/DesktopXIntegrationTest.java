@@ -1290,6 +1290,27 @@ class DesktopXIntegrationTest {
 	}
 
 	@Test
+	void legacyProxySettingIsIgnoredOnStartupAndDroppedOnSave() throws Exception {
+		Path settingsFile = home.resolve("config").resolve("settings.properties");
+		Files.createDirectories(settingsFile.getParent());
+		Files.writeString(settingsFile, "proxy.address=127.0.0.1\\:7897\nwindow.close-action=tray\n", StandardCharsets.UTF_8);
+
+		DesktopServer.Running running = start();
+		String cookie = sessionCookie(running);
+		JsonNode settings = json(send(running, cookie, "GET", "/api/desktop/settings", null));
+		assertEquals("TRAY", settings.path("closeAction").asText());
+		assertFalse(settings.has("proxy"));
+		var selected = java.net.ProxySelector.getDefault().select(URI.create("https://api.x.com/"));
+		assertFalse(selected.stream().anyMatch(p -> p.address() instanceof java.net.InetSocketAddress addr
+				&& addr.getPort() == 7897 && "127.0.0.1".equals(addr.getHostString())));
+
+		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/close-action", "{\"action\":\"EXIT\"}").statusCode());
+		String saved = Files.readString(settingsFile, StandardCharsets.UTF_8);
+		assertFalse(saved.contains("proxy.address"), saved);
+		assertTrue(saved.contains("window.close-action=exit"), saved);
+	}
+
+	@Test
 	void theReadLimitChosenInSettingsBoundsTheNextSyncAndSurvivesARestart() throws Exception {
 		DesktopServer.Running running = start();
 		String cookie = sessionCookie(running);

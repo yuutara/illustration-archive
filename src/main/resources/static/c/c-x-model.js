@@ -33,7 +33,7 @@
         if (status === 403) return 'X 拒绝了请求：可能是额度不足，或应用没有读取点赞的权限。请到开发者控制台查看。';
         if (status === 429) return 'X 限制了请求频率，请过一会儿再试。进度已保存。';
         if (status >= 500) return 'X 暂时不可用，请稍后再试。进度已保存。';
-        return '无法连接 X，请检查网络或设置中的代理。进度已保存。';
+        return '无法连接 X，请检查网络连接。进度已保存。';
     }
 
     /*
@@ -201,7 +201,7 @@
         // CDN 只说明这次取不到，作品是否还在要到 X 上才知道
         if (/CDN request failed with HTTP 404/i.test(reason)) return 'X 的图片服务器找不到这张图，可以到 X 上确认';
         if (/CDN request failed with HTTP 403/i.test(reason)) return 'X 的图片服务器拒绝访问，可能是受保护的内容';
-        if (/download|network|interrupted/i.test(reason)) return '图片下载失败，请检查网络或代理';
+        if (/download|network|interrupted/i.test(reason)) return '图片下载失败，请检查网络连接';
         return '归档失败，可以重试';
     }
 
@@ -257,7 +257,7 @@
             DENIED: '你在 X 上取消了授权。',
             REJECTED: 'X 没有完成授权，请重试。',
             EXCHANGE_FAILED: 'X 没有接受这次授权。请确认 Client ID 正确、应用类型是 Native App（Web App 和 Automated App 不能用），回调地址也完全一致。',
-            NETWORK: '无法连接 X，请检查网络或下方的代理设置。',
+            NETWORK: '无法连接 X，请检查网络连接。',
             SAVE_FAILED: 'X 已同意授权，但本机没能保存，这次授权已作废。请检查磁盘空间和数据文件夹的写入权限后重试。'
         }[code] || '授权没有完成，请重试。';
     }

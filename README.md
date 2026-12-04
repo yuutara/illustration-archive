@@ -10,7 +10,7 @@ Illustration Archive 解决的是“把散落在本地的插画文件整理成�
 
 本项目当前无用户鉴权，定位为 local-first 个人工具，不应直接暴露到公网或不可信局域网。直接用 IDEA 或 `spring-boot:run` 启动时，Spring Boot 默认监听所有网卡；只在本机使用时，可在被 Git 忽略的 `config/application-local.properties` 中设置 `server.address=127.0.0.1`。Docker Compose 已只映射到本机 `127.0.0.1:8080`。
 
-最新发布为 `v0.5.0`。项目正在产品化为普通用户双击即用的 Windows 桌面应用（内置 H2，不需要 MySQL、Java 或命令行），路线见 [DESKTOP_ROADMAP](docs/DESKTOP_ROADMAP.md)；下文主要介绍原服务器运行方式。当前状态与近期健康基线见 [PROJECT_STATE](docs/PROJECT_STATE.md)，X Likes 同步设计见 [同步一致性说明](docs/X_LIKES_SYNC_CONSISTENCY.md)，历史阶段与验收记录见 [PROJECT_HISTORY](docs/PROJECT_HISTORY.md)。
+最新发布为 `v0.5.0`。项目正在产品化为普通用户双击即用的 Windows 桌面应用（内置 H2，不需要 MySQL、Java 或命令行），路线见 [DESKTOP_ROADMAP](docs/DESKTOP_ROADMAP.md)；下文主要介绍原服务器运行方式。当前状态与近期健康基线见 [PROJECT_STATE](docs/PROJECT_STATE.md)，X Likes 同步设计见 [同步一致性说明](docs/X_LIKES_SYNC_CONSISTENCY.md)。
 
 本项目按 [MIT 协议](LICENSE) 开源。
 
@@ -47,7 +47,7 @@ Viewer 提供适应窗口、1:1、放大/缩小及拖动查看；GIF 沿用原�
 
 Inbox 支持整卡选中反馈、当前页已选数量和 sticky 操作栏；图片点击只打开统一 Viewer，文字可选择，卡片背景可切换勾选。Archive/Skip 请求与后续列表读取期间保留旧卡片，新数据成功读取后才替换，并按 item ID 恢复附近位置；成功摘要短暂显示，成功归档的 Detail 链接直接显示，最近完整结果仍可展开。Archive 的失败/重复原因贴近对应卡片，支持明确重新选择；Skip 仅展示后端实际处理数量。结果未知或列表更新失败时先重新加载核对状态，不自动重试写入。选择始终仅作用于当前加载页，刷新成功后清空。
 
-实现不增加前端依赖或构建步骤。各阶段已运行的自动化检查和真实浏览器验证范围见 [PROJECT_HISTORY](docs/PROJECT_HISTORY.md)；正式部署需要让应用重新加载更新后的静态资源。
+实现不增加前端依赖或构建步骤。正式部署需要让应用重新加载更新后的静态资源。
 
 ## 技术栈
 
@@ -292,7 +292,6 @@ Tag ID 会先校验存在性，并去除重复 ID，然后在同一数据库事�
 ├─ docs/
 │  ├─ PROJECT_STATE.md         # 当前阶段与健康基线
 │  ├─ X_LIKES_SYNC_CONSISTENCY.md
-│  ├─ PROJECT_HISTORY.md       # 历史归档，按需阅读
 │  └─ screenshots/
 ├─ src/
 │  ├─ main/
@@ -544,7 +543,7 @@ MySQL 外部测试会经过真实 Spring 事务代理和 Flyway，但只能指�
 | V0.4 | `v0.4.0` | 配置外置、Docker Compose、CI、存储抽象与 S3 实验、OAuth 自动续期、Inbox 分页 |
 | V0.5 | `v0.5.0` | 统一 Viewer、Masonry、搜索与筛选、Inspector、X animated media、Dark Mode、Gemini 分析 |
 
-所有 tag 均已发布。V0.5 已正式封版，之后的 X Likes 同步一致性修复属于 maintenance，没有改变 `v0.5.0`。当前默认仍为单机、本地文件系统存储；X 授权使用 Developer Console 手工生成的初始 Token 并在本机按需刷新，没有浏览器授权回调、后台自动同步或用户认证。当前状态见 [PROJECT_STATE](docs/PROJECT_STATE.md)，各版本的发布与真实验收记录见 [PROJECT_HISTORY](docs/PROJECT_HISTORY.md)。
+所有 tag 均已发布。V0.5 已正式封版，之后的 X Likes 同步一致性修复属于 maintenance，没有改变 `v0.5.0`。当前默认仍为单机、本地文件系统存储；X 授权使用 Developer Console 手工生成的初始 Token 并在本机按需刷新，没有浏览器授权回调、后台自动同步或用户认证。当前状态与近期进展见 [PROJECT_STATE](docs/PROJECT_STATE.md)。
 
 ## Roadmap
 

@@ -179,6 +179,7 @@ public class DesktopSettings implements XLikeSyncReadLimit {
 		Properties before = new Properties();
 		before.putAll(values);
 		edit.run();
+		values.remove("proxy.address");
 		try {
 			write();
 		} catch (UncheckedIOException failed) {
