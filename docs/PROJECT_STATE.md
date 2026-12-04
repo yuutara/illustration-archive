@@ -63,6 +63,8 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 0.7.1 覆盖包已交付启用。1.0.0 候选包已完成 `f00cd9a` 快捷方式 `[Icons]` 保护修复与 **170/170** 回归验证，并从 `f00cd9a` 重建候选包（含空间占用 `2e2e50a`、5 套天色 `b2a2860`、Amairo 显示名 `68ea331` 及隔离真窗 B 级合验），已获 Codex C 级签收。覆盖现役 0.7.1 时沿用原安装目录，升级时机与正式发布由用户决定。AppCDS 放 1.x。
 
+1.x（第五轮 `R5.x`）融合规划已于 12-04 经用户确认落档，见 [ROADMAP_1X](ROADMAP_1X.md)，尚未开工、不新增任何授权。建议先走 Fast Lane（CI 的 Testcontainers、作者/标签搜索 LIKE 转义、原图/缩略图 HTTP 缓存头、图库重复子查询清理、`ThumbnailService` 内存防护），再分两个对话并行开 R5.1 同步头部优先与 R5.2 AI 稳定性。标“待定”的项做到对应包前再定。
+
 ## 文档导航
 
 | 文档 | 何时阅读 |
@@ -70,5 +72,6 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 | [PROJECT_MAP](PROJECT_MAP.md) | 用户视角的路线、能力进度、待决定事项和想法池 |
 | [README](../README.md) | 涉及运行、API 或设计 |
 | [DESKTOP_ROADMAP](DESKTOP_ROADMAP.md) | 规划桌面工作 |
+| [ROADMAP_1X](ROADMAP_1X.md) | 规划或实施 1.x（第五轮）工作包 |
 | [DESKTOP_POC](DESKTOP_POC.md) | 涉及桌面架构、H2 或打包 |
 | [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md) | 涉及 X Sync |
