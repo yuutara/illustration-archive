@@ -56,17 +56,11 @@ final class XLikeRecentSweep {
 				s.headIds(), s.matched(), s.orderNext(), s.orderFloor(), s.coverageToEnd());
 	}
 
-	RecentState step(RecentState current, XLikePage page) {
-		return step(current, page, false);
-	}
-
 	/**
 	 * The checkpoint after {@code page}: null when the page must be retried, otherwise ACTIVE, VERIFY (joined after
 	 * the first page, so the head may have moved meanwhile), CAUGHT_UP (joined on the first page) or INVALID.
-	 * {@code replacing}: the first page of a sweep that replaces this slot's old one in the same transaction. The
-	 * saved cursor digests are still the old sweep's then, and X may hand out the same cursor for the same position.
 	 */
-	RecentState step(RecentState current, XLikePage page, boolean replacing) {
+	RecentState step(RecentState current, XLikePage page) {
 		if (page.upstreamErrorCount() > 0) return null; // Data may commit; this page must be retried.
 		List<String> ids = postIds(page);
 		List<String> head = current.headIds() == null ? ids : current.headIds();
@@ -79,7 +73,7 @@ final class XLikeRecentSweep {
 		}
 		String status = (!page.hasMore() || joined) ? (current.headIds() == null ? "CAUGHT_UP" : "VERIFY") : "ACTIVE";
 		if ("ACTIVE".equals(status) && (page.nextToken() == null || page.nextToken().isBlank()
-				|| page.nextToken().equals(current.nextToken()) || (!replacing && seen(page.nextToken())))) status = "INVALID";
+				|| page.nextToken().equals(current.nextToken()) || seen(page.nextToken()))) status = "INVALID";
 		return new RecentState(page.nextToken(), current.maxResults(), status,
 				"CAUGHT_UP".equals(status) ? head : current.anchorIds(), head, "CAUGHT_UP".equals(status) ? 0 : matched,
 				Math.subtractExact(current.orderNext(), page.candidates().size()), current.orderFloor(),
@@ -93,15 +87,6 @@ final class XLikeRecentSweep {
 	/** Window Posts that may be missing (unliked since the window was saved) and still let a run reach the window. */
 	static int gapsAllowed(int size) {
 		return size >= 10 ? 2 : size >= 6 ? 1 : 0;
-	}
-
-	/**
-	 * Posts of a window a page has to end with to show, on its own, that the window now starts right below the Posts
-	 * above them: more than half of it. A shorter tail may be Posts unliked and liked again in the window's order on top
-	 * of Likes not read yet, so it has to be followed onto the next page first.
-	 */
-	static int trustedTail(int size) {
-		return size / 2 + 1;
 	}
 
 	/**

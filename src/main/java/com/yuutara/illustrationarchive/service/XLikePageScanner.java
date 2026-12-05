@@ -36,11 +36,10 @@ final class XLikePageScanner {
 	}
 
 	/**
-	 * Fetches one page without saving it, so the head check can decide where it belongs first: the first page
-	 * ({@code token} null), or the one after it. A failure is recorded on {@code result} and returns null; nothing is
-	 * saved either way.
+	 * Fetches one page without saving it, so the head check can decide where it belongs first. A failure is recorded
+	 * on {@code result} and returns null; nothing is saved either way.
 	 */
-	XLikePage fetch(String userId, int size, String token, XLikeSyncBudget.Usage usage, XLikeSyncScan result) {
+	XLikePage fetch(String userId, int size, XLikeSyncBudget.Usage usage, XLikeSyncScan result) {
 		String stop = usage.stopBefore(size);
 		if (stop != null) {
 			result.reason = stop;
@@ -48,9 +47,9 @@ final class XLikePageScanner {
 			return null;
 		}
 		try {
-			XLikePage page = client.fetchRecentLikes(userId, size, token, () -> usage.reserve(size));
+			XLikePage page = client.fetchRecentLikes(userId, size, null, () -> usage.reserve(size));
 			result.scanned += page.candidates().size();
-			if (result.firstPage == null) result.firstPage = page;
+			result.firstPage = page;
 			return page;
 		} catch (XLikeSyncBudget.LimitReached failure) {
 			result.reason = failure.reason;

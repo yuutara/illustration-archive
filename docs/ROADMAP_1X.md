@@ -110,6 +110,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 - `CONTINUE_BACKFILL` 遇 B `INVALID` 不请求 X，History 也不读，等用户重置；H 未闭合时不动 H，报告 `HEAD_PENDING`。
 - 只有 `sync()` 改为 `tryLock` 返回 409；单独的 `/sync/recent`、`/sync/continuation` 仍阻塞等待。
 - 取消 History 预留页：两个按钮各自独占本次预算。
+- ~~H 开着时折叠 / 拼接~~：20ead3d 第三轮复核后已撤回折叠与上移拼接，改用用户选定的**方案 B（先收完旧 H）+ 2a**：H 开着时探测页新赞单独置顶提交并计入新增额度，不移动检查点，剩余预算沿旧 H 游标收尾；偏移游标在其上取消已读点赞时的跳过记为已知限制，详见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。
 
 **否决**
 

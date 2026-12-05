@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -85,19 +87,23 @@ class XLikeHeadFirstSyncTest {
 	}
 
 	@Test
-	void threeOverBudgetBurstsCollapseIntoOneHeadSweepAndStillComplete() throws Exception {
+	void overBudgetBurstsAboveAnOpenHeadSweepNeverReplaceItAndStillComplete() throws Exception {
 		var run = ranked(true);
 		var window = run.f.recentState.anchorIds();
+		RecentState opened = null;
 		for (String group : List.of("a", "b", "c")) {
 			run.add(group, 80);
 			int before = requests(run);
 			var report = run.sync();
 			assertEquals(2, requests(run) - before, "the head check and one head sweep page");
 			assertEquals("ACTIVE", report.headStatus());
-			// Never more than one head sweep: a new burst that cannot reach the open one replaces it, anchored where
-			// the backlog's coverage starts, and rereads what the old one had read.
+			if (opened == null) opened = run.f.headState;
+			// One head sweep the whole time, anchored where the backlog's coverage starts: a later burst's newest page is
+			// kept on top at once, and the sweep goes on over its own range. Its head window never moves up to them.
+			assertEquals(opened.orderFloor(), run.f.headState.orderFloor(), group);
 			assertEquals(window, run.f.headState.anchorIds());
-			assertEquals(ids(group, 25), run.f.headState.headIds());
+			assertEquals(ids("a", 25), run.f.headState.headIds());
+			assertTrue(run.f.stored.keySet().containsAll(ids(group, 25)), group + ": the newest page at once");
 			assertEquals("CAUGHT_UP", run.f.recentState.status(), "the backlog sweep is not touched");
 		}
 		run.finish(40);
@@ -325,25 +331,6 @@ class XLikeHeadFirstSyncTest {
 	}
 
 	@Test
-	void p2ACollapseThatGetsTheOldCursorBackStillOpensTheNewHeadSweep() throws Exception {
-		var run = ranked(true);
-		run.add("a", 80);
-		run.sync();
-		String old = run.f.headState.nextToken();
-		run.add("b", 80);
-		run.model.reuseFirstNext = old; // X returns the old head sweep's cursor for the new first page
-		var collapse = run.sync();
-		assertFalse(collapse.partial(), collapse.head().stopReason());
-		assertEquals("ACTIVE", run.f.headState.status());
-		assertEquals(ids("b", 25), run.f.headState.headIds());
-		assertEquals(run.f.recentState.anchorIds(), run.f.headState.anchorIds());
-		assertTrue(run.f.headSeen.contains(old), "now the new sweep's own cursor");
-		run.finish(40);
-		run.assertExactIds();
-		run.assertApiOrder();
-	}
-
-	@Test
 	void p2AHeadCheckThatIsTheNaturalEndClosesAnOpenHeadSweep() throws Exception {
 		var run = ranked(true);
 		run.f.service.setReadLimit(() -> 25);
@@ -500,84 +487,194 @@ class XLikeHeadFirstSyncTest {
 		assertTrue(run.f.stored.keySet().containsAll(ids("b", 55)));
 	}
 
+	/* ---------------- Third C-level review (20ead3d): an open head sweep is finished over its own range ---------------- */
+
+	/** A press of the newest button that also checks every Post it reports as new was not saved before. */
+	private static XLikeSyncReport press(XLikeCatchupTest.Run run, String at) {
+		int stored = run.f.stored.size();
+		var report = run.sync();
+		assertEquals(run.f.stored.size() - stored,
+				report.head().newCount() + report.recent().newCount() + report.history().newCount(),
+				at + ": a Post read again is never counted as new");
+		return report;
+	}
+
+	private static XLikeCatchupTest.Run opened(boolean snapshot, boolean historyComplete) throws Exception {
+		var run = new XLikeCatchupTest.Run(snapshot, historyComplete);
+		rank(run);
+		run.f.service.setReadLimit(() -> 50);
+		run.add("first", 80);
+		run.sync();
+		assertEquals("ACTIVE", run.f.headState.status(), "80 new Likes: the head sweep has read 50 of them");
+		return run;
+	}
+
+	private static Set<String> missing(XLikeCatchupTest.Run run) {
+		var missing = new TreeSet<>(run.expected);
+		missing.removeAll(run.f.stored.keySet());
+		return missing;
+	}
+
 	@Test
-	void p2AFewNewLikesOnEveryPressNeverStopTheOpenHeadSweep() throws Exception {
-		for (boolean snapshot : List.of(true, false)) {
-			// Page size 25, read limit 50. 80 new Likes open a head sweep; then 3 more before each of 12 presses. The
-			// head check shows the 3 and 22 Posts of the head window: they go on top, and the sweep reads on from its
-			// own cursor instead of being replaced and reading the same top two pages again on every press.
-			var run = new XLikeCatchupTest.Run(snapshot, true);
-			rank(run);
-			run.f.service.setReadLimit(() -> 50);
-			run.add("first", 80);
-			run.sync();
-			var opened = run.f.headState;
-			assertEquals("ACTIVE", opened.status());
-			for (int press = 0; press < 12; press++) {
-				run.add("more" + press, 3);
+	void p2NewLikesBeforeEveryPressNeverStopTheOpenHeadSweep() throws Exception {
+		for (int per : List.of(3, 15)) for (boolean snapshot : List.of(true, false)) {
+			// Page size 25, read limit 50: 80 new Likes open a head sweep, then `per` more before each of 12 presses. The
+			// head check keeps them on top and the sweep reads on from its own cursor, so the rest of the 80 is in by the
+			// third press, in both cursor models.
+			var run = opened(snapshot, true);
+			var first = run.f.headState;
+			boolean merged = false;
+			for (int at = 0; at < 12; at++) {
+				run.add("more" + at, per);
+				String where = (snapshot ? "snapshot" : "live") + " +" + per + " press " + at;
 				int before = requests(run);
-				var report = run.sync();
-				String at = (snapshot ? "snapshot" : "live") + " press " + press;
-				assertFalse(report.partial(), at);
-				assertEquals(2, requests(run) - before, at);
-				if (press == 0) {
-					assertTrue(run.model.requestedTokens.contains(opened.nextToken()), at + ": the sweep's own cursor");
+				var report = press(run, where);
+				assertFalse(report.partial(), where);
+				assertEquals(2, requests(run) - before, where);
+				if (at == 0) assertTrue(run.model.requestedTokens.contains(first.nextToken()), where + ": its own cursor");
+				merged |= run.f.headState == null;
+				if (!merged) {
+					assertEquals(first.orderFloor(), run.f.headState.orderFloor(), where + ": the same sweep, never a new one");
+					assertEquals(first.headIds(), run.f.headState.headIds(), where + ": its head window stays where it was");
 				}
-				if (run.f.headState != null && press < 2) {
-					assertEquals(opened.orderFloor(), run.f.headState.orderFloor(), at + ": the same sweep, not a new one");
-					assertEquals(opened.anchorIds(), run.f.headState.anchorIds(), at);
-				}
-				assertTrue(run.f.stored.keySet().containsAll(ids("more" + press, 3)), at);
-				if (press == 1) assertTrue(run.f.stored.keySet().containsAll(ids("first", 80)), at + ": the first 80");
+				assertTrue(run.f.stored.keySet().containsAll(ids("more" + at, per)), where);
+				if (at == 2) assertTrue(run.f.stored.keySet().containsAll(ids("first", 80)), where + ": the first 80");
 			}
-			run.finish(40);
+			run.finish(60);
 			run.assertExactIds();
 			run.assertApiOrder();
 		}
 	}
 
 	@Test
-	void p2AShortLeadIsFollowedOntoTheNextPageBeforeTheNewLikesGoAboveTheOpenHeadSweep() throws Exception {
-		// 15 new Likes above the open head sweep: the head check ends with 10 Posts of its head window, fewer than the
-		// 13 it trusts on their own. The next page shows the rest of the window: same sweep, cursor and band.
-		var run = ranked(true);
-		run.add("first", 80);
-		run.sync();
-		var opened = run.f.headState;
-		run.add("mid", 15);
-		int before = requests(run);
-		var report = run.sync();
-		assertEquals(2, requests(run) - before);
-		assertEquals(15, report.head().newCount());
-		assertEquals(opened.nextToken(), run.f.headState.nextToken(), "the sweep keeps its cursor");
-		assertEquals(opened.orderFloor(), run.f.headState.orderFloor(), "and its rank band: no collapse");
-		var top = new ArrayList<>(ids("mid", 15));
-		top.addAll(ids("first", 10));
-		assertEquals(top, run.f.headState.headIds());
-		run.finish(40);
-		run.assertExactIds();
-		run.assertApiOrder();
+	void p1NothingAboveAnOpenHeadSweepIsTakenAsJoinedToItEvenItsWindowLikedAgainInOrder() throws Exception {
+		for (int again : List.of(3, 13)) {
+			// Fixed snapshot. 8 Likes the sweep has not read, then the top `again` Posts of its head window unliked and
+			// liked again in the window's order, then 12 newer: with 13 the head check ends with half the window. The
+			// sweep's head window does not move up to them; it finishes its own range from its own cursor, and the next
+			// head sweep has to join that window, which the 8 between break.
+			var run = opened(true, true);
+			var first = run.f.headState;
+			run.add("a", 8);
+			relike(run, ids("first", again).toArray(String[]::new));
+			run.add("b", 12);
+			press(run, "again " + again);
+			assertEquals(first.headIds(), run.f.headState.headIds(), again + ": the head window stays");
+			assertTrue(run.model.requestedTokens.contains(first.nextToken()), again + ": the sweep's own cursor");
+			for (int i = 0; i < 20 && missing(run).size() > 0; i++) {
+				press(run, "again " + again);
+			}
+			run.finish(40);
+			assertEquals(Set.of(), missing(run), again + ": the 8 are read");
+		}
 	}
 
 	@Test
-	void p2AShortLeadLikedAgainOnTopOfUnreadLikesStillCollapsesAndLosesNothing() throws Exception {
-		// The trap a short lead must not fall into: the head window's top three unliked and liked again in its order,
-		// on top of 8 Likes not read yet, then 22 newer. Taken on its own, the lead would put the 22 on top and send the
-		// sweep on from its cursor far below the 8. Followed onto the next page it breaks, so the open sweep is
-		// replaced and the 8 are read.
-		var trap = ranked(true);
-		trap.add("first", 80);
-		trap.sync();
-		var replaced = trap.f.headState;
-		trap.add("a", 8);
-		relike(trap, "first-0", "first-1", "first-2");
-		trap.add("b", 22);
-		trap.sync();
-		assertNotEquals(replaced.orderFloor(), trap.f.headState.orderFloor(), "collapsed into a new head sweep");
-		assertEquals(trap.f.recentState.anchorIds(), trap.f.headState.anchorIds());
-		trap.finish(40);
-		trap.assertExactIds();
-		assertTrue(trap.f.stored.keySet().containsAll(ids("a", 8)));
+	void p1OffsetCursorsSkipLikesUnlikedAboveThemWhetherOrNotTheHeadChangedTheDocumentedLimit() throws Exception {
+		// Decision 2a: a cursor that is an offset into the live list skips as many Posts as were unliked above it since
+		// it was saved. The head sweep with an unchanged head and the backlog sweep lose them alike, and X's cursors are
+		// not known to be offsets. These expectations record the limit; a fix would change them.
+		var head = opened(false, true);
+		for (int i = 30; i < 34; i++) head.unlike("first-" + i);
+		head.finish(40);
+		assertEquals(new TreeSet<>(List.of("first-50", "first-51", "first-52", "first-53")), missing(head),
+				"no new Like at all: the head sweep's cursor skips the 4 below it");
+
+		var backlog = new XLikeCatchupTest.Run(false, false);
+		backlog.f.recentState = null;
+		backlog.f.service.setReadLimit(() -> 50);
+		backlog.sync();
+		for (int i = 0; i < 7; i++) backlog.backfill();
+		for (int i = 310; i < 314; i++) backlog.unlike("old-" + i);
+		backlog.finish(40);
+		assertEquals(new TreeSet<>(List.of("old-400", "old-401", "old-402", "old-403")), missing(backlog),
+				"the backlog sweep's cursor alike");
+
+		// Repro 1's own shape, 3 new and 4 read ones unliked: the head check adds nothing to that. It keeps the 3 on top,
+		// leaves the sweep's head window where it was and the sweep reads on from its own cursor.
+		var shape = opened(false, true);
+		var first = shape.f.headState;
+		for (int i = 30; i < 34; i++) shape.unlike("first-" + i);
+		shape.add("n", 3);
+		press(shape, "+3 -4");
+		assertTrue(shape.f.stored.keySet().containsAll(ids("n", 3)));
+		assertEquals(first.headIds(), shape.f.headState.headIds());
+		assertTrue(shape.model.requestedTokens.contains(first.nextToken()));
+	}
+
+	@Test
+	void p2NewLikesKeptOnTopCountAgainstTheNewItemLimitBeforeTheHeadSweepReadsOn() throws Exception {
+		// Scan 50, new 25: the head check's 2 new Likes leave 23 of the 25, and the head sweep's next page could bring
+		// 25 new ones, so it waits for the next press rather than going over the limit.
+		var run = new XLikeCatchupTest.Run(false, true, new XLikeSyncBudget(25, 2, 6, 50, 25));
+		rank(run);
+		run.add("first", 80);
+		run.sync();
+		String cursor = run.f.headState.nextToken();
+		run.add("n", 2);
+		var report = press(run, "+2");
+		assertEquals(2, report.head().newCount());
+		assertEquals("NEW_BUDGET", report.head().stopReason());
+		assertNull(report.readLimitNeeded(), "the limits fit a press without new Likes on the head check");
+		assertEquals(cursor, run.f.headState.nextToken());
+		var next = press(run, "next");
+		// The head check reads n-0, n-1 and first-0..22 again: nothing new. With live offsets the 2 on top move the
+		// sweep's offset back by 2, so its page starts at first-23: first-23 and 24 are not new either.
+		assertEquals(23, next.head().newCount(), "the head check's 2 are not new again");
+		assertNotEquals(cursor, run.f.headState.nextToken());
+		run.finish(60);
+		run.assertExactIds();
+	}
+
+	@Test
+	void p2TheNaturalEndAfterAHeadChangeClosesTheHeadSweepAndHistoryInThatPress() throws Exception {
+		for (boolean headCheckIsTheEnd : List.of(false, true)) {
+			// History has a cursor (MORE). Most Likes are unliked and one new one is on top: 60 left, so the head sweep's
+			// next page is the end; or 3, so the head check is the whole list.
+			var run = opened(false, false);
+			var left = headCheckIsTheEnd ? List.of("first-0", "first-1") : ids("first", 59);
+			run.model.posts.clear();
+			run.model.posts.add("x-0");
+			run.model.posts.addAll(left);
+			var report = press(run, String.valueOf(headCheckIsTheEnd));
+			assertNull(run.f.headState, "closed on the natural end");
+			assertEquals("COMPLETE", run.f.saved.status(), "History's range was read too");
+			assertFalse(report.hasBackfillPending());
+			assertTrue(run.f.stored.containsKey("x-0"));
+			int before = requests(run);
+			assertEquals("HISTORY_COMPLETE", run.backfill().history().stopReason());
+			assertEquals(before, requests(run), "the backfill button has nothing to pay for");
+		}
+	}
+
+	@Test
+	void aBurstAboveAnOpenHeadSweepIsReadAgainWithoutCountingTwiceAndJoinedPastItsFirstPage() throws Exception {
+		for (boolean snapshot : List.of(true, false)) {
+			// 40 new Likes above the open head sweep: the head check keeps the newest 25. Once the sweep is merged, the
+			// next head sweep is anchored at the window it left and reads the 25 again (not new, not counted) and on
+			// past them to the 26th and later, until it joins that window.
+			var run = opened(snapshot, true);
+			var first = run.f.headState;
+			run.add("n", 40);
+			press(run, "burst");
+			assertTrue(run.f.stored.keySet().containsAll(ids("n", 25)));
+			assertFalse(run.f.stored.containsKey("n-25"));
+			boolean next = false;
+			for (int at = 0; at < 20; at++) {
+				var report = press(run, (snapshot ? "snapshot" : "live") + " press " + at);
+				assertFalse(report.partial());
+				var h = run.f.headState;
+				if (h != null && h.orderFloor() != first.orderFloor()) {
+					next = true;
+					assertEquals(first.headIds(), h.anchorIds(), "the next head sweep joins the window the first one left");
+				}
+				if ("CAUGHT_UP".equals(report.recentStatus()) && h == null) break;
+			}
+			assertTrue(next, "the burst took a head sweep of its own");
+			assertTrue(run.f.stored.keySet().containsAll(ids("n", 40)), "the 26th and later too");
+			run.assertExactIds();
+			run.assertApiOrder();
+		}
 	}
 
 	@Test

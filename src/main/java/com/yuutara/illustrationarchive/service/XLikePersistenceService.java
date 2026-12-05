@@ -11,9 +11,7 @@ import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 @Service
@@ -75,25 +73,6 @@ public class XLikePersistenceService {
 		else syncState.clearHead();
 		if (after.backlog() != null) syncState.saveRecent(after.backlog());
 		if (after.completeHistory() > 0) syncState.markComplete(after.completeHistory());
-		return saved;
-	}
-
-	/**
-	 * New Likes above an open head sweep, on the pages read from the head in order: ranked above everything, one after
-	 * another, and the head window moves up with them, all in one transaction.
-	 */
-	@Transactional
-	public List<XLikeSyncSummary> saveAboveHead(List<XLikePage> pages, long firstOrder,
-			XLikeSyncStateRepository.RecentState head) {
-		List<XLikeSyncSummary> saved = new ArrayList<>();
-		Set<String> ordered = new HashSet<>();
-		long order = firstOrder;
-		for (XLikePage page : pages) {
-			saved.add(save(page, order, false, ordered, null));
-			page.candidates().forEach(candidate -> ordered.add(candidate.xPostId()));
-			order = Math.subtractExact(order, page.candidates().size());
-		}
-		syncState.saveHead(head);
 		return saved;
 	}
 

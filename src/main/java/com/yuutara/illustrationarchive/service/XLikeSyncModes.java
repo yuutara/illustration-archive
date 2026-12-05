@@ -122,7 +122,7 @@ final class XLikeSyncModes {
 			RecentState h = syncState.loadHead().orElse(null);
 			boolean staleHead = h != null && !openHead(h);
 			if (staleHead) h = null;
-			List<String> window = h != null ? h.headIds() : backlogWindow(b);
+			List<String> window = backlogWindow(b);
 			int size;
 			if (h == null && freshBacklog(b)) {
 				// First read, or a reset backlog sweep: it starts at the head anyway, so it is the head check.
@@ -169,15 +169,18 @@ final class XLikeSyncModes {
 	}
 
 	/**
-	 * Reads X's first page and decides: nothing new; new Likes above an open head sweep, on a page that leads into its
-	 * head window, which go on top while the sweep keeps its cursor; or anything else, which starts the head sweep
-	 * anchored at B's window. Above an open head sweep that is the collapse, kept for a page that does not lead into
-	 * the sweep's head window at all, or whose short lead the next page does not carry on into it.
+	 * Reads X's first page and decides. An open head sweep is always finished first, over its own range and from its
+	 * own cursor, whatever the page shows: a page with new Likes on it never extends the sweep's coverage up to them,
+	 * and never replaces the sweep. Its Posts are kept, ranked above everything, and moving no checkpoint, like any
+	 * unchanged head check. Once the sweep has been merged, the next press finds the head changed against the window
+	 * the sweep left and starts a new head sweep, which has to join that window like any other. With no head sweep
+	 * open: nothing new, or more than fits, which starts the head sweep anchored at B's window. The natural end closes
+	 * everything in the page's transaction either way.
 	 */
 	private void headCheck(Run run, String userId, RecentState b, RecentState h, List<String> window, int size) {
 		XLikeSyncScan result = run.head;
 		run.probeSize = size;
-		XLikePage probe = pages.fetch(userId, size, null, run.usage, result);
+		XLikePage probe = pages.fetch(userId, size, run.usage, result);
 		if (probe == null) return;
 		List<String> ids = XLikeRecentSweep.postIds(probe);
 		long above = Math.addExact(items.highestLikesOrder(), run.limits.maxScanned());
@@ -189,66 +192,35 @@ final class XLikeSyncModes {
 		}
 		if (!probe.hasMore()) {
 			// X's whole Likes list is this one page: it covers everything, whatever was open. It becomes a head sweep
-			// that ends on its first page, which closes the backlog sweep and History in the page's transaction.
+			// that ends on its first page, which closes the head sweep, the backlog sweep and History in the page's
+			// transaction.
 			startHead(run, userId, b, h, size, probe);
+			return;
+		}
+		if (h != null) {
+			// The page's Posts go on top in their own transaction, counted against this press's new-item limit before
+			// the sweep reads on; the sweep's pages check the limit again, one by one.
+			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
+			continueHead(run, userId, h, false);
 			return;
 		}
 		if (sameHead(ids, window, probe.hasMore())) {
 			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
-			if (h != null) { continueHead(run, userId, h, false); return; }
 			if ("VERIFY".equals(b.status()) || "CAUGHT_UP".equals(b.status())) backlog.finish(b, ids);
 			result.reason = "CAUGHT_UP"; result.hasMore = false;
 			return;
-		}
-		if (h != null && XLikeRecentSweep.trusted(h.headIds())) {
-			// New Likes above an unfinished head sweep, on a page that leads into its head window: they go on top and the
-			// sweep goes on below from its own cursor. The window seen whole, or a tail of more than half of it ending
-			// the page, shows that on this page alone; a shorter tail is followed onto the next page first.
-			var lead = XLikeRecentSweep.follow(ids, h.headIds(), XLikeRecentSweep.Run.NONE);
-			if (lead.joined() || lead.seen() >= XLikeRecentSweep.trustedTail(h.headIds().size())) {
-				aboveHead(run, userId, h, ids, above, List.of(probe));
-				return;
-			}
-			if (lead.seen() >= 2 && headRoom(run, size)) {
-				XLikePage next = pages.fetch(userId, size, probe.nextToken(), run.usage, result);
-				if (next == null) return; // Nothing saved, nothing moved: the next press checks again.
-				if (next.upstreamErrorCount() == 0
-						&& XLikeRecentSweep.follow(XLikeRecentSweep.postIds(next), h.headIds(), lead).joined()) {
-					aboveHead(run, userId, h, ids, above, List.of(probe, next));
-					return;
-				}
-				// The tail did not lead into the window. The new head sweep reads that page again from its cursor.
-			}
 		}
 		startHead(run, userId, b, h, size, probe);
 	}
 
 	/**
-	 * New Likes above the open head sweep: the pages read from the head are ranked above everything and the head window
-	 * moves up to the first of them, in one transaction. The cursor, anchor, run and rank band stay the sweep's own.
-	 */
-	private void aboveHead(Run run, String userId, RecentState h, List<String> top, long above, List<XLikePage> read) {
-		var moved = new RecentState(h.nextToken(), h.maxResults(), h.status(), h.anchorIds(), top, h.matched(),
-				h.orderNext(), h.orderFloor(), h.coverageToEnd());
-		for (var page : persistence.saveAboveHead(read, above, moved)) run.head.count(page, run.usage);
-		continueHead(run, userId, moved, true);
-	}
-
-	/** Whether this press may still read one more head page of {@code size}: head allowance and budget. */
-	private static boolean headRoom(Run run, int size) {
-		return run.limits.recentMaxPages() > run.usage.pages - run.headStart && run.usage.stopBefore(size) == null;
-	}
-
-	/**
-	 * A new head sweep from the head check's page, anchored where the backlog sweep's coverage starts. Above an open
-	 * one this is the collapse: the old cursor is dropped and the part it had read is read again, so there are never
-	 * more than two sweeps. The old sweep and its cursor digests go in the same transaction as the new sweep's first
-	 * page, so a failed page leaves the old sweep exactly as it was. Until then the digests are the old sweep's, and X
-	 * may hand out the same cursor for the same position, so this first step does not consult them.
+	 * A new head sweep from the head check's page, anchored where the backlog sweep's coverage starts. With a head sweep
+	 * still open this only happens on the natural end, which closes the old one in the same transaction as the new
+	 * one's only page, so a failed page leaves the old sweep exactly as it was.
 	 */
 	private void startHead(Run run, String userId, RecentState b, RecentState h, int size, XLikePage probe) {
 		RecentState start = head.fresh(backlogWindow(b), size, false);
-		RecentState next = head.step(start, probe, true);
+		RecentState next = head.step(start, probe);
 		run.head.count(persistence.saveHeadPage(probe, start, head.afterHead(next, true), Set.of()), run.usage);
 		if ("ACTIVE".equals(next.status())) continueHead(run, userId, next, true);
 		else head.complete(run.head, next);
