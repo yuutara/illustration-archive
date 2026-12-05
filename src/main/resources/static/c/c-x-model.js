@@ -84,13 +84,16 @@
                 // PAGE_CONFIG：服务器每次同步只允许 1 次请求，再点也只会核对最新一页，得改配置。
                 if (head.stopReason === 'PAGE_CONFIG') {
                     progress.push('新收藏还没补齐：服务器设置每次同步只允许 1 次请求，只够核对最新一页，再点也补不上。请把 X_SYNC_MAX_PAGES 调到 2 或以上。');
+                } else if (head.stopReason === 'HEAD_PENDING') {
+                    // HEAD_PENDING：上一批新收藏这次补齐了，但最新一页上又出现了更新的收藏，下次从它们开始补。
+                    progress.push('上一批新收藏已补齐，这次又发现了更新的收藏，再点“同步最新收藏”把它们补齐。');
                 } else {
                     progress.push(budgetStopped(head) && !head.pagesSaved && !needed
                         ? '新收藏还没补齐，本次额度只够核对最新一页。'
                         : '新收藏比一次能读的多，再点“同步最新收藏”会接着补齐。');
                 }
             }
-            if (!problem && report.recentStatus === 'VERIFY') progress.push('新收藏已衔接，下次同步会再核对一次最新一页。');
+            if (!problem && !headOpen && report.recentStatus === 'VERIFY') progress.push('新收藏已衔接，下次同步会再核对一次最新一页。');
             if (!problem && report.recentStatus === 'ACTIVE' && recent.pagesSaved) progress.push('已从最新处开始扫描收藏。');
             if (!problem && report.hasBackfillPending) progress.push('更早的收藏还没拉完，可以点“继续拉取更早收藏”。');
         } else if (backfill) {

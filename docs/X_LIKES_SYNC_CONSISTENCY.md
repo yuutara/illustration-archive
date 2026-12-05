@@ -56,10 +56,11 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 2. B 失效且没有可信窗口：不请求 X，等用户重置。
 3. 否则读 X 第 1 页（有 H 用 H 的页大小，否则用当次 `usage.limits.recentPageSize()`），计入预算。比对窗口 W 是 B 覆盖范围的起点（B 为 `CAUGHT_UP` 时是 `anchorIds`，其余是 `headIds`）。
    - 这一页就是自然末尾（没有 `next_token`）：X 的整个 Likes 列表就在这一页里，不管之前开着什么。它作为新 H 的第一页，当页结束：旧 H 删除，B 记 `CAUGHT_UP`，History 记 `COMPLETE`，都在这一页的事务里。B 已失效（`INVALID`）时也一样，因为这一页本身就是完整覆盖。
-   - H 存在：**先收完 H**，不论这一页是什么（用户 2026-12-05 选定的方案 B）。这一页的 Post 在自己的事务里保存，排名起点为「库内最高排名 + 单次扫描上限」，严格高于 H 的排名段和 H 这次能读到的一切；这一页计入本次新增额度，不移动任何检查点。然后 H 从自己的游标、在自己的范围内续读，头部窗口、锚点、跨页位置和排名段都不变。新赞**不拼接**到 H 上：H 的头部窗口不上移，也不另开新 H 替换它（`0aeb35b` / `20ead3d` 的「引向」「核实」「折叠」都已取消，原因见下文「20ead3d 第三轮复核」）。
+   - H 存在：**先收完 H**，不论这一页是什么（用户 2026-12-05 选定的方案 B）。这一页的 Post 在自己的事务里保存，排名起点为「max(库内最高排名, H 的 `orderNext`) + 单次扫描上限」，严格高于 H 已用和已预留的整个排名段（H 的第一页为空时，排名段已预留而库里还没有对应的行），H 以后存下的旧帖都排在它们下面；这一页计入本次新增额度，不移动任何检查点。然后 H 从自己的游标、在自己的范围内续读，头部窗口、锚点、跨页位置和排名段都不变。新赞**不拼接**到 H 上：H 的头部窗口不上移，也不另开新 H 替换它（`0aeb35b` / `20ead3d` 的「引向」「核实」「折叠」都已取消，原因见下文「20ead3d 第三轮复核」）。
    - 没有 H，前 k 条（k = 两者较短者，至少两个不同 ID）与 W 相同：头部未变。探测页按最高排名保存；B 为 `VERIFY` 时记 `CAUGHT_UP`，然后停。
    - 没有 H，头部变了：以这一页开始新的 H，锚定 W，分配高于一切的新排名段。
    - H 合并后，H 开着时探测页存在最上面的新赞由下一个 H 收进来：下一次点击看到头部相对 H 留下的窗口（合并后的 `B.headIds`）变了，开出新 H 锚定这个窗口，要按窗口衔接完整接上才合并。新 H 重读的那些 Post 已入库，按已有处理，不算新增、不再扣额度；当时多于一页（第 26 条及以后）没被探测页存下的新赞，由新 H 一页页往下读到，直到接上窗口。
+   - 探测页看到 H 之上有新赞（前 k 条与 `H.headIds` 不同）而 H 在这次点击合并时，这些新赞还没补齐：这次结果的头部阶段报 `HEAD_PENDING`、`hasMore=true`，`headStatus` 报 `ACTIVE`，页面显示「还没补齐」并提示再点「同步最新收藏」，不报 `CAUGHT_UP` /「已补齐」。保存的进度里没有这一信息（零 DDL），之后只读的 GET 按 B 的状态显示；下一次点击的探测页会重新发现它们并开出新 H。
 4. 续 H 与探测共用 `recentMaxPages`。头部未变时至少允许读一页 H：否则页数上限为 1 时每次都只付探测费，H 永远不动。服务器把 `X_SYNC_MAX_PAGES` 设为 1 时一次点击只能发一个请求，探测之后不可能再读 H，提高读取上限也没用。这时头部停止原因是 `PAGE_CONFIG`，不算失败，页面提示把 `X_SYNC_MAX_PAGES` 调到 2 或以上；条数上限也不够时同时给出 `readLimitNeeded`。桌面版的读取上限总是至少给 2 个请求，遇不到这种情况。
 5. H 接上窗口（或到自然末尾）的那一页，与「删除 H、改写 B」在同一事务提交：
    - B 为 `ACTIVE` / `INVALID`：`B.headIds := H.headIds`，游标、锚点、排名段不变；H 到了自然末尾则 B 已全部覆盖，记 `VERIFY`。
@@ -82,6 +83,12 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 
 **偏移游标的已知限制（用户 2026-12-05 决定接受，2a）**：同样在偏移游标下，保存下来续用的游标（H 的或 B 的）之上若有 m 条已读的 Post 在两次点击之间被取消点赞，列表上移 m 位而偏移不变，下一页会跳过游标下面的 m 条。这与头部有没有变化无关：头部不变时 H 照样从自己的游标续读，取消点赞 `first-30..33` 后 `first-50..53` 未入库；「继续拉取更早收藏」的 B 也一样，取消点赞 `old-310..313` 后 `old-400..403` 未入库。修补要在每次续读前重新定位游标，等于放弃续扫，所以不修。X 的游标是不是偏移并不确定；固定快照游标没有这个问题。`p1OffsetCursorsSkipLikesUnlikedAboveThem…` 把这两个缺口固定为期望值，实现变化让它们消失或扩大时测试会失败，届时更新本节。
 
+**按原序重新点赞锚点窗口的已知边界（用户 2026-12-05 拍板，选项 1）**：Likes 接口没有 `since_id` 或点赞时间，衔接只能看页面上的 Post 序列。如果用户在两次点击之间先点了若干新赞，再把锚点窗口里的 Post 按窗口原来的顺序重新点赞到最上面，而且数量达到衔接阈值（25 条窗口 23 条，6–9 条窗口少 1 条，5 条及以下整窗），下一次扫描会在这些重新点赞的 Post 上判定接上，压在下面、不在那一页上的新赞读不到，结果仍报追平。为了不让日常的删帖、取消一两个赞触发全量重扫，保留 23/25 的容错衔接，把这种情形记为窗口的已知边界。对照证据：
+
+- 整个窗口按原序重新点赞（25/25、5/5）时，X 返回的第一页与「什么都没新增」逐条相同。R5.1 之前的版本（含 V7 的 0.7.x）在追平后同样只比第一页与整个窗口，同样判定没有新赞；这不是 R5.1 引入的。`p1LikingTheWholeAnchorWindowAgainInItsOrderLooksExactlyLikeNoNewLikes` 对两份列表断言第一页相同、都只花 1 个请求报 `CAUGHT_UP`，8 条新赞未入库；把允许缺口改为 0（即 R5.1 之前「从窗口第一位开始、整窗连续」的规则）重跑，这个测试照样通过，结论相同。旧版本的代码本身没有在本机运行（工作区没有 Git 历史），以这条等价规则验证；更根本的证据是两份列表的第一页逐条相同，任何只看第一页的检查都无法区分。
+- 23–24/25 是容错衔接带来的代价：这一页不是从顶部开始的整个窗口，R5.1 之前的严格规则会继续往下读而不漏。`p1LikingTheJoinThresholdOfTheWindowAgain…` 固定了边界：22 条不衔接、不漏；23 条在第一页接上，那一页整页入库，页外的 `a-2..a-7` 漏读；25 条漏全部 8 条。把允许缺口改为 0 时 23 条用例失败（不再漏），改为 3 时 22 条用例失败（开始漏），所以阈值被测试锁定。
+- 方案 B 的探测页没有带来额外的锚点污染：窗口只来自扫描页上的 Post ID（`step`）、H 合并时交给 B 的 H 第一页（`merge`），以及头部未变、没有 H 时的探测页（`finish`，与 V7 用最新第一页作锚点相同）；H 开着时存到最上面的探测页不写任何窗口，库里的排名也从不参与衔接。同一测试在「没有 H」与「有 H 开着、窗口是 H 的头部窗口」两种情形下，22 / 23 / 25 条漏读的 Post 完全相同。
+
 **并发**：`sync()` 用 `tryLock`，另一次同步进行中时在读 X 之前返回 409 `SYNC_IN_PROGRESS`，不再排队后付费重跑。单独的 `/sync/recent`、`/sync/continuation` 和重置、账号确认仍用阻塞锁。
 
 | 状态 | 含义与下一步 |
@@ -91,7 +98,7 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 | Recent（B）VERIFY | 已到衔接边界，下次「同步最新收藏」复核头部 |
 | Recent（B）CAUGHT_UP | 本次 API 观察范围已衔接；不代表上游提供全量快照保证 |
 | Recent（B）INVALID | 游标 / 检查点失效或循环；显式重置后从头重新衔接 |
-| `headStatus` ACTIVE | H 未闭合：新赞还没补齐，再点「同步最新收藏」接着读 |
+| `headStatus` ACTIVE | H 未闭合，或这次刚合并的 H 之上还有探测页看到的新赞：新赞还没补齐，再点「同步最新收藏」接着读 |
 | `headStatus` VERIFY / CAUGHT_UP / UNKNOWN | 没有 H；分别对应 B 待复核、已衔接、尚无可信窗口 |
 
 结果区第一行按按钮说新赞：「新收藏 +N，已补齐」或「新收藏 +N，还没补齐」。路线图设想的「还差约 N 条」无法估计（Likes 接口不给总数或点赞时间），所以只说是否补齐。
@@ -99,7 +106,7 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 **新报告字段与停止原因**：`XLikeSyncReport` 增加 `mode`、`head` 阶段、`headStatus`、`hasBackfillPending`；`Progress` 增加 `headStatus`、`hasBackfillPending`。都是附加字段。新的停止原因：
 
 - `SKIPPED_BY_MODE`：本按钮不读这一阶段；
-- `HEAD_PENDING`：H 未闭合，backfill 没动它；
+- `HEAD_PENDING`：backfill 时 H 未闭合，没动它；「同步最新收藏」时 H 这次合并了，但探测页上还有它之上的新赞，下次接着补；
 - `HEAD_REBUILD`：H 的游标失效已丢弃，下次重建；
 - `BACKLOG_DONE`：B 没有可续扫的游标；
 - `WAIT_BACKLOG`：History 等 B 完成；
@@ -172,6 +179,27 @@ Codex 对 `0aeb35b..20ead3d` 的第三轮复核提出 1 项 P1、3 项 P2。根�
 | 新 H 锚定探测页自己而不是 B 的窗口 | 32 | `aBurst…`（第 26 条以后漏掉）及 `XLikeCatchupTest` 的追赶用例 |
 | H 开着时探测后直接停、不续读 H | 26 | `p2NewLikesBeforeEveryPress…` 及 `XLikeCatchupTest` 的追赶用例 |
 | 去掉 `continueHead` 的逐页额度检查 | 4 | `p3BudgetHints…`、`p2AServerAllowingOneRequestPerSync…`；扫描器自身的逐页检查仍挡住超额，`maxNew` 没有被突破 |
+
+### 9267cae 第四轮 C 级复核的修复（2026-12-05）
+
+Codex 对 `20ead3d..9267cae` 的第四轮复核确认方案 B 的事务、额度处理与 2a 边界通过，另提 1 项 P1 与 2 项 P2。
+
+| 项 | 问题 | 修复 | 回归 |
+| --- | --- | --- | --- |
+| P2-1 | 旧 H 在这次点击合并，但探测页已看到它之上的新赞，结果仍报 `CAUGHT_UP` /「新收藏 +N，已补齐」，只引导回填 | 这种情形头部阶段报 `HEAD_PENDING`、`hasMore=true`，结果的 `headStatus` 报 `ACTIVE`；前端说「上一批新收藏已补齐，这次又发现了更新的收藏，再点“同步最新收藏”把它们补齐」，H 未闭合时不再显示「新收藏已衔接」 | `XLikeHeadFirstSyncTest.p2AHeadSweepMergedUnderNewerLikesTheHeadCheckSawIsNotReportedCaughtUp`（B 为 `ACTIVE` 与 `CAUGHT_UP`：H 距窗口一页时新增 40 条，合并的那次报 `HEAD_PENDING` / `ACTIVE`，之后每次点击只要还缺就不报追平，最终补齐且顺序正确）、`c-x-model`「合并后仍有更新的收藏」 |
+| P2-2 | H 的第一页为空但带游标时，H 已预留高排名而库里没有对应行，下一次探测页按库内最高排名置顶，H 之后存下的旧帖排在新赞上面 | 探测页排名起点改为 `max(库内最高排名, H.orderNext) + 单次扫描上限` | `p2NewLikesAboveAHeadSweepWhoseFirstPageWasEmptyRankAboveWhatItHasReserved`（两种模型：每次 1 页，X 对头部探测返回空页带游标，下一次的 3 条新赞排名高于 H 的预留段和 H 之后存下的一切，最终 API 顺序正确）；测试夹具 `Model.emptyFirstPages` |
+| P1 | 按原序重新点赞锚点窗口达到衔接阈值时误判衔接（25 条页 23 条、5 条页整窗） | 按用户拍板保留容错衔接，作为已知边界记录（见上文），补对照测试 | `p1LikingTheWholeAnchorWindowAgain…`、`p1LikingTheJoinThresholdOfTheWindowAgain…` |
+
+反证（在仓库外副本重新编译后逐个单独施加；基线 X 测试全部通过）：
+
+| 改动 | 失败的测试 |
+| --- | --- |
+| 去掉合并时的 `HEAD_PENDING`（恢复 9267cae 行为） | `p2AHeadSweepMerged…`（报 `CAUGHT_UP`） |
+| 每次合并都报 `HEAD_PENDING`（不看探测页是否变化） | `p2AHeadSweepMerged…`（补齐后仍报 `ACTIVE`） |
+| 探测页排名起点只看库内最高排名（恢复 9267cae 行为） | `p2NewLikesAboveAHeadSweepWhoseFirstPageWasEmpty…` |
+| 25 条窗口允许缺 3 条 | 阈值对照（22 条开始漏）、`p1ARunCarriedOverAPageBoundary…`、`p2NewLikesBeforeEveryPress…` |
+| 允许缺口改为 0（R5.1 之前的严格规则） | 阈值对照（23 条不再漏）、`p1ARunCarriedOverAPageBoundary…`、`unlikedPostsInTheJoinWindow…`、H2 第一个测试；整窗对照照样通过 |
+| 前端去掉 `HEAD_PENDING` 文案 / H 未闭合时仍显示「新收藏已衔接」 | `c-x-model`「合并后仍有更新的收藏」（两个改动各自失败） |
 
 ## X API 能力边界
 
@@ -265,7 +293,7 @@ R5.1 新增的自动化证据：
   - H 游标 400 自动重建、B 游标失效需显式重置；
   - 前缀匹配；
   - 单页头部额度仍能推进。
-- `XLikeHeadFirstSyncTest` 第二轮（0aeb35b）与第三轮（20ead3d）复核的回归，见上文表格。
+- `XLikeHeadFirstSyncTest` 第二轮（0aeb35b）、第三轮（20ead3d）与第四轮（9267cae）复核的回归，见上文表格。
 - `XLikeHeadSweepH2Test`：真实 H2 schema 与真实 Spring 事务代理下，id=3 行与 `sync_id=3` 摘要和 B 互不影响；H 检查点写入失败、合并写入失败时，整页条目与排名回滚；带缺口的跨页位置（`matched_count=2021`）往返不变且校验有效；经 `XLikeSyncService.sync` 入口，H 开着时探测页单独提交、H 那一页失败只回滚那一页，末尾合并失败时 H 保留（详见第三轮复核一节）。
 - `XImportControllerTest`：`mode` 透传，未知值 400，进行中 409 `SYNC_IN_PROGRESS`。
 - 前端：`c-x-model` / `c-x-page` / `x-import` 覆盖两个按钮的文案、显示条件、`mode` 参数与 409 提示。
@@ -280,6 +308,7 @@ R5.1 新增的自动化证据：
 | 9727789 C 级复核修复（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 742 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 573/573 |
 | 0aeb35b 第二轮复核修复（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 748 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 574/574 |
 | 20ead3d 第三轮复核修复（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 750 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 574/574 |
+| 9267cae 第四轮复核修复（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 754 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 575/575 |
 
 以上都属于自动化证据，不能替代真实 X API 验收。复现命令见 README 的[测试与构建](../README.md#测试与构建)。
 

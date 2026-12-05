@@ -350,6 +350,8 @@ class XLikeCatchupTest {
 		/** X handing out the same opaque cursor again for the next first page (it may, for the same position). */
 		String reuseFirstNext;
 		int failStatus, serial, failFirstPage;
+		/** First pages X answers with no Posts but a cursor to them, as it may. */
+		int emptyFirstPages;
 		Model(boolean snapshots, List<String> posts) { this.snapshots = snapshots; this.posts = new ArrayList<>(posts); }
 		record Slice(List<String> snapshot, int offset) { }
 		String token(List<String> data, int offset) {
@@ -364,6 +366,10 @@ class XLikeCatchupTest {
 			String cursor = query.get("pagination_token"); requestedTokens.add(cursor);
 			if (cursor == null && failFirstPage != 0) {
 				int status = failFirstPage; failFirstPage = 0; return XLikeCombinedSyncTest.Fixture.response(status, "{}");
+			}
+			if (cursor == null && emptyFirstPages > 0) {
+				emptyFirstPages--;
+				return XLikeCombinedSyncTest.Fixture.response(200, page(List.of(), token(posts, 0)));
 			}
 			if (cursor != null && cursor.equals(failToken)) {
 				failToken = null; return XLikeCombinedSyncTest.Fixture.response(failStatus, "{}");

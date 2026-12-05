@@ -415,3 +415,16 @@ test("the backfill button reports older Likes and says when there is nothing lef
     const pending = backfill({ stopReason: "BACKLOG_DONE" }, { stopReason: "HISTORY_COMPLETE" }, { headStatus: "ACTIVE" });
     assert.match(pending.detail, /新收藏还没补齐，点“同步最新收藏”继续/);
 });
+
+test("a head sweep merged under newer Likes the head check saw is not reported as caught up", () => {
+    // Fourth C-level review (P2-1): the old head sweep merges on this press, but the first page already showed newer
+    // Likes above it. The server says HEAD_PENDING and keeps headStatus ACTIVE; the page must say they are still to come.
+    const pending = model().syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", head: phase({ newCount: 50, pagesRequested: 2, pagesSaved: 2, stopReason: "HEAD_PENDING" }),
+            headStatus: "ACTIVE", recentStatus: "VERIFY", historyStatus: "MORE", hasBackfillPending: true }));
+    assert.equal(pending.headline, "新收藏 +50，还没补齐");
+    assert.equal(pending.problem, null);
+    assert.match(pending.detail, /再点“同步最新收藏”把它们补齐/);
+    assert.doesNotMatch(pending.detail, /新收藏已衔接/, "nothing above the merged sweep has been joined yet");
+    assert.match(pending.detail, /可以点“继续拉取更早收藏”/, "older Likes are still mentioned, but not as the only next step");
+});

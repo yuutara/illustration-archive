@@ -677,6 +677,142 @@ class XLikeHeadFirstSyncTest {
 		}
 	}
 
+	/* ---------------- Fourth C-level review (9267cae) ---------------- */
+
+	@Test
+	void p2AHeadSweepMergedUnderNewerLikesTheHeadCheckSawIsNotReportedCaughtUp() throws Exception {
+		for (boolean backlogActive : List.of(true, false)) {
+			// Fixed snapshot, read limit 50. The head sweep is one page from joining its window when 40 Likes arrive:
+			// the head check keeps the newest 25 on top, and the sweep's own page merges it. The press must not read as
+			// caught up: the other 15 are not in, and the next press is what starts their head sweep.
+			var run = new XLikeCatchupTest.Run(true, true);
+			rank(run);
+			if (backlogActive) run.f.recentState = backlogAt(run, 100);
+			run.f.service.setReadLimit(() -> 50);
+			run.add("first", 80);
+			press(run, "open");
+			for (int at = 0; run.f.headState != null && XLikeRecentSweep.Run.carried(run.f.headState.matched()).seen() == 0;
+					at++) {
+				assertTrue(at < 5, "the head sweep gets within one page of its window");
+				press(run, "before");
+			}
+			assertNotNull(run.f.headState);
+			run.add("n", 40);
+			var report = press(run, backlogActive + " merge");
+			assertNull(run.f.headState, "the old head sweep was merged on this press");
+			assertTrue(run.f.stored.keySet().containsAll(ids("n", 25)));
+			assertFalse(run.f.stored.containsKey("n-25"));
+			assertFalse(report.partial());
+			assertEquals("HEAD_PENDING", report.head().stopReason());
+			assertTrue(report.head().hasMore());
+			assertEquals("ACTIVE", report.headStatus(), "the result says new Likes are still to come");
+			for (int at = 0; at < 10 && !missing(run).isEmpty(); at++) {
+				var next = press(run, backlogActive + " after " + at);
+				if (!missing(run).isEmpty()) assertEquals("ACTIVE", next.headStatus(), "never settled with Likes missing");
+			}
+			assertTrue(run.f.stored.keySet().containsAll(ids("n", 40)));
+			var settled = press(run, "settled");
+			assertNotEquals("ACTIVE", settled.headStatus());
+			assertNotEquals("HEAD_PENDING", settled.head().stopReason());
+			run.finish(40);
+			run.assertExactIds();
+			run.assertApiOrder();
+		}
+	}
+
+	@Test
+	void p2NewLikesAboveAHeadSweepWhoseFirstPageWasEmptyRankAboveWhatItHasReserved() throws Exception {
+		for (boolean snapshot : List.of(true, false)) {
+			// One page per press. X answers the head check with no Posts and a cursor: the head sweep starts on that
+			// empty page and has reserved its ranks, but holds no row yet. 3 newer Likes on the next head check have to
+			// rank above everything the sweep saves later, or the archive shows them below older Likes.
+			var run = new XLikeCatchupTest.Run(snapshot, true, new XLikeSyncBudget(25, 1, 6, 100, 50));
+			rank(run);
+			run.add("first", 80);
+			run.model.emptyFirstPages = 1;
+			press(run, "empty");
+			var h = run.f.headState;
+			assertNotNull(h, "the empty page starts the head sweep");
+			assertEquals(List.of(), h.headIds());
+			assertTrue(h.orderNext() > run.f.order.values().stream().mapToLong(Long::longValue).max().orElseThrow(),
+					"ranks reserved above every saved row");
+			run.add("n", 3);
+			press(run, "above");
+			long lowestNew = ids("n", 3).stream().mapToLong(run.f.order::get).min().orElseThrow();
+			long highestFirst = ids("first", 80).stream().filter(run.f.order::containsKey).mapToLong(run.f.order::get)
+					.max().orElseThrow();
+			assertTrue(lowestNew > h.orderNext(), "above the sweep's reserved ranks");
+			assertTrue(lowestNew > highestFirst, "and so above what it saved since");
+			run.finish(120);
+			run.assertExactIds();
+			run.assertApiOrder();
+		}
+	}
+
+	/** Likes again {@code ids}, last first, so they end up on top in the order given. */
+	private static void likeAgainInOrder(XLikeCatchupTest.Run run, List<String> ids) {
+		for (int i = ids.size() - 1; i >= 0; i--) {
+			run.model.posts.remove(ids.get(i));
+			run.model.posts.add(0, ids.get(i));
+		}
+	}
+
+	@Test
+	void p1LikingTheWholeAnchorWindowAgainInItsOrderLooksExactlyLikeNoNewLikes() throws Exception {
+		for (int size : List.of(25, 5)) {
+			// Fixed snapshot, B caught up on old-0..old-{size-1}. 8 new Likes, then the whole window liked again in its
+			// order on top of them. X's first page is then the same Posts in the same order as with nothing new at all:
+			// no first-page check can tell them apart, the strict whole-window check of the versions before R5.1
+			// included, so both read as caught up after one request and the 8 stay unread. The decided limit.
+			var quiet = new XLikeCatchupTest.Run(true, true, new XLikeSyncBudget(size, 2, 6, 100, 50));
+			var hidden = new XLikeCatchupTest.Run(true, true, new XLikeSyncBudget(size, 2, 6, 100, 50));
+			var window = quiet.f.recentState.anchorIds();
+			hidden.add("a", 8);
+			likeAgainInOrder(hidden, window);
+			assertEquals(quiet.model.posts.subList(0, size), hidden.model.posts.subList(0, size), "the same first page");
+			assertEquals(window, hidden.model.posts.subList(0, size), "a strict whole-window match too");
+			for (var run : List.of(quiet, hidden)) {
+				int before = requests(run);
+				var report = press(run, size + "");
+				assertEquals(1, requests(run) - before);
+				assertEquals("CAUGHT_UP", report.head().stopReason());
+				assertNotEquals("ACTIVE", report.headStatus());
+			}
+			assertEquals(Set.of(), missing(quiet));
+			assertEquals(new TreeSet<>(ids("a", 8)), missing(hidden), size + ": the decided limit");
+		}
+	}
+
+	@Test
+	void p1LikingTheJoinThresholdOfTheWindowAgainIsTheDecidedEdgeOfTheGapToleranceWithOrWithoutAnOpenHeadSweep()
+			throws Exception {
+		for (boolean headOpen : List.of(false, true)) for (int again : List.of(22, 23, 25)) {
+			// Fixed snapshot, page 25. 8 new Likes, then the first `again` Posts of the window the next head sweep will
+			// be anchored at liked again in its order on top of them. With no head sweep that window is B's (old-0..24);
+			// with one open it is that sweep's head window (first-0..24), which it hands to B when it merges. The
+			// 23 of 25 the gap tolerance accepts as a join is the decided edge: 22 never join, and nothing is lost.
+			// The open head sweep and the head checks it keeps on top change nothing: the same Posts are lost.
+			var run = headOpen ? opened(true, true) : new XLikeCatchupTest.Run(true, true);
+			if (!headOpen) rank(run);
+			var window = headOpen ? run.f.headState.headIds() : run.f.recentState.anchorIds();
+			run.add("a", 8);
+			likeAgainInOrder(run, window.subList(0, again));
+			String where = (headOpen ? "open " : "closed ") + again;
+			run.finish(80);
+			Set<String> lost = switch (again) {
+				case 22 -> Set.of();
+				// The page that joins is window-0..22, a-0, a-1: it is saved whole, a-2..a-7 are below it.
+				case 23 -> new TreeSet<>(ids("a", 8).subList(2, 8));
+				default -> new TreeSet<>(ids("a", 8));
+			};
+			assertEquals(lost, missing(run), where);
+			if (again == 23) {
+				// What the versions before R5.1 compared: the whole window from the top, which this page is not.
+				assertNotEquals(window, run.model.posts.subList(0, 25), where + ": a strict match would read on");
+			}
+		}
+	}
+
 	@Test
 	void p3BudgetHintsTellTheRequestCapTheScanReserveAndTheNewItemLimitApart() throws Exception {
 		// One request and 25 items per sync: the item limit and the request cap are both short. Say both at once.

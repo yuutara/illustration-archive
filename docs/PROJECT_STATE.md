@@ -1,6 +1,6 @@
 # Illustration Archive - Project State
 
-> 最后更新：2026-12-05（R5.1 第三轮 C 级复核修复）。
+> 最后更新：2026-12-05（R5.1 第四轮 C 级复核修复）。
 
 ## 阶段与分支
 
@@ -48,7 +48,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 | R3.4 设置页从旧版导入的文案、预览与问题列表 | B | 用户 | 需隔离副本 + 临时 MySQL 验收入口 |
 | R4.3 手机访问真机（微信扫码、图库与 X 收藏长按保存、关闭后打不开） | B | 用户 | 安卓微信、家里 Wi-Fi，使用隔离合成图库验收 |
 | R5.1 同步按钮区分与结果区文案（「同步最新收藏」/「继续拉取更早收藏」） | B | 用户 | 隔离验收服务；看按钮显示条件、忙碌态、409 提示与各类结果文案 |
-| R5.1 状态机、窗口衔接、双模式预算隔离、页面事务 | C | Codex | 首轮 `9727789` 的 6 项已在 `0aeb35b` 修复，第二轮 3 项已在 `20ead3d` 修复；第三轮复核 `20ead3d` 未签收（P1 新头部拼接到旧 H 游标、3 项 P2），已按用户选定的方案 B + 2a 修复，待用户提交后第四轮复审，见 `docs/handoffs/NEXT.md` |
+| R5.1 状态机、窗口衔接、双模式预算隔离、页面事务 | C | Codex | 首轮 `9727789` 的 6 项已在 `0aeb35b` 修复，第二轮 3 项已在 `20ead3d` 修复，第三轮按方案 B + 2a 在 `9267cae` 修复；第四轮复核 `9267cae` 确认方案 B 事务、额度与 2a 通过，未签收 P2-1（合并时探测页已见新赞仍报已补齐）、P2-2（H 首页为空时探测排名低于其预留段）与 P1（按原序重新点赞锚点窗口达阈值误判衔接，用户拍板保留容错、记为已知边界），已修复并补对照，待用户提交后按已确认边界复核，见 `docs/handoffs/NEXT.md` |
 | R5.1 真实同步 | D | 用户 + Codex | 既定隔离副本、原授权范围内另行安排 |
 | V2 视觉与动效 | B | 用户 | 桌面真窗外观与动效已随 1.0.0 隔离合验通过（12-04），仅余安卓微信抽屉和长按保存（随 R4.3 真机一并验） |
 
@@ -66,7 +66,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 0.7.1 覆盖包已交付启用。1.0.0 候选包已完成 `f00cd9a` 快捷方式 `[Icons]` 保护修复与 **170/170** 回归验证，并从 `f00cd9a` 重建候选包（含空间占用 `2e2e50a`、5 套天色 `b2a2860`、Amairo 显示名 `68ea331` 及隔离真窗 B 级合验），已获 Codex C 级签收。覆盖现役 0.7.1 时沿用原安装目录，升级时机与正式发布由用户决定。AppCDS 放 1.x。
 
-1.x（第五轮 `R5.x`）融合规划已于 12-04 经用户确认落档，见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`AssetContentController` `private, no-cache` + ETag、`IllustrationGalleryMapper.xml#findPage` 去重复子查询、`ThumbnailService` 64MP 内存防护与去磁盘缓存、作者/标签 `LikePatterns` 转义）已于 12-05 完成实现并通过 A 级全量 Java 回归（724 run / 0 fail / 22 opt-in skipped；待 B 级验证浏览器 304 与封面、MySQL 契约测试随 CI Testcontainers 补齐）。1.1 工作包进行中：R5.1 同步头部优先已于 12-05 由 Claude Code 实施并在 Windows 开发机跑通 A 级全量回归（Java 734 run / 0 fail / 0 error / 22 opt-in skipped；JS 571/571），已提交 `9727789`。Codex C 级首轮未签收（P1 陈旧排名误衔接、P2 折叠事务 / 自然末尾探测 / History 收尾 / 单请求配置、P3 401 后额度），6 项已于 12-05 由 Claude Code 修复并补回归，并在 Windows 开发机跑通 A 级全量（Java 742 run / 0 fail / 0 error / 22 opt-in skipped；JS 573/573），已提交 `0aeb35b`。Codex 第二轮复核确认折叠事务、replacing 摘要与自然末尾收尾通过，另提 P1（跨页只存已见条数，倒序/重复 Post 被计数而误报追平）、P2（H 开着时每次新增 3 条也折叠）、P3（预算提示两种误报）；3 项已于 12-05 由 Claude Code 修复并补回归（零 DDL：跨页位置编码进 `matched_count`），并在 Windows 开发机跑通 A 级全量（Java 748 run / 0 fail / 0 error / 22 opt-in skipped；JS 574/574），已提交 `20ead3d`。Codex 第三轮复核指出 P1（H 开着时新头部拼接到旧 H 游标，实时偏移与固定快照重新点赞两种复现都漏赞）与 3 项 P2（两页写入超 `maxNew`、核实页到自然末尾不收尾、每次 +15 时 H 停滞）；用户在方案对比后选定**方案 B（先收完旧 H）+ 2a（偏移游标在其上取消点赞时的跳过作为已记录限制）**，已于 12-05 由 Claude Code 实施并补回归与 8 项反证（零 DDL），并在 Windows 开发机跑通 A 级全量（Java 750 run / 0 fail / 0 error / 22 opt-in skipped；JS 574/574），尚未提交。待用户提交修复，再走 Codex 第四轮 C 级复审与隔离验收服务 B 级。偏差与设计见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。下一包 R5.2 AI 稳定性；标“待定”的项做到对应包前再定。
+1.x（第五轮 `R5.x`）融合规划已于 12-04 经用户确认落档，见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`AssetContentController` `private, no-cache` + ETag、`IllustrationGalleryMapper.xml#findPage` 去重复子查询、`ThumbnailService` 64MP 内存防护与去磁盘缓存、作者/标签 `LikePatterns` 转义）已于 12-05 完成实现并通过 A 级全量 Java 回归（724 run / 0 fail / 22 opt-in skipped；待 B 级验证浏览器 304 与封面、MySQL 契约测试随 CI Testcontainers 补齐）。1.1 工作包进行中：R5.1 同步头部优先已于 12-05 由 Claude Code 实施并在 Windows 开发机跑通 A 级全量回归（Java 734 run / 0 fail / 0 error / 22 opt-in skipped；JS 571/571），已提交 `9727789`。Codex C 级首轮未签收（P1 陈旧排名误衔接、P2 折叠事务 / 自然末尾探测 / History 收尾 / 单请求配置、P3 401 后额度），6 项已于 12-05 由 Claude Code 修复并补回归，并在 Windows 开发机跑通 A 级全量（Java 742 run / 0 fail / 0 error / 22 opt-in skipped；JS 573/573），已提交 `0aeb35b`。Codex 第二轮复核确认折叠事务、replacing 摘要与自然末尾收尾通过，另提 P1（跨页只存已见条数，倒序/重复 Post 被计数而误报追平）、P2（H 开着时每次新增 3 条也折叠）、P3（预算提示两种误报）；3 项已于 12-05 由 Claude Code 修复并补回归（零 DDL：跨页位置编码进 `matched_count`），并在 Windows 开发机跑通 A 级全量（Java 748 run / 0 fail / 0 error / 22 opt-in skipped；JS 574/574），已提交 `20ead3d`。Codex 第三轮复核指出 P1（H 开着时新头部拼接到旧 H 游标，实时偏移与固定快照重新点赞两种复现都漏赞）与 3 项 P2（两页写入超 `maxNew`、核实页到自然末尾不收尾、每次 +15 时 H 停滞）；用户在方案对比后选定**方案 B（先收完旧 H）+ 2a（偏移游标在其上取消点赞时的跳过作为已记录限制）**，已于 12-05 由 Claude Code 实施并补回归与 8 项反证（零 DDL），并在 Windows 开发机跑通 A 级全量（Java 750 run / 0 fail / 0 error / 22 opt-in skipped；JS 574/574），已提交 `9267cae`。Codex 第四轮复核确认方案 B 的事务、额度与 2a 边界，另提 P2-1（旧 H 合并时探测页已看到其上新赞，仍报「已补齐」）、P2-2（H 首页为空时下一次探测页排名低于 H 预留段）与 P1（按原序重新点赞锚点窗口达到衔接阈值时误判衔接；用户拍板保留 23/25 容错，记为窗口已知边界）；已于 12-05 由 Claude Code 修复两项 P2（含前端文案）、补 P1 对照测试与反证，并核实整窗按原序重新点赞在 R5.1 之前同样与「无新赞」不可区分、方案 B 探测页不写任何窗口，并在 Windows 开发机跑通 A 级全量（Java 754 run / 0 fail / 0 error / 22 opt-in skipped；JS 575/575），尚未提交。之后走 Codex 按已确认边界复核与隔离验收服务 B 级。偏差与设计见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。下一包 R5.2 AI 稳定性；标“待定”的项做到对应包前再定。
 
 ## 文档导航
 

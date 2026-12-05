@@ -61,6 +61,8 @@ final class XLikeSyncModes {
 		int headStart;
 		/** Page size of the head check, for what a press needs to read it and one head sweep page. */
 		int probeSize;
+		/** The head sweep was merged on this press under Likes the head check saw above it: they are not in yet. */
+		boolean newAbove;
 
 		Run(XLikeSyncMode mode, XLikeSyncBudget limits) {
 			this.mode = mode;
@@ -78,7 +80,7 @@ final class XLikeSyncModes {
 			return new XLikeSyncReport(recent.report(), history.report(), limits.maxPages(), limits.maxScanned(),
 					limits.maxNew(), head.partial || recent.partial || history.partial, after.historyStatus(),
 					after.recentStatus(), needed, head.trashedExisting + recent.trashedExisting + history.trashedExisting,
-					head.report(), mode.name(), after.headStatus(), after.hasBackfillPending());
+					head.report(), mode.name(), newAbove ? "ACTIVE" : after.headStatus(), after.hasBackfillPending());
 		}
 	}
 
@@ -171,11 +173,12 @@ final class XLikeSyncModes {
 	/**
 	 * Reads X's first page and decides. An open head sweep is always finished first, over its own range and from its
 	 * own cursor, whatever the page shows: a page with new Likes on it never extends the sweep's coverage up to them,
-	 * and never replaces the sweep. Its Posts are kept, ranked above everything, and moving no checkpoint, like any
-	 * unchanged head check. Once the sweep has been merged, the next press finds the head changed against the window
-	 * the sweep left and starts a new head sweep, which has to join that window like any other. With no head sweep
-	 * open: nothing new, or more than fits, which starts the head sweep anchored at B's window. The natural end closes
-	 * everything in the page's transaction either way.
+	 * and never replaces the sweep. Its Posts are kept, ranked above everything (the ranks the sweep has reserved
+	 * included), and moving no checkpoint, like any unchanged head check. Once the sweep has been merged, the next press
+	 * finds the head changed against the window the sweep left and starts a new head sweep, which has to join that
+	 * window like any other; a press that merges the sweep under such Likes says they are still to come. With no head
+	 * sweep open: nothing new, or more than fits, which starts the head sweep anchored at B's window. The natural end
+	 * closes everything in the page's transaction either way.
 	 */
 	private void headCheck(Run run, String userId, RecentState b, RecentState h, List<String> window, int size) {
 		XLikeSyncScan result = run.head;
@@ -183,7 +186,10 @@ final class XLikeSyncModes {
 		XLikePage probe = pages.fetch(userId, size, run.usage, result);
 		if (probe == null) return;
 		List<String> ids = XLikeRecentSweep.postIds(probe);
-		long above = Math.addExact(items.highestLikesOrder(), run.limits.maxScanned());
+		// Above every saved rank and above every rank an open head sweep has reserved but not used yet (its first page
+		// may have been empty), so nothing the sweep saves later lands above these newer Posts.
+		long top = Math.max(items.highestLikesOrder(), h == null ? 0 : h.orderNext());
+		long above = Math.addExact(top, run.limits.maxScanned());
 		if (probe.upstreamErrorCount() > 0) {
 			// Keep what X did send, ranked above everything, but move no checkpoint: the page is read again.
 			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
@@ -201,7 +207,14 @@ final class XLikeSyncModes {
 			// The page's Posts go on top in their own transaction, counted against this press's new-item limit before
 			// the sweep reads on; the sweep's pages check the limit again, one by one.
 			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
+			boolean changed = !sameHead(ids, h.headIds(), true);
 			continueHead(run, userId, h, false);
+			if (changed && "CAUGHT_UP".equals(result.reason)) {
+				// The sweep is merged, but the Likes this page showed above it still need a head sweep of their own:
+				// the next press starts it. This press must not read as caught up.
+				result.reason = "HEAD_PENDING"; result.hasMore = true;
+				run.newAbove = true;
+			}
 			return;
 		}
 		if (sameHead(ids, window, probe.hasMore())) {
