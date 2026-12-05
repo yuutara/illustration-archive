@@ -6,14 +6,17 @@ import org.springframework.core.io.Resource;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
+import javax.imageio.stream.FileImageInputStream;
+import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -29,6 +32,12 @@ import java.util.Locale;
 public class ThumbnailService implements ThumbnailStorage {
 
 	private static final int MAX_DIMENSION = 600;
+	/*
+	 * Decoding needs 3-4 bytes per pixel before resizing. 64 MP (about 256 MB) still covers every X original
+	 * (at most 4096 x 4096) and print-size illustrations such as A4 at 600 dpi; larger headers, including
+	 * decompression bombs, are refused before any pixel is decoded. The import itself still succeeds.
+	 */
+	static final long MAX_PIXELS = 64_000_000;
 	private static final float JPEG_QUALITY = 0.85f;
 	private static final String THUMBNAIL_DIRECTORY = "thumbnails/";
 
@@ -44,18 +53,20 @@ public class ThumbnailService implements ThumbnailStorage {
 		String format = imageFormat(sourcePath);
 		String thumbnailKey = thumbnailStorageKey(storageKey);
 		Path temporaryFile = null;
+		BufferedImage originalImage = null;
+		BufferedImage resizedImage = null;
 		try {
 			if (fileStorageService.existing(thumbnailKey) != null) return thumbnailKey;
 			sourcePath = fileStorageService.existing(storageKey);
 			if (sourcePath == null) throw new FileStorageException("Stored file does not exist or is not a regular file.");
 
-			BufferedImage originalImage = readImage(sourcePath);
+			originalImage = readImage(sourcePath);
 			Path thumbnailPath = fileStorageService.destination(thumbnailKey);
 			temporaryFile = Files.createTempFile(thumbnailPath.getParent(), ".thumbnail-", ".tmp");
 			if (originalImage.getWidth() <= MAX_DIMENSION && originalImage.getHeight() <= MAX_DIMENSION) {
 				Files.copy(sourcePath, temporaryFile, StandardCopyOption.REPLACE_EXISTING);
 			} else {
-				BufferedImage resizedImage = resize(originalImage, format);
+				resizedImage = resize(originalImage, format);
 				writeImage(resizedImage, format, temporaryFile);
 			}
 
@@ -74,6 +85,9 @@ public class ThumbnailService implements ThumbnailStorage {
 		} catch (IOException exception) {
 			throw new FileStorageException("Failed to write thumbnail file.", exception);
 		} finally {
+			// Release native and cached surfaces at once rather than at the next GC, as prepareImage does.
+			if (originalImage != null) originalImage.flush();
+			if (resizedImage != null) resizedImage.flush();
 			fileStorageService.deleteTemporaryFile(temporaryFile);
 		}
 	}
@@ -131,16 +145,33 @@ public class ThumbnailService implements ThumbnailStorage {
 		};
 	}
 
+	/*
+	 * Reads straight from the file, like IllustrationAiAnalysisService#prepareImage reads from memory: ImageIO.read
+	 * would wrap the stream in a temporary disk cache. The header is checked before any pixel is decoded.
+	 */
 	private BufferedImage readImage(Path sourcePath) {
-		try (InputStream inputStream = Files.newInputStream(sourcePath)) {
+		try (ImageInputStream input = new FileImageInputStream(sourcePath.toFile())) {
+			Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) {
+				throw new ThumbnailGenerationException("Stored image could not be decoded.");
+			}
+			ImageReader reader = readers.next();
 			try {
-				BufferedImage image = ImageIO.read(inputStream);
-				if (image == null) {
+				reader.setInput(input, true, true);
+				long width = reader.getWidth(0);
+				long height = reader.getHeight(0);
+				if (width <= 0 || height <= 0) {
 					throw new ThumbnailGenerationException("Stored image could not be decoded.");
 				}
-				return image;
+				if (width * height > MAX_PIXELS) {
+					throw new ThumbnailGenerationException("Stored image has too many pixels for a thumbnail: "
+							+ width + " x " + height + ".");
+				}
+				return reader.read(0);
 			} catch (IOException exception) {
 				throw new ThumbnailGenerationException("Failed to decode stored image.", exception);
+			} finally {
+				reader.dispose();
 			}
 		} catch (ThumbnailGenerationException exception) {
 			throw exception;
@@ -187,11 +218,9 @@ public class ThumbnailService implements ThumbnailStorage {
 				throw new FileStorageException("Failed to open temporary thumbnail file.", exception);
 			}
 
+			// An explicit memory cache: ImageIO.createImageOutputStream would buffer through a temporary disk file.
 			try (OutputStream outputStream = fileOutputStream;
-				 ImageOutputStream imageOutputStream = ImageIO.createImageOutputStream(outputStream)) {
-				if (imageOutputStream == null) {
-					throw new ThumbnailGenerationException("Failed to create thumbnail encoder output.");
-				}
+				 ImageOutputStream imageOutputStream = new MemoryCacheImageOutputStream(outputStream)) {
 				writer.setOutput(imageOutputStream);
 				ImageWriteParam writeParam = writer.getDefaultWriteParam();
 				if (format.equals("jpeg") && writeParam.canWriteCompressed()) {

@@ -29,7 +29,8 @@ public class AssetRepository {
 			SELECT
 				a.storage_key,
 				a.mime_type,
-				a.file_size
+				a.file_size,
+				a.sha256
 			FROM asset a
 			JOIN illustration i ON i.id = a.illustration_id
 			WHERE a.id = ? AND i.trashed_at IS NULL
@@ -39,7 +40,8 @@ public class AssetRepository {
 			SELECT
 				a.storage_key,
 				a.mime_type,
-				a.file_size
+				a.file_size,
+				a.sha256
 			FROM asset a
 			JOIN illustration i ON i.id = a.illustration_id
 			WHERE a.id = ? AND i.trashed_at IS NOT NULL
@@ -142,7 +144,8 @@ public class AssetRepository {
 		return jdbcTemplate.query(sql, (resultSet, rowNum) -> new AssetContentInfo(
 				resultSet.getString("storage_key"),
 				resultSet.getString("mime_type"),
-				resultSet.getLong("file_size")
+				resultSet.getLong("file_size"),
+				resultSet.getString("sha256")
 		), id).stream().findFirst();
 	}
 

@@ -107,12 +107,20 @@ class TagRepositoryTest {
 		ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
 		verify(jdbcTemplate).query(sqlCaptor.capture(), rowMapperCaptor.capture(), eq("%land%"), eq(20), eq(0));
 		String sql = sqlCaptor.getValue();
-		assertTrue(sql.contains("WHERE name LIKE ?"));
+		assertTrue(sql.contains("WHERE name LIKE ? ESCAPE '!'"));
 		assertTrue(sql.contains("ORDER BY name ASC, id ASC"));
 		assertTrue(sql.contains("LIMIT ? OFFSET ?"));
 		TagSummary tag = rowMapperCaptor.getValue().mapRow(resultSet, 0);
 		assertEquals(5L, tag.id());
 		assertEquals("landscape", tag.name());
+	}
+
+	@Test
+	void bindsWildcardsAndEscapeCharacterLiterally() {
+		JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+		TagRepository repository = new TagRepository(jdbcTemplate);
+		repository.search(" 100%_! ", 20, 0);
+		verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq("%100!%!_!!%"), eq(20), eq(0));
 	}
 
 	@Test

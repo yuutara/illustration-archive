@@ -127,6 +127,19 @@ class TrashDesktopIntegrationTest {
 		jdbc.update("INSERT INTO x_like_item (x_post_id, x_author_id, author_username, author_display_name, post_text, status, discovered_at, updated_at, imported_illustration_id) "
 				+ "VALUES ('post-red', 'x-blue', 'blue_art', 'BluePainter', 'hi', 'IMPORTED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?)", redWork);
 
+		// Original and thumbnail are tagged with the stored SHA-256 and revalidate to 304 while the work is active
+		URI redContent = running.baseUri().resolve("/api/assets/" + redAsset + "/content");
+		URI redThumbnail = running.baseUri().resolve("/api/assets/" + redAsset + "/thumbnail");
+		String redStoredSha = jdbc.queryForObject("SELECT sha256 FROM asset WHERE id = ?", String.class, redAsset);
+		HttpResponse<Void> firstContent = conditionalGet(redContent, cookie, null);
+		assertEquals(200, firstContent.statusCode());
+		assertEquals("\"" + redStoredSha + "\"", firstContent.headers().firstValue("ETag").orElseThrow());
+		assertEquals("no-cache, private", firstContent.headers().firstValue("Cache-Control").orElseThrow());
+		String redThumbnailTag = conditionalGet(redThumbnail, cookie, null).headers().firstValue("ETag").orElseThrow();
+		assertEquals("\"" + redStoredSha + "-thumbnail\"", redThumbnailTag);
+		assertEquals(304, conditionalGet(redContent, cookie, "\"" + redStoredSha + "\"").statusCode());
+		assertEquals(304, conditionalGet(redThumbnail, cookie, redThumbnailTag).statusCode());
+
 		// Batch move redWork & blueWork to trash
 		HttpResponse<String> batchTrash = send(running.baseUri().resolve("/api/illustrations/batch/trash"), cookie,
 				"POST", "{\"ids\":[" + redWork + "," + blueWork + "]}");
@@ -146,6 +159,9 @@ class TrashDesktopIntegrationTest {
 				"POST", "{\"ids\":[" + redWork + "]}").body());
 		assertEquals(404, send(running.baseUri().resolve("/api/assets/" + redAsset + "/content"), cookie, "GET", null).statusCode());
 		assertEquals(404, send(running.baseUri().resolve("/api/assets/" + redAsset + "/thumbnail"), cookie, "GET", null).statusCode());
+		// A browser still holding the tag from before is told 404, never 304
+		assertEquals(404, conditionalGet(redContent, cookie, "\"" + redStoredSha + "\"").statusCode());
+		assertEquals(404, conditionalGet(redThumbnail, cookie, redThumbnailTag).statusCode());
 		assertEquals(404, send(running.baseUri().resolve("/api/illustrations/" + redWork + "/ai-analysis"), cookie, "POST", null).statusCode());
 		JsonNode byTag = JSON.readTree(send(running.baseUri().resolve("/api/illustrations?tagId=" + tagId), cookie, "GET", null).body());
 		assertEquals(0, byTag.get("totalElements").asInt(), "trashed works are excluded from tag-filtered gallery reads");
@@ -615,6 +631,12 @@ class TrashDesktopIntegrationTest {
 		assertEquals(302, response.statusCode());
 		String setCookie = response.headers().firstValue("Set-Cookie").orElseThrow();
 		return setCookie.substring(0, setCookie.indexOf(';'));
+	}
+
+	private HttpResponse<Void> conditionalGet(URI uri, String cookie, String ifNoneMatch) throws Exception {
+		HttpRequest.Builder builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30)).header("Cookie", cookie);
+		if (ifNoneMatch != null) builder.header("If-None-Match", ifNoneMatch);
+		return http.send(builder.GET().build(), HttpResponse.BodyHandlers.discarding());
 	}
 
 	private HttpResponse<String> send(URI uri, String cookie, String method, String json) throws Exception {

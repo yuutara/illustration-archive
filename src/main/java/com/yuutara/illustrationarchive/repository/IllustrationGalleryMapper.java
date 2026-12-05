@@ -22,12 +22,12 @@ public interface IllustrationGalleryMapper {
 	long count(@Param("authorIds") List<Long> authorIds, @Param("tagIds") List<Long> tagIds,
 			@Param("untagged") boolean untagged, @Param("pattern") String pattern);
 
-	/** Rows carry no page assets yet; the service attaches them from {@link #findAssets}. */
+	/** Rows carry no cover, count or page assets yet; the service derives all three from {@link #findAssets}. */
 	List<IllustrationGalleryItem> findPage(@Param("authorIds") List<Long> authorIds, @Param("tagIds") List<Long> tagIds,
 			@Param("untagged") boolean untagged, @Param("pattern") String pattern, @Param("sort") String sort,
 			@Param("size") int size, @Param("offset") long offset);
 
-	/** Assets of the given (non-empty) works, ordered by work, then sort order and id. */
+	/** Assets of the given (non-empty) works, ordered by work, then sort order and id: each work's first is its cover. */
 	List<AssetRow> findAssets(@Param("illustrationIds") List<Long> illustrationIds);
 
 	record AssetRow(Long illustrationId, Long id, String mimeType, int sortOrder) {

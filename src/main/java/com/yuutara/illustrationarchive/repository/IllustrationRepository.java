@@ -114,7 +114,10 @@ public class IllustrationRepository {
 				query.sort().name(), size, offset);
 	}
 
-	/** Works without assets are absent from the map; callers default to an empty list. */
+	/**
+	 * Each list is in sort order, then id, so its first asset is the work's cover. Works without assets are absent
+	 * from the map; callers default to an empty list.
+	 */
 	public Map<Long, List<GalleryAsset>> findGalleryAssetsByIllustrationIds(List<Long> illustrationIds) {
 		if (illustrationIds.isEmpty()) {
 			return Map.of();
@@ -129,7 +132,7 @@ public class IllustrationRepository {
 
 	// The keyword is matched literally: '!' is the ESCAPE character in the mapper's LIKE clauses.
 	private static String likePattern(String q) {
-		return q == null ? null : "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+		return q == null ? null : LikePatterns.containing(q);
 	}
 
 	public boolean lockActiveById(long id) {

@@ -25,6 +25,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class AssetContentControllerTest {
+	private static final String SHA = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
 	@TempDir
 	Path storageRoot;
 
@@ -38,7 +40,8 @@ class AssetContentControllerTest {
 		when(assetContentService.load(3L)).thenReturn(new AssetContent(
 				new ByteArrayResource(imageBytes),
 				"image/jpeg",
-				imageBytes.length
+				imageBytes.length,
+				null
 		));
 
 		mockMvc.perform(get("/api/assets/3/content"))
@@ -123,6 +126,93 @@ class AssetContentControllerTest {
 		mvc.perform(get("/api/assets/16/thumbnail")).andExpect(status().isNotFound());
 	}
 
+	@Test
+	void contentAndThumbnailCarryDistinctShaTagsAndAlwaysRevalidate() throws Exception {
+		String storageKey = "2026-12/cached.jpg";
+		byte[] originalBytes = {1, 2, 3};
+		write(storageKey, originalBytes);
+		write("thumbnails/" + storageKey, new byte[] {9});
+		MockMvc mockMvc = mvc(repository(17L, storageKey, "image/jpeg", originalBytes.length, SHA));
+
+		mockMvc.perform(get("/api/assets/17/content"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("ETag", "\"" + SHA + "\""))
+				.andExpect(header().string("Cache-Control", "no-cache, private"))
+				.andExpect(content().bytes(originalBytes));
+		mockMvc.perform(get("/api/assets/17/thumbnail"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("ETag", "\"" + SHA + "-thumbnail\""))
+				.andExpect(header().string("Cache-Control", "no-cache, private"));
+	}
+
+	@Test
+	void matchingIfNoneMatchAnswersNotModifiedWithoutABody() throws Exception {
+		String storageKey = "2026-12/cached.png";
+		write(storageKey, new byte[] {1, 2, 3});
+		write("thumbnails/" + storageKey, new byte[] {4, 5});
+		MockMvc mockMvc = mvc(repository(18L, storageKey, "image/png", 3, SHA));
+
+		mockMvc.perform(get("/api/assets/18/content").header("If-None-Match", "\"" + SHA + "\""))
+				.andExpect(status().isNotModified())
+				.andExpect(header().string("ETag", "\"" + SHA + "\""))
+				.andExpect(header().string("Cache-Control", "no-cache, private"))
+				.andExpect(content().bytes(new byte[0]));
+		mockMvc.perform(get("/api/assets/18/thumbnail").header("If-None-Match", "\"other\", \"" + SHA + "-thumbnail\""))
+				.andExpect(status().isNotModified())
+				.andExpect(content().bytes(new byte[0]));
+	}
+
+	@Test
+	void staleOrCrossRepresentationTagGetsTheFullBody() throws Exception {
+		String storageKey = "2026-12/changed.png";
+		byte[] originalBytes = {7, 7, 7};
+		byte[] thumbnailBytes = {8};
+		write(storageKey, originalBytes);
+		write("thumbnails/" + storageKey, thumbnailBytes);
+		MockMvc mockMvc = mvc(repository(19L, storageKey, "image/png", originalBytes.length, SHA));
+
+		// A tag cached for another image under the same id (e.g. before a library restore) must not match.
+		mockMvc.perform(get("/api/assets/19/content").header("If-None-Match", "\"" + "0".repeat(64) + "\""))
+				.andExpect(status().isOk())
+				.andExpect(content().bytes(originalBytes));
+		// The original's tag never validates the thumbnail, and vice versa.
+		mockMvc.perform(get("/api/assets/19/thumbnail").header("If-None-Match", "\"" + SHA + "\""))
+				.andExpect(status().isOk())
+				.andExpect(content().bytes(thumbnailBytes));
+		mockMvc.perform(get("/api/assets/19/content").header("If-None-Match", "\"" + SHA + "-thumbnail\""))
+				.andExpect(status().isOk())
+				.andExpect(content().bytes(originalBytes));
+	}
+
+	@Test
+	void trashedOrMissingAssetIsNotFoundEvenWithAMatchingTag() throws Exception {
+		// The active-asset lookup excludes trashed works, so both cases reach the controller as an empty row.
+		AssetRepository repository = mock(AssetRepository.class);
+		when(repository.findContentInfoById(20L)).thenReturn(Optional.empty());
+		MockMvc mockMvc = mvc(repository);
+
+		mockMvc.perform(get("/api/assets/20/content").header("If-None-Match", "\"" + SHA + "\""))
+				.andExpect(status().isNotFound())
+				.andExpect(header().doesNotExist("ETag"));
+		mockMvc.perform(get("/api/assets/20/thumbnail").header("If-None-Match", "*"))
+				.andExpect(status().isNotFound())
+				.andExpect(header().doesNotExist("ETag"));
+	}
+
+	@Test
+	void assetWithoutHashYetIsServedWithoutAValidator() throws Exception {
+		String storageKey = "2026-12/legacy.jpg";
+		byte[] originalBytes = {3, 2, 1};
+		write(storageKey, originalBytes);
+		MockMvc mockMvc = mvc(repository(21L, storageKey, "image/jpeg", originalBytes.length));
+
+		mockMvc.perform(get("/api/assets/21/content").header("If-None-Match", "\"" + SHA + "\""))
+				.andExpect(status().isOk())
+				.andExpect(header().doesNotExist("ETag"))
+				.andExpect(header().string("Cache-Control", "no-cache, private"))
+				.andExpect(content().bytes(originalBytes));
+	}
+
 	private void assertThumbnail(long id, String filename, String mimeType, byte[] thumbnailBytes) throws Exception {
 		String storageKey = "2026-09/" + filename;
 		write("thumbnails/" + storageKey, thumbnailBytes);
@@ -136,9 +226,13 @@ class AssetContentControllerTest {
 	}
 
 	private AssetRepository repository(long id, String storageKey, String mimeType, long originalSize) {
+		return repository(id, storageKey, mimeType, originalSize, null);
+	}
+
+	private AssetRepository repository(long id, String storageKey, String mimeType, long originalSize, String sha256) {
 		AssetRepository repository = mock(AssetRepository.class);
 		when(repository.findContentInfoById(id)).thenReturn(Optional.of(
-				new AssetContentInfo(storageKey, mimeType, originalSize)));
+				new AssetContentInfo(storageKey, mimeType, originalSize, sha256)));
 		return repository;
 	}
 

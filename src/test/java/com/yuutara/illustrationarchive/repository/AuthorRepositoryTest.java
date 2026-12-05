@@ -119,7 +119,7 @@ class AuthorRepositoryTest {
 		ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
 		verify(jdbcTemplate).query(sqlCaptor.capture(), rowMapperCaptor.capture(), eq("%art%"), eq("%art%"), eq(20), eq(0));
 		String sql = sqlCaptor.getValue();
-		assertTrue(sql.contains("display_name LIKE ? OR x_username LIKE ?"));
+		assertTrue(sql.contains("display_name LIKE ? ESCAPE '!' OR x_username LIKE ? ESCAPE '!'"));
 		assertTrue(sql.contains("ORDER BY display_name ASC, id ASC"));
 		assertTrue(sql.contains("LIMIT ? OFFSET ?"));
 		AuthorSummary author = rowMapperCaptor.getValue().mapRow(resultSet, 0);
@@ -136,6 +136,16 @@ class AuthorRepositoryTest {
 				.thenReturn(List.of());
 		repository.search(" @artist ", 100, 20);
 		verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq("%@artist%"), eq("%artist%"), eq(100), eq(20));
+	}
+
+	@Test
+	void bindsWildcardsAndEscapeCharacterLiterallyIncludingTheHandle() {
+		JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+		AuthorRepository repository = new AuthorRepository(jdbcTemplate);
+		repository.search(" 100%_! ", 20, 0);
+		repository.search("@a_b", 20, 0);
+		verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq("%100!%!_!!%"), eq("%100!%!_!!%"), eq(20), eq(0));
+		verify(jdbcTemplate).query(anyString(), any(RowMapper.class), eq("%@a!_b%"), eq("%a!_b%"), eq(20), eq(0));
 	}
 
 	@Test

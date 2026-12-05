@@ -3,6 +3,7 @@ package com.yuutara.illustrationarchive.service;
 import com.yuutara.illustrationarchive.dto.IllustrationGalleryItem;
 import com.yuutara.illustrationarchive.dto.IllustrationGalleryQuery;
 import com.yuutara.illustrationarchive.dto.AuthorDetail;
+import com.yuutara.illustrationarchive.dto.AuthorSummary;
 import com.yuutara.illustrationarchive.dto.TagSummary;
 import com.yuutara.illustrationarchive.repository.AuthorRepository;
 import com.yuutara.illustrationarchive.repository.TagRepository;
@@ -47,9 +48,7 @@ class IllustrationGalleryServiceTest {
 	void returnsRequestedPageWithRoundedUpTotalPages() {
 		IllustrationRepository repository = mock(IllustrationRepository.class);
 		IllustrationGalleryService service = new IllustrationGalleryService(repository, mock(AuthorRepository.class), mock(TagRepository.class));
-		IllustrationGalleryItem item = new IllustrationGalleryItem(
-				10L, "Example", null, 20L, "image/jpeg", 1, LocalDateTime.of(2026, 9, 18, 10, 0), List.of()
-		);
+		IllustrationGalleryItem item = new IllustrationGalleryItem(10L, "Example", null, LocalDateTime.of(2026, 9, 18, 10, 0));
 		List<GalleryAsset> assets = List.of(new GalleryAsset(20L, "image/jpeg", 0));
 		when(repository.count(EMPTY)).thenReturn(53L);
 		when(repository.findGalleryPage(EMPTY, 24, 24L)).thenReturn(List.of(item));
@@ -65,6 +64,33 @@ class IllustrationGalleryServiceTest {
 		verify(repository).count(EMPTY);
 		verify(repository).findGalleryPage(EMPTY, 24, 24L);
 		verify(repository).findGalleryAssetsByIllustrationIds(List.of(10L));
+	}
+
+	@Test
+	void derivesCoverAndCountFromThePageAssetsInRowOrder() {
+		IllustrationRepository repository = mock(IllustrationRepository.class);
+		IllustrationGalleryService service = new IllustrationGalleryService(repository, mock(AuthorRepository.class), mock(TagRepository.class));
+		LocalDateTime createdAt = LocalDateTime.of(2026, 12, 5, 9, 0);
+		AuthorSummary author = new AuthorSummary(4L, "Artist", "artist_x");
+		// Row order is the SQL sort order and must survive; the asset map is keyed, not ordered like the rows.
+		when(repository.count(EMPTY)).thenReturn(3L);
+		when(repository.findGalleryPage(EMPTY, 24, 0L)).thenReturn(List.of(
+				new IllustrationGalleryItem(30L, "Three pages", author, createdAt),
+				new IllustrationGalleryItem(10L, null, null, createdAt),
+				new IllustrationGalleryItem(20L, "Video", null, createdAt)));
+		List<GalleryAsset> threePages = List.of(new GalleryAsset(32L, "image/gif", 0),
+				new GalleryAsset(31L, "image/png", 1), new GalleryAsset(33L, "image/jpeg", 2));
+		List<GalleryAsset> video = List.of(new GalleryAsset(21L, "video/mp4", 0));
+		when(repository.findGalleryAssetsByIllustrationIds(List.of(30L, 10L, 20L)))
+				.thenReturn(Map.of(20L, video, 30L, threePages));
+
+		var items = service.getGallery(0, 24, EMPTY).items();
+
+		assertEquals(List.of(
+				new IllustrationGalleryItem(30L, "Three pages", author, 32L, "image/gif", 3, createdAt, threePages),
+				new IllustrationGalleryItem(10L, null, null, null, null, 0, createdAt, List.of()),
+				new IllustrationGalleryItem(20L, "Video", null, 21L, "video/mp4", 1, createdAt, video)), items);
+		verify(repository).findGalleryAssetsByIllustrationIds(List.of(30L, 10L, 20L));
 	}
 
 	@Test

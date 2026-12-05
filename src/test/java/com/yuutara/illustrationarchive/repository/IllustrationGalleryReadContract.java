@@ -5,6 +5,7 @@ import com.yuutara.illustrationarchive.dto.GalleryAsset;
 import com.yuutara.illustrationarchive.dto.IllustrationGalleryItem;
 import com.yuutara.illustrationarchive.dto.IllustrationGalleryQuery;
 import com.yuutara.illustrationarchive.dto.IllustrationGallerySort;
+import com.yuutara.illustrationarchive.service.IllustrationGalleryService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -122,15 +123,32 @@ abstract class IllustrationGalleryReadContract {
 
 	@Test
 	void mapsAuthorCoverAssetCountAndCreatedAt() {
+		// The page row carries no cover or count any more; the service derives both from the page assets.
+		IllustrationGalleryService service = new IllustrationGalleryService(repository, new AuthorRepository(jdbc), new TagRepository(jdbc));
+		var page = service.getGallery(0, 100, q(null));
+		assertEquals(ALL, page.items().stream().map(IllustrationGalleryItem::id).toList());
 		Map<Long, IllustrationGalleryItem> items = new java.util.HashMap<>();
-		repository.findGalleryPage(q(null), 100, 0).forEach(item -> items.put(item.id(), item));
+		page.items().forEach(item -> items.put(item.id(), item));
 
-		assertEquals(new IllustrationGalleryItem(1L, "夏日 1", SAME_A, 12L, "image/gif", 3, T1, List.of()), items.get(1L));
-		assertEquals(new IllustrationGalleryItem(2L, "夏日 2", SAME_A, 21L, "image/jpeg", 2, T3, List.of()), items.get(2L));
-		assertEquals(new IllustrationGalleryItem(3L, "100%_! report", SAME_B, 31L, "image/png", 1, T1, List.of()), items.get(3L));
-		assertEquals(new IllustrationGalleryItem(6L, "axb", null, 61L, "image/png", 1, T2, List.of()), items.get(6L));
-		assertEquals(new IllustrationGalleryItem(7L, "Bang!", MORI, 71L, "video/mp4", 1, T2, List.of()), items.get(7L));
+		assertEquals(new IllustrationGalleryItem(1L, "夏日 1", SAME_A, 12L, "image/gif", 3, T1, List.of(
+				new GalleryAsset(12L, "image/gif", 0), new GalleryAsset(13L, "image/jpeg", 1),
+				new GalleryAsset(11L, "image/png", 2))), items.get(1L));
+		assertEquals(new IllustrationGalleryItem(2L, "夏日 2", SAME_A, 21L, "image/jpeg", 2, T3, List.of(
+				new GalleryAsset(21L, "image/jpeg", 0), new GalleryAsset(22L, "image/png", 0))), items.get(2L));
+		assertEquals(new IllustrationGalleryItem(3L, "100%_! report", SAME_B, 31L, "image/png", 1, T1, List.of(
+				new GalleryAsset(31L, "image/png", 0))), items.get(3L));
+		assertEquals(new IllustrationGalleryItem(6L, "axb", null, 61L, "image/png", 1, T2, List.of(
+				new GalleryAsset(61L, "image/png", 0))), items.get(6L));
+		assertEquals(new IllustrationGalleryItem(7L, "Bang!", MORI, 71L, "video/mp4", 1, T2, List.of(
+				new GalleryAsset(71L, "video/mp4", 0))), items.get(7L));
 		assertEquals(new IllustrationGalleryItem(8L, null, MORI, null, null, 0, T3, List.of()), items.get(8L));
+		assertEquals(new IllustrationGalleryItem(9L, "Mixed", null, 91L, "image/png", 2, T3, List.of(
+				new GalleryAsset(91L, "image/png", 0), new GalleryAsset(92L, "image/png", 1))), items.get(9L));
+
+		// A later page derives its covers from its own assets only.
+		var second = service.getGallery(1, 4, q(null)).items();
+		assertEquals(List.of(6L, 5L, 4L, 3L), second.stream().map(IllustrationGalleryItem::id).toList());
+		assertEquals(List.of(61L, 51L, 41L, 31L), second.stream().map(IllustrationGalleryItem::coverAssetId).toList());
 	}
 
 	@Test
@@ -152,6 +170,30 @@ abstract class IllustrationGalleryReadContract {
 		assertResult(q("_"), List.of(2L, 5L, 4L, 3L, 1L));
 		assertResult(q("g!"), List.of(7L));
 		assertResult(q("%_!"), List.of(5L, 3L));
+	}
+
+	@Test
+	void authorAndTagPickerSearchesTreatWildcardsAndEscapeCharacterLiterally() {
+		AuthorRepository authors = new AuthorRepository(jdbc);
+		TagRepository tags = new TagRepository(jdbc);
+		java.util.function.Function<String, List<Long>> authorIds = q -> authors.search(q, 100, 0).stream()
+				.map(AuthorSummary::id).toList();
+		java.util.function.Function<String, List<Long>> tagIds = q -> tags.search(q, 100, 0).stream()
+				.map(com.yuutara.illustrationarchive.dto.TagSummary::id).toList();
+
+		// As wildcards these would match every author or tag; "e_a" and "u_u" would also hit "Same artist" and "unused".
+		assertEquals(List.of(1L, 2L), authorIds.apply("_"));
+		assertEquals(List.of(1L), authorIds.apply("e_a"));
+		assertEquals(List.of(1L), authorIds.apply("@E_A"));
+		assertEquals(List.of(), authorIds.apply("%"));
+		assertEquals(List.of(), authorIds.apply("!"));
+		assertEquals(List.of(3L, 1L, 2L), authorIds.apply(""));
+		assertEquals(List.of(3L), tagIds.apply("%"));
+		assertEquals(List.of(3L), tagIds.apply("_"));
+		assertEquals(List.of(3L), tagIds.apply("%_!"));
+		assertEquals(List.of(3L), tagIds.apply("!"));
+		assertEquals(List.of(), tagIds.apply("u_u"));
+		assertEquals(List.of(4L), tagIds.apply("unu"));
 	}
 
 	@Test

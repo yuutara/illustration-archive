@@ -7,9 +7,13 @@ import org.junit.jupiter.api.io.TempDir;
 import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.CRC32;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -214,6 +218,58 @@ class ThumbnailServiceTest {
 		assertThrows(ThumbnailGenerationException.class, () -> thumbnailService.generateThumbnail(storageKey));
 		Path thumbnailDirectory = storageRoot.resolve("thumbnails").resolve("2026-09");
 		assertTrue(Files.notExists(thumbnailDirectory));
+	}
+
+	@Test
+	void refusesImagesAbovePixelLimitFromTheHeaderWithoutDecodingOrLeavingFiles() throws IOException {
+		// Header-only PNGs: a decode would fail on the missing pixel data, so only the size check can reject them
+		// with this message. 20000 x 20000 is a classic bomb; 8000 x 8001 is the smallest step past the limit.
+		for (int[] size : new int[][] {{20_000, 20_000}, {8_000, 8_001}}) {
+			assertTrue((long) size[0] * size[1] > ThumbnailService.MAX_PIXELS);
+			String storageKey = "2026-12/bomb-" + size[0] + "x" + size[1] + ".png";
+			writePngHeader(storageKey, size[0], size[1]);
+
+			ThumbnailGenerationException refused = assertThrows(ThumbnailGenerationException.class,
+					() -> thumbnailService.generateThumbnail(storageKey));
+			assertTrue(refused.getMessage().contains("too many pixels"), refused.getMessage());
+			assertTrue(refused.getMessage().contains(size[0] + " x " + size[1]), refused.getMessage());
+		}
+		assertTrue(Files.notExists(storageRoot.resolve("thumbnails")), "no thumbnail or temporary file");
+	}
+
+	@Test
+	void largeImageWithinPixelLimitIsStillResized() throws IOException {
+		// X originals reach 4096 x 4096, above the 16 MP the AI preparation allows; thumbnails must keep them.
+		String storageKey = "2026-12/x-original.jpg";
+		writeImage(storageKey, 4096, 4096, "jpeg", Color.ORANGE);
+
+		String thumbnailKey = thumbnailService.generateThumbnail(storageKey);
+
+		assertEquals("thumbnails/" + storageKey, thumbnailKey);
+		assertImageDimensions(thumbnailKey, 600, 600);
+	}
+
+	/** Signature, IHDR (8-bit RGBA) and IEND with valid CRCs, but no image data. */
+	private void writePngHeader(String storageKey, int width, int height) throws IOException {
+		ByteArrayOutputStream png = new ByteArrayOutputStream();
+		png.writeBytes(new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'});
+		pngChunk(png, "IHDR", ByteBuffer.allocate(13).putInt(width).putInt(height)
+				.put((byte) 8).put((byte) 6).put((byte) 0).put((byte) 0).put((byte) 0).array());
+		pngChunk(png, "IEND", new byte[0]);
+		Path path = storageRoot.resolve(storageKey);
+		Files.createDirectories(path.getParent());
+		Files.write(path, png.toByteArray());
+	}
+
+	private static void pngChunk(ByteArrayOutputStream png, String type, byte[] data) {
+		byte[] typeBytes = type.getBytes(StandardCharsets.US_ASCII);
+		CRC32 crc = new CRC32();
+		crc.update(typeBytes);
+		crc.update(data);
+		png.writeBytes(ByteBuffer.allocate(4).putInt(data.length).array());
+		png.writeBytes(typeBytes);
+		png.writeBytes(data);
+		png.writeBytes(ByteBuffer.allocate(4).putInt((int) crc.getValue()).array());
 	}
 
 	private void writeImage(String storageKey, int width, int height, String format, Color color) throws IOException {

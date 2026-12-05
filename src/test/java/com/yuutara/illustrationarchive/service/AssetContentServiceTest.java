@@ -25,7 +25,7 @@ class AssetContentServiceTest {
 		FileStorageService fileStorageService = mock(FileStorageService.class);
 		AssetContentService service = new AssetContentService(assetRepository, fileStorageService,
 				mock(ThumbnailService.class));
-		AssetContentInfo contentInfo = new AssetContentInfo("2026-09/example.jpg", "image/jpeg", 123L);
+		AssetContentInfo contentInfo = new AssetContentInfo("2026-09/example.jpg", "image/jpeg", 123L, "abc123");
 		Resource resource = mock(Resource.class);
 		when(assetRepository.findContentInfoById(10L)).thenReturn(Optional.of(contentInfo));
 		when(fileStorageService.load(contentInfo.storageKey())).thenReturn(resource);
@@ -35,6 +35,7 @@ class AssetContentServiceTest {
 		assertSame(resource, content.resource());
 		assertEquals("image/jpeg", content.mimeType());
 		assertEquals(123L, content.fileSize());
+		assertEquals("abc123", content.sha256());
 		verify(assetRepository).findContentInfoById(10L);
 		verify(fileStorageService).load("2026-09/example.jpg");
 	}

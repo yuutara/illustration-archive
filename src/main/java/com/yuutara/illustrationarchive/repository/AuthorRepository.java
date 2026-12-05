@@ -35,7 +35,7 @@ public class AuthorRepository {
 				display_name,
 				x_username
 			FROM author
-			WHERE display_name LIKE ? OR x_username LIKE ?
+			WHERE display_name LIKE ? ESCAPE '!' OR x_username LIKE ? ESCAPE '!'
 			ORDER BY display_name ASC, id ASC
 			LIMIT ? OFFSET ?
 			""";
@@ -140,10 +140,11 @@ public class AuthorRepository {
 		), id).stream().findFirst();
 	}
 
+	// The keyword is matched literally, like the gallery search: % and _ are not wildcards.
 	public List<AuthorSummary> search(String keyword, int limit, int offset) {
-		String pattern = "%" + (keyword == null ? "" : keyword.trim()) + "%";
-		String handlePattern = keyword != null && keyword.trim().startsWith("@")
-				? "%" + keyword.trim().substring(1) + "%" : pattern;
+		String trimmed = keyword == null ? "" : keyword.trim();
+		String pattern = LikePatterns.containing(trimmed);
+		String handlePattern = trimmed.startsWith("@") ? LikePatterns.containing(trimmed.substring(1)) : pattern;
 		return jdbcTemplate.query(SEARCH_SQL, (resultSet, rowNum) -> new AuthorSummary(
 				resultSet.getLong("id"),
 				resultSet.getString("display_name"),

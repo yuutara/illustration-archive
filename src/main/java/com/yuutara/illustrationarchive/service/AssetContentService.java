@@ -45,7 +45,7 @@ public class AssetContentService {
 		AssetContentInfo contentInfo = found.orElseThrow(() -> new AssetNotFoundException(assetId));
 		Resource resource = fileStorageService.load(contentInfo.storageKey());
 
-		return new AssetContent(resource, contentInfo.mimeType(), contentInfo.fileSize());
+		return new AssetContent(resource, contentInfo.mimeType(), contentInfo.fileSize(), contentInfo.sha256());
 	}
 
 	private AssetContent loadThumb(java.util.Optional<AssetContentInfo> found, long assetId) {
@@ -56,7 +56,7 @@ public class AssetContentService {
 
 		Resource resource = thumbnailService.loadThumbnail(contentInfo.storageKey());
 		try {
-			return new AssetContent(resource, contentInfo.mimeType(), resource.contentLength());
+			return new AssetContent(resource, contentInfo.mimeType(), resource.contentLength(), contentInfo.sha256());
 		} catch (IOException exception) {
 			throw new FileStorageException("Failed to read thumbnail file size.", exception);
 		}

@@ -329,10 +329,10 @@ like.js 能免费回答「点过哪些、大概什么时候、帖子写了什么
 | 项 | 原因 |
 | --- | --- |
 | CI 用 Testcontainers 跑 MySQL 测试 | 12 个 MySQL / LocalStack 测试靠环境变量开启，CI 全部跳过；1.x 有新迁移，「MySQL 版 V8」C 级也未关闭。CI 自带 Docker；本机跑需 Docker Desktop，安装需用户确认 |
-| 作者、标签搜索转义 LIKE 通配符 | `_`、`%` 现在被当作通配符；图库搜索已转义（`AuthorRepository.search`、`TagRepository`） |
-| 原图与缩略图 HTTP 缓存头（`ETag` + `304`） | [AssetContentController](../src/main/java/com/yuutara/illustrationarchive/controller/AssetContentController.java) 当前无任何缓存头；利用已有不可变 `sha256` 返回 `ETag` + `Cache-Control: private, max-age=86400, must-revalidate`（支持 `304` 且移入回收站后仍能及时 404），桌面重开与手机 Wi-Fi 浏览提速明显 |
-| 消除图库分页重复相关子查询 | [IllustrationGalleryMapper.xml](../src/main/resources/com/yuutara/illustrationarchive/repository/IllustrationGalleryMapper.xml) `findPage` 对每行跑 `asset_count` 与 `cover_asset` 相关子查询，但紧接着 `findAssets` 又查了整页全部 `asset`；直接复用 `findAssets` 结果在内存计算封面与数量，零迁移减负 |
-| `ThumbnailService` 超大图内存防护 | 对齐 `IllustrationAiAnalysisService#prepareImage`：禁用 ImageIO 磁盘缓存、限制超大像素炸弹、显式 `flush()` `BufferedImage`，降低导入大图时的堆内存尖峰 |
+| 作者、标签搜索转义 LIKE 通配符 | **已完成（12-05，A 级全量通过）**：通过共享 `LikePatterns.containing()` 统一转义 `_`、`%`、`!`，作者与标签 SQL 补齐 `ESCAPE '!'` |
+| 原图与缩略图 HTTP 缓存头（`ETag` + `304`） | **已完成（12-05，A 级全量通过，待 B 级复核 304）**：[AssetContentController](../src/main/java/com/yuutara/illustrationarchive/controller/AssetContentController.java) 按不可变 `sha256` 返回 `ETag`（原图 `"<sha256>"`、缩略图 `"<sha256>-thumbnail"`）与 `Cache-Control: private, no-cache`（每次协商验证，回收站/缺失资产先查库直接 404，不吃过期缓存） |
+| 消除图库分页重复相关子查询 | **已完成（12-05，A 级全量通过）**：[IllustrationGalleryMapper.xml](../src/main/resources/com/yuutara/illustrationarchive/repository/IllustrationGalleryMapper.xml) `findPage` 删掉 `asset_count` 与 `cover_asset` 相关子查询，`IllustrationGalleryService` 直接复用紧随其后的 `findAssets` 结果计算封面与数量 |
+| `ThumbnailService` 超大图内存防护 | **已完成（12-05，A 级全量通过）**：改用 `FileImageInputStream` / `MemoryCacheImageOutputStream` 避开 ImageIO 磁盘临时文件，按图片头拦截超过 `64_000_000` 像素（兼容 4096×4096 X 原图），并在 `finally` 显式 `flush()` |
 | 开启依赖安全更新提醒 | 只开 PR，合并由用户决定 |
 | 发布检查单加 H2 格式回归 | H2 2.4.240 已高于 Flyway 12.4 验证过的版本；依赖升级时用升级前备份副本回归一次 |
 

@@ -14,9 +14,8 @@ public record IllustrationGalleryItem(
 		List<GalleryAsset> assets
 ) {
 
-	/** A list row before its page assets are attached (used by the gallery mapper). */
-	public IllustrationGalleryItem(Long id, String title, AuthorSummary author, Long coverAssetId,
-			String coverMimeType, int assetCount, LocalDateTime createdAt) {
-		this(id, title, author, coverAssetId, coverMimeType, assetCount, createdAt, List.of());
+	/** A list row before the service attaches its page assets, cover and count (used by the gallery mapper). */
+	public IllustrationGalleryItem(Long id, String title, AuthorSummary author, LocalDateTime createdAt) {
+		this(id, title, author, null, null, 0, createdAt, List.of());
 	}
 }

@@ -45,12 +45,11 @@ public class IllustrationGalleryService {
 		long totalElements = illustrationRepository.count(query);
 		int totalPages = calculateTotalPages(totalElements, size);
 
-		List<IllustrationGalleryItem> items = illustrationRepository.findGalleryPage(query, size, offset);
+		List<IllustrationGalleryItem> rows = illustrationRepository.findGalleryPage(query, size, offset);
 		Map<Long, List<GalleryAsset>> assets = illustrationRepository
-				.findGalleryAssetsByIllustrationIds(items.stream().map(IllustrationGalleryItem::id).toList());
-		List<IllustrationGalleryItem> previewItems = items.stream().map(item -> new IllustrationGalleryItem(
-				item.id(), item.title(), item.author(), item.coverAssetId(), item.coverMimeType(),
-				item.assetCount(), item.createdAt(), assets.getOrDefault(item.id(), List.of()))).toList();
+				.findGalleryAssetsByIllustrationIds(rows.stream().map(IllustrationGalleryItem::id).toList());
+		List<IllustrationGalleryItem> previewItems = rows.stream()
+				.map(row -> withAssets(row, assets.getOrDefault(row.id(), List.of()))).toList();
 
 		AuthorSummary author = query.authorId() == null ? null : authorRepository.findById(query.authorId())
 				.map(value -> new AuthorSummary(value.id(), value.displayName(), value.xUsername())).orElse(null);
@@ -69,6 +68,17 @@ public class IllustrationGalleryService {
                         query.authorIds(), query.tagIds(), authors, tags, query.untagged(),
                         query.sort().name().toLowerCase(Locale.ROOT))
 		);
+	}
+
+	/**
+	 * The page's assets come in sort order, then id, so the first is the cover the list has always shown and the
+	 * list size is the work's asset count. A work without assets keeps a null cover and a count of 0.
+	 */
+	private static IllustrationGalleryItem withAssets(IllustrationGalleryItem row, List<GalleryAsset> assets) {
+		GalleryAsset cover = assets.isEmpty() ? null : assets.getFirst();
+		return new IllustrationGalleryItem(row.id(), row.title(), row.author(),
+				cover == null ? null : cover.id(), cover == null ? null : cover.mimeType(),
+				assets.size(), row.createdAt(), assets);
 	}
 
 	private int calculateTotalPages(long totalElements, int size) {

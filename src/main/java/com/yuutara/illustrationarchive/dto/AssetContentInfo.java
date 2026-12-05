@@ -6,6 +6,7 @@ package com.yuutara.illustrationarchive.dto;
 public record AssetContentInfo(
 		String storageKey,
 		String mimeType,
-		long fileSize
+		long fileSize,
+		String sha256
 ) {
 }

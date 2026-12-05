@@ -26,7 +26,7 @@ public class TagRepository {
 	private static final String SEARCH_SQL = """
 			SELECT id, name
 			FROM tag
-			WHERE name LIKE ?
+			WHERE name LIKE ? ESCAPE '!'
 			ORDER BY name ASC, id ASC
 			LIMIT ? OFFSET ?
 			""";
@@ -62,8 +62,9 @@ public class TagRepository {
 		), id).stream().findFirst();
 	}
 
+	// The keyword is matched literally, like the gallery search: % and _ are not wildcards.
 	public List<TagSummary> search(String keyword, int limit, int offset) {
-		String pattern = "%" + (keyword == null ? "" : keyword.trim()) + "%";
+		String pattern = LikePatterns.containing(keyword == null ? "" : keyword.trim());
 		return jdbcTemplate.query(SEARCH_SQL, (resultSet, rowNum) -> new TagSummary(
 				resultSet.getLong("id"),
 				resultSet.getString("name")
