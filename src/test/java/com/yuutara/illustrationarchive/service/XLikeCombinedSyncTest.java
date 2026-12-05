@@ -101,6 +101,9 @@ class XLikeCombinedSyncTest {
 	void latestReadsTheNewestThenBackfillFinishesTheSweepAndHistoryKeepsItsPageSize() throws Exception {
 		var f = new Fixture();
 		f.state("saved", 5, "ACTIVE");
+		// A backlog sweep restarted from the head towards a trusted older window (as after a reset), nothing read yet.
+		f.recentState = new XLikeSyncStateRepository.RecentState(null, 25, "ACTIVE", List.of("9", "10"), null, 0,
+				1L << 32, 0, false);
 		f.reply(page(ids(1, 5), "recent-2"));
 		f.reply(page(ids(1, 5), "recent-tail"));
 		var latest = f.latest();
@@ -112,10 +115,11 @@ class XLikeCombinedSyncTest {
 		assertEquals("saved", f.saved.nextToken());
 		assertTrue(latest.hasBackfillPending());
 
-		f.reply(page(ids(6, 10), null));
+		f.reply(page(ids(6, 10), "past-anchor"));
 		f.reply(page(ids(11, 15), null));
 		var older = f.backfill();
 		assertEquals("CONTINUE_BACKFILL", older.mode());
+		assertEquals("VERIFY", older.recentStatus(), "joined its window, so History still had older Likes to read");
 		assertEquals(0, older.head().pagesRequested());
 		assertEquals(5, older.recent().newCount());
 		assertEquals(5, older.history().newCount());
@@ -131,11 +135,14 @@ class XLikeCombinedSyncTest {
 		assertEquals("CAUGHT_UP", verified.recentStatus());
 		assertEquals("CAUGHT_UP", verified.headStatus());
 
+		// One new Like above a 15-Post window: the head check shows only 4 of it, which is not a join (13 needed), so
+		// the head sweep reads on until the window itself is seen. Saved ranks are never taken as evidence.
 		f.reply(page(List.of("16", "1", "2", "3", "4"), "next"));
+		f.reply(page(ids(5, 15), null));
 		var one = f.latest();
 		assertEquals(1, one.head().newCount());
-		assertEquals(1, one.head().pagesRequested(), "a few new Likes join within the head check itself");
-		assertEquals("CAUGHT_UP", one.recentStatus());
+		assertEquals(2, one.head().pagesRequested());
+		assertEquals("VERIFY", one.recentStatus(), "joined after the head check's page");
 		assertEquals(List.of("16", "1", "2", "3", "4"), f.recentState.headIds());
 		assertNull(f.headState);
 		assertTrue(f.order.get("16") > f.order.get("1"));
@@ -193,8 +200,8 @@ class XLikeCombinedSyncTest {
 	void historyPageOverlapKeepsTheFirstPositionAndStillCountsDuplicates() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 4, 20, 50));
 		f.state("old", 5, "ACTIVE");
-		f.backlog("latest-tail", 5);
-		f.reply(page(List.of("6"), null));
+		f.backlog("latest-tail", 5, List.of("5", "6"));
+		f.reply(page(List.of("5", "6"), "past-anchor"));
 		f.reply(page(List.of("9", "8"), "history-next"));
 		f.reply(page(List.of("8", "7", "9"), null));
 		var report = f.backfill();
@@ -238,9 +245,9 @@ class XLikeCombinedSyncTest {
 	void allExistingPagesDoNotStopHistoryAndBudgetsAreSharedAcrossStages() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 10));
 		f.state("old", 5, "ACTIVE");
-		f.backlog("latest-tail", 5);
+		f.backlog("latest-tail", 5, List.of("4", "5"));
 		ids(1, 5).forEach(id -> f.stored.put(id, XLikeStatus.PENDING));
-		f.reply(page(ids(1, 5), null));
+		f.reply(page(ids(1, 5), "past-anchor"));
 		f.reply(page(ids(1, 5), "history-next"));
 		f.reply(page(ids(6, 10), "history-more"));
 		var report = f.backfill();
@@ -268,8 +275,8 @@ class XLikeCombinedSyncTest {
 	void failedHistoryPageKeepsBacklogDataAndCursorThenManualRetryResumes() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 50));
 		f.state("old", 5, "ACTIVE");
-		f.backlog("tail", 5);
-		f.reply(page(ids(1, 5), null)); f.reply(429, "{}");
+		f.backlog("tail", 5, List.of("4", "5"));
+		f.reply(page(ids(1, 5), "past-anchor")); f.reply(429, "{}");
 		var partial = f.backfill();
 		assertTrue(partial.partial());
 		assertEquals(5, partial.recent().newCount());
@@ -296,20 +303,23 @@ class XLikeCombinedSyncTest {
 		assertEquals("SKIPPED_BY_MODE", partial.history().stopReason());
 		assertEquals("saved", f.saved.nextToken());
 		f.reply(page(ids(6, 10), null));
-		f.reply(page(List.of(), null)); // Independent History still resumes its own saved token.
 		var retry = f.backfill();
 		assertEquals(5, retry.recent().newCount());
 		assertEquals(0, retry.recent().existingCount());
 		assertEquals(10, f.stored.size());
 		assertTrue(f.likesRequests().get(2).uri().toString().contains("pagination_token=second"));
-		assertTrue(f.likesRequests().get(3).uri().toString().contains("pagination_token=saved"));
+		// The sweep from the head reached X's natural end, so the old History cursor has nothing left: no paid read.
+		assertEquals(3, f.likesRequests().size());
+		assertEquals(0, retry.history().pagesRequested());
+		assertEquals("COMPLETE", retry.historyStatus());
+		assertFalse(retry.hasBackfillPending());
 	}
 	@Test
 	void partialApiPageSavesValidPostsButDoesNotAdvanceHistoryOrClaimCompletion() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 50));
 		f.state("old", 5, "ACTIVE");
-		f.backlog("tail", 5);
-		f.reply(page(ids(1, 5), null));
+		f.backlog("tail", 5, List.of("4", "5"));
+		f.reply(page(ids(1, 5), "past-anchor"));
 		f.reply(page(ids(6, 7), "unsafe-next").replace("\"meta\":", "\"errors\":[{\"title\":\"omitted\"}],\"meta\":"));
 		var report = f.backfill();
 		assertTrue(report.partial());
@@ -327,8 +337,8 @@ class XLikeCombinedSyncTest {
 	void expiredHistoryResetsToAnExplicitConservativeTraversalWithoutDroppingPosts() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 50));
 		f.state("expired", 5, "ACTIVE");
-		f.backlog("tail", 5);
-		f.reply(page(ids(1, 5), null)); f.reply(400, "{}");
+		f.backlog("tail", 5, List.of("4", "5"));
+		f.reply(page(ids(1, 5), "past-anchor")); f.reply(400, "{}");
 		assertEquals("INVALID", f.backfill().historyStatus());
 		var blocked = f.backfill();
 		assertEquals(0, blocked.history().pagesRequested());
@@ -345,7 +355,10 @@ class XLikeCombinedSyncTest {
 		f.reply(page(ids(6, 10), null));
 		var older = f.backfill();
 		assertEquals(5, older.recent().newCount());
-		assertEquals("WAIT_RECENT_BOOTSTRAP", older.history().stopReason());
+		// The conservative traversal reached X's natural end: every older Like has been read, History included.
+		assertEquals("HISTORY_COMPLETE", older.history().stopReason());
+		assertEquals("COMPLETE", older.historyStatus());
+		assertEquals(0, older.history().pagesRequested());
 		assertTrue(f.likesRequests().get(3).uri().toString().contains("pagination_token=fresh-tail"));
 		f.reply(page(ids(1, 5), "probe-only-2"));
 		assertEquals("COMPLETE", f.latest().historyStatus());
@@ -354,8 +367,8 @@ class XLikeCombinedSyncTest {
 	void repeatedHistoryTokenStopsAndMissingAuthorCountsReceivedDataWithoutSavingPage() throws Exception {
 		var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 50));
 		f.state("old", 5, "ACTIVE");
-		f.backlog("tail", 5);
-		f.reply(page(ids(1, 5), null)); f.reply(page(ids(6, 10), "old"));
+		f.backlog("tail", 5, List.of("4", "5"));
+		f.reply(page(ids(1, 5), "past-anchor")); f.reply(page(ids(6, 10), "old"));
 		assertEquals("INVALID", f.backfill().historyStatus());
 		var missing = new Fixture();
 		missing.reply("{\"data\":[{\"id\":\"1\",\"author_id\":\"7\"}]}");
@@ -435,8 +448,8 @@ class XLikeCombinedSyncTest {
 		for (boolean cursorFailure : List.of(false, true)) {
 			var f = new Fixture(new XLikeSyncBudget(5, 1, 3, 15, 50));
 			f.state("old", 5, "ACTIVE");
-			f.backlog("tail", 5);
-			f.reply(page(ids(1, 5), null)); f.reply(page(ids(6, 10), "next"));
+			f.backlog("tail", 5, List.of("4", "5"));
+			f.reply(page(ids(1, 5), "past-anchor")); f.reply(page(ids(6, 10), "next"));
 			if (cursorFailure) doThrow(new IllegalStateException("fixture")).when(f.state).advance("next", 5);
 			else doThrow(new IllegalStateException("fixture")).when(f.persistence)
 					.saveOrderedPage(any(), anyLong(), eq(true), anySet());
@@ -469,9 +482,9 @@ class XLikeCombinedSyncTest {
 			assertEquals("h1", f.saved.nextToken());
 		}
 		var f = new Fixture(new XLikeSyncBudget(25, 4, 4, 200, 200));
-		f.recentState = new XLikeSyncStateRepository.RecentState("r1", 25, "ACTIVE", null, ids(1, 25), 0, 10000, 0, false);
+		f.recentState = new XLikeSyncStateRepository.RecentState("r1", 25, "ACTIVE", ids(29, 30), ids(1, 25), 0, 10000, 0, false);
 		f.state("h1", 5, "ACTIVE");
-		f.reply(page(ids(26, 30), null));
+		f.reply(page(ids(26, 30), "past-anchor"));
 		f.reply(page(ids(501, 505), "h2"));
 		f.reply(page(ids(506, 510), "h3"));
 		f.reply(page(ids(511, 515), "h4"));
@@ -638,11 +651,6 @@ class XLikeCombinedSyncTest {
 				return null;
 			}).when(state).saveHead(any());
 			doAnswer(call -> { headState = null; headSeen.clear(); return null; }).when(state).clearHead();
-			when(items.findLikesOrders(any())).thenAnswer(call -> {
-				Map<String, Long> found = new HashMap<>();
-				for (Object id : (Collection<?>) call.getArgument(0)) if (order.containsKey(id)) found.put((String) id, order.get(id));
-				return found;
-			});
 			when(state.load()).thenAnswer(call -> Optional.ofNullable(saved));
 			when(state.hasSeen(anyString())).thenAnswer(call -> seen.contains(call.getArgument(0)));
 			doAnswer(call -> { state(call.getArgument(0), call.getArgument(1), "ACTIVE"); return null; })
@@ -659,8 +667,13 @@ class XLikeCombinedSyncTest {
 		XLikeSyncReport latest() { return service.sync(null, XLikeSyncMode.LATEST_FIRST); }
 		XLikeSyncReport backfill() { return service.sync(null, XLikeSyncMode.CONTINUE_BACKFILL); }
 		/** A backlog sweep with a saved cursor and a head window of Posts that are not in the fixture. */
-		void backlog(String cursor, int size) {
-			recentState = new XLikeSyncStateRepository.RecentState(cursor, size, "ACTIVE", null, List.of("b1", "b2"),
+		void backlog(String cursor, int size) { backlog(cursor, size, null); }
+		/**
+		 * With {@code anchor}, the sweep ends by joining it (VERIFY) instead of at X's natural end. A sweep that reaches
+		 * the natural end has read every older Like, so History would be complete and the History tests had nothing to read.
+		 */
+		void backlog(String cursor, int size, List<String> anchor) {
+			recentState = new XLikeSyncStateRepository.RecentState(cursor, size, "ACTIVE", anchor, List.of("b1", "b2"),
 					0, 10000, 0, false);
 		}
 		void saveRecent(XLikeSyncStateRepository.RecentState value) {

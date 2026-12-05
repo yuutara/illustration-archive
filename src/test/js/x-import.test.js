@@ -308,6 +308,19 @@ test("the backfill button appears only while older Likes are left and asks for C
     assert.equal(calls.filter(call => call.options?.method === "POST").length, 2);
 });
 
+test("the head stop reason for a one-request server names the setting to change", async () => {
+    const progress = { recentStatus: "CAUGHT_UP", historyStatus: "COMPLETE", unscannedIntervals: true, headStatus: "ACTIVE" };
+    const { elements } = await page([
+        { url: "/api/x-import/inbox?page=0&size=24", body: inboxPage([]) },
+        { url: "/api/x-import/sync", body: { mode: "LATEST_FIRST", head: syncPhase({ newCount: 0, existingCount: 25, stopReason: "PAGE_CONFIG" }),
+            recent: syncPhase({ pagesRequested: 0, newCount: 0, stopReason: "SKIPPED_BY_MODE" }),
+            history: syncPhase({ pagesRequested: 0, newCount: 0, stopReason: "SKIPPED_BY_MODE" }), ...progress, partial: false } },
+        { url: "/api/x-import/inbox?page=0&size=24", body: { ...inboxPage([]), syncProgress: progress } }
+    ]);
+    await elements.get("sync-button").dispatch("click");
+    assert.match(elements.get("sync-result").textContent, /头部：服务器每次同步只允许 1 次请求，只够核对最新一页；请把 X_SYNC_MAX_PAGES 调到 2 或以上；/);
+});
+
 test("failed Sync response refreshes local Inbox without retrying the paid operation", async () => {
     const { elements, calls } = await page([
         { url: "/api/x-import/inbox?page=0&size=24", body: inboxPage([]) },

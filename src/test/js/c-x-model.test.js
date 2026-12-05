@@ -368,6 +368,17 @@ test("the newest button says how many new Likes it joined and whether they are a
     assert.doesNotMatch(older.detail, /更早的收藏本次尚未读取|近期还有待核对/, "the newest button never pretends it should have read older Likes");
 });
 
+test("a server allowing one request per sync says which setting to change instead of asking to press again", () => {
+    const M = model();
+    const stuck = M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", head: phase({ pagesRequested: 1, existingCount: 25, scannedCount: 25, stopReason: "PAGE_CONFIG" }),
+            headStatus: "ACTIVE", hasBackfillPending: false }));
+    assert.equal(stuck.headline, "新收藏还没补齐");
+    assert.equal(stuck.problem, null);
+    assert.match(stuck.detail, /X_SYNC_MAX_PAGES 调到 2 或以上/);
+    assert.doesNotMatch(stuck.detail, /会接着补齐|额度/, "pressing again or a higher read limit would not help");
+});
+
 test("head check failures and a rebuilt head sweep are explained without asking for a reset", () => {
     const M = model();
     const failed = M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),

@@ -40,17 +40,14 @@ class XLikeCatchupTest {
 			assertEquals("CAUGHT_UP", first.recentStatus(), "the backlog sweep is not touched");
 			assertNotNull(run.f.headState.nextToken());
 			// Each later press pays for the head check, so presses two and three each read one more head page. The
-			// third reads new-75..79 and old-0..19: ranked old Posts join by the tolerant rule; rank 0 needs the
-			// whole 25-Post window, so one more press.
+			// third reads new-75..79 and old-0..19: 20 of the window, short of the 23 a join needs. Saved ranks make no
+			// difference: the window itself must be seen, so the fourth press joins either way.
 			run.sync(); run.sync();
 			if (count == 80) {
 				assertTrue(run.f.stored.keySet().containsAll(ids("new", 80)));
-				if (ranked) assertNull(run.f.headState, "joined and merged on the third press");
-				else {
-					assertEquals(20, run.f.headState.matched());
-					run.sync();
-					assertNull(run.f.headState, "joined and merged on the fourth press");
-				}
+				assertEquals(20, run.f.headState.matched(), "window Posts seen so far");
+				run.sync();
+				assertNull(run.f.headState, "joined and merged on the fourth press");
 				// Joined after its first page, so the head may have moved meanwhile: one head check settles it.
 				assertEquals("VERIFY", run.f.recentState.status());
 				var check = run.sync();
@@ -350,6 +347,8 @@ class XLikeCatchupTest {
 		final Map<String, Slice> tokens = new HashMap<>();
 		final List<String> requestedTokens = new ArrayList<>();
 		String failToken, repeatToken;
+		/** X handing out the same opaque cursor again for the next first page (it may, for the same position). */
+		String reuseFirstNext;
 		int failStatus, serial, failFirstPage;
 		Model(boolean snapshots, List<String> posts) { this.snapshots = snapshots; this.posts = new ArrayList<>(posts); }
 		record Slice(List<String> snapshot, int offset) { }
@@ -375,6 +374,11 @@ class XLikeCatchupTest {
 			int start = Math.min(slice.offset(), data.size());
 			int end = Math.min(start + Integer.parseInt(query.get("max_results")), data.size());
 			String next = end < data.size() ? token(data, end) : null;
+			if (cursor == null && next != null && reuseFirstNext != null) {
+				tokens.put(reuseFirstNext, tokens.remove(next));
+				next = reuseFirstNext;
+				reuseFirstNext = null;
+			}
 			if (cursor != null && cursor.equals(repeatToken)) next = cursor;
 			String json = page(data.subList(start, end), next);
 			// Post creation times are deliberately unrelated to Likes order.

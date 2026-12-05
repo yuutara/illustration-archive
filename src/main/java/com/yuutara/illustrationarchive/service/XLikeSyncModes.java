@@ -59,6 +59,8 @@ final class XLikeSyncModes {
 		Integer needed;
 		/** Requests already made when the head check started: it and the head sweep share recentMaxPages. */
 		int headStart;
+		/** Page size of the head check, for what a press needs to read it and one head sweep page. */
+		int probeSize;
 
 		Run(XLikeSyncMode mode, XLikeSyncBudget limits) {
 			this.mode = mode;
@@ -172,6 +174,7 @@ final class XLikeSyncModes {
 	 */
 	private void headCheck(Run run, String userId, RecentState b, RecentState h, List<String> window, int size) {
 		XLikeSyncScan result = run.head;
+		run.probeSize = size;
 		XLikePage probe = pages.fetch(userId, size, run.usage, result);
 		if (probe == null) return;
 		List<String> ids = XLikeRecentSweep.postIds(probe);
@@ -182,6 +185,12 @@ final class XLikeSyncModes {
 			result.reason = "API_PARTIAL"; result.partial = true; result.hasMore = true;
 			return;
 		}
+		if (!probe.hasMore()) {
+			// X's whole Likes list is this one page: it covers everything, whatever was open. It becomes a head sweep
+			// that ends on its first page, which closes the backlog sweep and History in the page's transaction.
+			startHead(run, userId, b, h, size, probe);
+			return;
+		}
 		if (sameHead(ids, window, probe.hasMore())) {
 			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
 			if (h != null) { continueHead(run, userId, h, false); return; }
@@ -189,7 +198,7 @@ final class XLikeSyncModes {
 			result.reason = "CAUGHT_UP"; result.hasMore = false;
 			return;
 		}
-		if (h != null && head.joinsWithin(ids, h.headIds(), Long.MAX_VALUE)) {
+		if (h != null && XLikeRecentSweep.joinsWithin(ids, h.headIds())) {
 			// Fewer new Likes than a page above an unfinished head sweep: they go on top, the sweep goes on below.
 			var moved = new RecentState(h.nextToken(), h.maxResults(), h.status(), h.anchorIds(), ids, h.matched(),
 					h.orderNext(), h.orderFloor(), h.coverageToEnd());
@@ -197,22 +206,31 @@ final class XLikeSyncModes {
 			continueHead(run, userId, moved, true);
 			return;
 		}
-		// A new head sweep from this page. Above an open one this is the collapse: the old cursor is dropped and the
-		// part it had read is read again, so there are never more than two sweeps. Its cursor digests go first: X may
-		// hand out the same cursor for the same position, which must not look like a loop to the new sweep.
-		if (h != null) syncState.clearHead();
+		startHead(run, userId, b, h, size, probe);
+	}
+
+	/**
+	 * A new head sweep from the head check's page, anchored where the backlog sweep's coverage starts. Above an open
+	 * one this is the collapse: the old cursor is dropped and the part it had read is read again, so there are never
+	 * more than two sweeps. The old sweep and its cursor digests go in the same transaction as the new sweep's first
+	 * page, so a failed page leaves the old sweep exactly as it was. Until then the digests are the old sweep's, and X
+	 * may hand out the same cursor for the same position, so this first step does not consult them.
+	 */
+	private void startHead(Run run, String userId, RecentState b, RecentState h, int size, XLikePage probe) {
 		RecentState start = head.fresh(backlogWindow(b), size, false);
-		RecentState next = head.step(start, probe);
-		result.count(persistence.saveHeadPage(probe, start, head.afterHead(next, true), Set.of()), run.usage);
+		RecentState next = head.step(start, probe, true);
+		run.head.count(persistence.saveHeadPage(probe, start, head.afterHead(next, true), Set.of()), run.usage);
 		if ("ACTIVE".equals(next.status())) continueHead(run, userId, next, true);
-		else head.complete(result, next);
+		else head.complete(run.head, next);
 	}
 
 	/**
 	 * The head sweep goes on from its cursor, within the head allowance this press has left (the head check counts).
 	 * After an unchanged head check ({@code progressed} false) it may always try one page, page allowance permitting:
-	 * otherwise a one-page allowance would pay for the head check on every press and never move the sweep. When the
-	 * read limit cannot fit the head check and one sweep page at all, the report says what it would take.
+	 * otherwise a one-page allowance would pay for the head check on every press and never move the sweep. When no
+	 * press could fit the head check and one sweep page at all, the report says what it would take: a higher read limit
+	 * ({@code readLimitNeeded}), or, for a server allowed a single request per sync, {@code PAGE_CONFIG}. Both count
+	 * page sizes only: a credential retry this press made is not something the next press needs room for.
 	 */
 	private void continueHead(Run run, String userId, RecentState h, boolean progressed) {
 		int left = run.limits.recentMaxPages() - (run.usage.pages - run.headStart);
@@ -221,8 +239,12 @@ final class XLikeSyncModes {
 		if (left <= 0 || stop != null) {
 			run.head.reason = stop == null ? "RECENT_WINDOW" : stop;
 			run.head.hasMore = true;
-			int both = run.usage.reserved + h.maxResults();
-			if (!progressed && stop != null && run.tooLarge(both)) run.needed = both;
+			if (!progressed) {
+				int both = run.probeSize + h.maxResults();
+				// A higher read limit also allows more requests (withReadLimit), so it is the first thing to ask for.
+				if (stop != null && run.tooLarge(both)) run.needed = both;
+				else if (run.limits.maxPages() < 2) run.head.reason = "PAGE_CONFIG";
+			}
 			return;
 		}
 		run.head.add(pages.scan(userId, h.maxResults(), h.nextToken(), left, false, run.usage, true, h, head));

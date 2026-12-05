@@ -105,7 +105,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 **实施记录（2026-12-05，Claude Code，待 B / C）**：已按本节实施，零 DDL，Flyway 未改。设计、状态表与验证见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#两段与双模式按钮r51)。与上文不同之处如下：
 
 - H 在 B 为 `VERIFY` / `CAUGHT_UP` 时同样使用（用户决定，见状态表）。
-- 容错衔接的排名范围：大于 0，不高于本段开始时的最高排名，且不高于锚点窗口在库里的最高排名。原写「属于 B 的排名段」，改动是为了不被折叠或丢弃的 H 段误导。
+- ~~容错衔接的排名范围~~：9727789 的 C 级复核证明库里的连续排名不能作为衔接证据（重新点赞的 Post 保留旧排名），已改为「窗口衔接」：只认锚定窗口按顺序连续出现，25 条窗口至多缺 2 条，排名不再参与；80 条用例随之改为第 4 次合并。另修了折叠的事务边界、自然末尾探测、History 收尾、单请求配置提示与 401 重试后的额度提示，逐项见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#9727789-c-级复核的修复2026-12-05)。
 - 头部未变时，即使 `recentMaxPages` 只剩探测那一页，也允许再读一页 H，否则 H 永远推进不了。读取上限 25 时探测就用完额度，报告 `readLimitNeeded=50`。
 - `CONTINUE_BACKFILL` 遇 B `INVALID` 不请求 X，History 也不读，等用户重置；H 未闭合时不动 H，报告 `HEAD_PENDING`。
 - 只有 `sync()` 改为 `tryLock` 返回 409；单独的 `/sync/recent`、`/sync/continuation` 仍阻塞等待。

@@ -469,7 +469,8 @@
                 STATE_FAILURE: "同步进度保存失败", SKIPPED_AFTER_FAILURE: "前阶段失败，未继续",
                 NOT_STARTED: "未开始", SKIPPED_BY_MODE: "本次未读取", HEAD_PENDING: "最新收藏还没补齐",
                 HEAD_REBUILD: "最新收藏的续读位置失效，下次从最新处重新衔接", BACKLOG_DONE: "近期已拉取完",
-                WAIT_BACKLOG: "等近期拉取完再继续"
+                WAIT_BACKLOG: "等近期拉取完再继续",
+                PAGE_CONFIG: "服务器每次同步只允许 1 次请求，只够核对最新一页；请把 X_SYNC_MAX_PAGES 调到 2 或以上"
             };
             const scanned = head.scannedCount + recent.scannedCount + history.scannedCount;
             const known = head.scanCountKnown !== false && recent.scanCountKnown && history.scanCountKnown;

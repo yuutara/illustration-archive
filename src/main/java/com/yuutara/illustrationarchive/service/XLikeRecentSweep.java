@@ -6,11 +6,8 @@ import com.yuutara.illustrationarchive.repository.XLikeRepository;
 import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository;
 import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository.RecentState;
 
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -58,27 +55,30 @@ final class XLikeRecentSweep {
 				s.headIds(), s.matched(), s.orderNext(), s.orderFloor(), s.coverageToEnd());
 	}
 
+	RecentState step(RecentState current, XLikePage page) {
+		return step(current, page, false);
+	}
+
 	/**
 	 * The checkpoint after {@code page}: null when the page must be retried, otherwise ACTIVE, VERIFY (joined after
 	 * the first page, so the head may have moved meanwhile), CAUGHT_UP (joined on the first page) or INVALID.
+	 * {@code replacing}: the first page of a sweep that replaces this slot's old one in the same transaction. The
+	 * saved cursor digests are still the old sweep's then, and X may hand out the same cursor for the same position.
 	 */
-	RecentState step(RecentState current, XLikePage page) {
+	RecentState step(RecentState current, XLikePage page, boolean replacing) {
 		if (page.upstreamErrorCount() > 0) return null; // Data may commit; this page must be retried.
 		List<String> ids = postIds(page);
 		List<String> head = current.headIds() == null ? ids : current.headIds();
 		int matched = current.matched();
 		boolean joined = false;
 		if (trusted(current.anchorIds())) {
-			for (String id : ids) {
-				if (id.equals(current.anchorIds().get(matched))) matched++;
-				else matched = id.equals(current.anchorIds().get(0)) ? 1 : 0;
-				if (matched == current.anchorIds().size()) { joined = true; break; }
-			}
-			if (!joined) joined = tolerantJoin(ids, current.anchorIds(), current.orderFloor());
+			var run = follow(ids, current.anchorIds(), matched);
+			matched = run.seen();
+			joined = run.joined();
 		}
 		String status = (!page.hasMore() || joined) ? (current.headIds() == null ? "CAUGHT_UP" : "VERIFY") : "ACTIVE";
 		if ("ACTIVE".equals(status) && (page.nextToken() == null || page.nextToken().isBlank()
-				|| page.nextToken().equals(current.nextToken()) || seen(page.nextToken()))) status = "INVALID";
+				|| page.nextToken().equals(current.nextToken()) || (!replacing && seen(page.nextToken())))) status = "INVALID";
 		return new RecentState(page.nextToken(), current.maxResults(), status,
 				"CAUGHT_UP".equals(status) ? head : current.anchorIds(), head, "CAUGHT_UP".equals(status) ? 0 : matched,
 				Math.subtractExact(current.orderNext(), page.candidates().size()), current.orderFloor(),
@@ -89,33 +89,50 @@ final class XLikeRecentSweep {
 		return isHead() ? syncState.headHasSeen(token) : syncState.recentHasSeen(token);
 	}
 
-	/** Whether one page alone reaches {@code anchor}: the whole window in a row, or the tolerant rule. */
-	boolean joinsWithin(List<String> ids, List<String> anchor, long floor) {
-		if (!trusted(anchor)) return false;
-		return Collections.indexOfSubList(ids, anchor) >= 0 || tolerantJoin(ids, anchor, floor);
+	/** Whether one page alone reaches {@code anchor}, by the same rule as a sweep's pages. */
+	static boolean joinsWithin(List<String> ids, List<String> anchor) {
+		return trusted(anchor) && follow(ids, anchor, 0).joined();
 	}
 
+	/** Window Posts that may be missing (unliked since the window was saved) and still let a run reach the window. */
+	static int gapsAllowed(int size) {
+		return size >= 10 ? 2 : size >= 6 ? 1 : 0;
+	}
+
+	/** How far a run has got through the anchor window: Posts of it seen so far, and whether that is a join. */
+	record Run(int seen, boolean joined) { }
+
 	/**
-	 * Unliking a Post in the anchor window must not send the sweep on to the natural end. Three Posts in a row on this
-	 * page whose saved ranks also run one after another (each exactly one lower) were saved in that same order by
-	 * earlier coverage, so the page has reached it. Only ranks from before this sweep ({@code floor}) and no higher than
-	 * the anchor window's own count: a newer band (an abandoned or collapsed head sweep, a sweep that later failed) can
-	 * hold consecutive ranks without proving anything about what lies below it.
+	 * A sweep has reached what it is anchored to only when the page shows the anchor window itself: its Posts one after
+	 * another, in the window's order. Up to {@link #gapsAllowed} of them may be missing, because a Post unliked since must
+	 * not send the sweep on to the natural end; so a run joins once it has seen all but that many. Nothing else counts as
+	 * evidence: saved ranks, in particular, are not, because a Post liked again (or ranked by {@code /sync/recent}, a probe
+	 * or a dropped head sweep) keeps ranks that say nothing about what now lies below it on X.
+	 * <p>
+	 * {@code seen} carries a run over from the previous page, which ended with it. The skipped window positions never
+	 * need storing: after {@code s} Posts the next one may be at most {@code allowed} positions past {@code s}, which
+	 * bounds the gaps over the whole run exactly.
 	 */
-	private boolean tolerantJoin(List<String> ids, List<String> anchor, long floor) {
-		if (ids.size() < 3) return false;
-		Set<String> asked = new LinkedHashSet<>(ids);
-		asked.addAll(anchor);
-		Map<String, Long> ranks = items.findLikesOrders(asked);
-		long ceiling = anchor.stream().map(ranks::get).filter(r -> r != null && r > 0 && r <= floor)
-				.mapToLong(Long::longValue).max().orElse(0);
-		if (ceiling <= 0) return false;
-		for (int i = 0; i + 2 < ids.size(); i++) {
-			Long first = ranks.get(ids.get(i)), second = ranks.get(ids.get(i + 1)), third = ranks.get(ids.get(i + 2));
-			if (first == null || second == null || third == null) continue;
-			if (first <= ceiling && third > 0 && second == first - 1 && third == first - 2) return true;
+	static Run follow(List<String> ids, List<String> window, int seen) {
+		int size = window.size(), allowed = gapsAllowed(size);
+		int from = seen; // the earliest window position the next Post of this run may be at
+		for (String id : ids) {
+			int at = seen > 0 ? position(window, id, from, seen + allowed) : -1;
+			if (at < 0) {
+				seen = 0; // the run is broken; this Post may start a new one
+				at = position(window, id, 0, allowed);
+			}
+			if (at < 0) continue;
+			seen++;
+			from = at + 1;
+			if (seen >= size - allowed) return new Run(seen, true);
 		}
-		return false;
+		return new Run(seen, false);
+	}
+
+	private static int position(List<String> window, String id, int from, int to) {
+		for (int i = from; i <= to && i < window.size(); i++) if (window.get(i).equals(id)) return i;
+		return -1;
 	}
 
 	static List<String> postIds(XLikePage page) { return page.candidates().stream().map(c -> c.xPostId()).toList(); }
@@ -176,7 +193,8 @@ final class XLikeRecentSweep {
 		if ("ACTIVE".equals(next.status())) return new XLikePersistenceService.HeadCheckpoint(restart, next, null, 0);
 		if ("INVALID".equals(next.status())) return new XLikePersistenceService.HeadCheckpoint(restart, null, null, 0);
 		RecentState merged = syncState.loadRecent().map(backlog -> merge(backlog, next)).orElse(null);
-		int history = merged != null && "CAUGHT_UP".equals(merged.status()) && merged.coverageToEnd() ? merged.maxResults() : 0;
+		// A head sweep that reached the natural end has read every older Like too: History has nothing left either.
+		int history = merged != null && next.coverageToEnd() ? merged.maxResults() : 0;
 		return new XLikePersistenceService.HeadCheckpoint(restart, null, merged, history);
 	}
 
@@ -188,6 +206,8 @@ final class XLikeRecentSweep {
 	 * end covered everything, so the backlog is done and waits for the usual head check (VERIFY).</li>
 	 * <li>VERIFY or CAUGHT_UP: joined on the very first page means the head and the join were seen in one response, so
 	 * the observation is complete (CAUGHT_UP), as before; joined later, the head may have moved meanwhile (VERIFY).</li>
+	 * <li>Whatever the backlog: a first page that was also the natural end is the whole list in one response
+	 * (CAUGHT_UP); the backlog's cursor has nothing left to read.</li>
 	 * </ul>
 	 */
 	static RecentState merge(RecentState backlog, RecentState head) {
@@ -198,7 +218,7 @@ final class XLikeRecentSweep {
 			return new RecentState(backlog.nextToken(), backlog.maxResults(), backlog.status(), backlog.anchorIds(), top,
 					backlog.matched(), backlog.orderNext(), backlog.orderFloor(), backlog.coverageToEnd());
 		}
-		if (settled && "CAUGHT_UP".equals(head.status())) {
+		if ((settled || head.coverageToEnd()) && "CAUGHT_UP".equals(head.status())) {
 			return new RecentState(null, backlog.maxResults(), "CAUGHT_UP", top, top, 0,
 					backlog.orderNext(), backlog.orderFloor(), toEnd);
 		}

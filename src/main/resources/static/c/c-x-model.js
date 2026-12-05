@@ -81,9 +81,14 @@
         const headOpen = report.headStatus === 'ACTIVE';
         if (latest) {
             if (!problem && headOpen) {
-                progress.push(budgetStopped(head) && !head.pagesSaved && !needed
-                    ? '新收藏还没补齐，本次额度只够核对最新一页。'
-                    : '新收藏比一次能读的多，再点“同步最新收藏”会接着补齐。');
+                // PAGE_CONFIG：服务器每次同步只允许 1 次请求，再点也只会核对最新一页，得改配置。
+                if (head.stopReason === 'PAGE_CONFIG') {
+                    progress.push('新收藏还没补齐：服务器设置每次同步只允许 1 次请求，只够核对最新一页，再点也补不上。请把 X_SYNC_MAX_PAGES 调到 2 或以上。');
+                } else {
+                    progress.push(budgetStopped(head) && !head.pagesSaved && !needed
+                        ? '新收藏还没补齐，本次额度只够核对最新一页。'
+                        : '新收藏比一次能读的多，再点“同步最新收藏”会接着补齐。');
+                }
             }
             if (!problem && report.recentStatus === 'VERIFY') progress.push('新收藏已衔接，下次同步会再核对一次最新一页。');
             if (!problem && report.recentStatus === 'ACTIVE' && recent.pagesSaved) progress.push('已从最新处开始扫描收藏。');

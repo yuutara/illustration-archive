@@ -46,7 +46,11 @@ public class XLikePersistenceService {
 	public XLikeSyncSummary saveRecentPage(XLikePage page, XLikeSyncStateRepository.RecentState current,
 			XLikeSyncStateRepository.RecentState next, Set<String> previouslyOrdered) {
 		XLikeSyncSummary saved = save(page, current.orderNext(), false, previouslyOrdered, current.orderFloor());
-		if (next != null) syncState.saveRecent(next);
+		if (next != null) {
+			syncState.saveRecent(next);
+			// This page reached the natural end: the sweep has read every older Like, so History has nothing left.
+			if (next.coverageToEnd() && !current.coverageToEnd()) syncState.markComplete(next.maxResults());
+		}
 		return saved;
 	}
 

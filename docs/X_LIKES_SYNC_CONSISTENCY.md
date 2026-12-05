@@ -18,7 +18,7 @@ Inbox 按钮调用 `POST /api/x-import/sync`，不再固定传入 `5×3`。R5.1�
 
 **桌面版的读取上限**：设置页可选 25 / 50 / 100 / 200 条，默认 50，保存在数据目录的 `config/settings.properties`（`x.sync.read-limit`）。每次同步读取一次，作为扫描和新增上限，同时按配置页大小放宽请求页数与 Recent 页数上限。请求带页面显示的 `readLimit`，若设置已变化，则在读 X 前返回 409，供用户按新上限重新决定。服务器模式沿用环境变量。此设置限制点赞帖子条数，X 还会对展开的作者和图片信息计费，实际费用以开发者控制台为准。
 
-用保存的 `max_results` 判断一页能否执行。这次需要的一页在任何点击下都装不下时（页大小超过扫描或新增上限），返回所需的 `readLimitNeeded`，不向 X 确认账号。「同步最新收藏」还有一种情况：第 1 页探测加一页头部段超过上限，例如上限 25 时探测就用完了额度，头部段永远推进不了，这时报告需要的额度（50）。R5.1 取消了原来为 History 预留一页的做法，两个按钮各自独占本次预算：「同步最新收藏」不读 History，「继续拉取更早收藏」先推进积压段，再读 History。报告分别说明头部段、积压段、History 的进度和预算阻塞。
+用保存的 `max_results` 判断一页能否执行。这次需要的一页在任何点击下都装不下时（页大小超过扫描或新增上限），返回所需的 `readLimitNeeded`，不向 X 确认账号。「同步最新收藏」还有一种情况：第 1 页探测加一页头部段超过上限，例如上限 25 时探测就用完了额度，头部段永远推进不了，这时报告需要的额度（50）。这个数只按页大小算（探测页 + 一页 H），本次因 401 认证重试多付的请求不计入，因为下一次点击不需要为它留额度。R5.1 取消了原来为 History 预留一页的做法，两个按钮各自独占本次预算：「同步最新收藏」不读 History，「继续拉取更早收藏」先推进积压段，再读 History。报告分别说明头部段、积压段、History 的进度和预算阻塞。
 
 这些配置可通过本地配置文件或进程环境提供，后端启动时校验预算范围；整数配置不能写成空值（空字符串会覆盖默认值并导致启动失败）。`X_API_DEFAULT_*` 只用于单独的 Recent / History 后端入口。Docker 默认仍关闭 X API；该修复没有修改部署结构，也没有替用户启用外部集成。
 
@@ -55,23 +55,23 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 1. B 不存在或刚重置（还没读过第一页）：B 从头开始扫，这一页本身就是头部探测，沿用原来的建立边界流程。
 2. B 失效且没有可信窗口：不请求 X，等用户重置。
 3. 否则读 X 第 1 页（有 H 用 H 的页大小，否则用当次 `usage.limits.recentPageSize()`），计入预算。比对窗口 W：H 存在时是 `H.headIds`，否则是 B 覆盖范围的起点（B 为 `CAUGHT_UP` 时是 `anchorIds`，其余是 `headIds`）。
+   - 这一页就是自然末尾（没有 `next_token`）：X 的整个 Likes 列表就在这一页里，不管之前开着什么。它作为新 H 的第一页，当页结束：H 删除，B 记 `CAUGHT_UP`，History 记 `COMPLETE`，都在这一页的事务里。B 已失效（`INVALID`）时也一样，因为这一页本身就是完整覆盖。
    - 前 k 条（k = 两者较短者，至少两个不同 ID）与 W 相同：头部未变。探测页按最高排名保存；有 H 就续 H，否则 B 为 `VERIFY` 时记 `CAUGHT_UP`，然后停。
-   - H 存在且这一页接上了 `H.headIds`：新增不足一页，排在 H 之上，H 的头部窗口上移，然后续 H。
-   - 否则以这一页开始新的 H，锚定 B 覆盖范围的起点，分配高于一切的新排名段。H 已存在时就是**折叠**：先删除旧 H 和它的游标摘要（X 可能对同一位置给出相同游标，不能被新 H 误判为循环），旧 H 已扫过的部分重读，所以始终不超过两段，额外费用至多一次预算。
-4. 续 H 与探测共用 `recentMaxPages`。头部未变时至少允许读一页 H：否则页数上限为 1 时每次都只付探测费，H 永远不动。
+   - H 存在且这一页按「窗口衔接」接上了 `H.headIds`：新增最多 2 条，排在 H 之上，H 的头部窗口上移，然后续 H。
+   - 否则以这一页开始新的 H，锚定 B 覆盖范围的起点，分配高于一切的新排名段。H 已存在时就是**折叠**：旧 H 和它的游标摘要在新 H 第一页的同一事务里删除，这一页保存失败时旧 H 原样保留。X 可能对同一位置再给出旧 H 用过的游标，所以新 H 的第一步不查旧 H 的摘要，否则会被误判为循环。旧 H 已扫过的部分重读，所以始终不超过两段，额外费用至多一次预算。
+4. 续 H 与探测共用 `recentMaxPages`。头部未变时至少允许读一页 H：否则页数上限为 1 时每次都只付探测费，H 永远不动。服务器把 `X_SYNC_MAX_PAGES` 设为 1 时一次点击只能发一个请求，探测之后不可能再读 H，提高读取上限也没用。这时头部停止原因是 `PAGE_CONFIG`，不算失败，页面提示把 `X_SYNC_MAX_PAGES` 调到 2 或以上。桌面版的读取上限总是至少给 2 个请求，遇不到这种情况。
 5. H 接上窗口（或到自然末尾）的那一页，与「删除 H、改写 B」在同一事务提交：
    - B 为 `ACTIVE` / `INVALID`：`B.headIds := H.headIds`，游标、锚点、排名段不变；H 到了自然末尾则 B 已全部覆盖，记 `VERIFY`。
-   - B 为 `VERIFY` / `CAUGHT_UP`：H 在第一页就接上时记 `CAUGHT_UP`（头部和衔接点同一响应看到），H 到过末尾时 History 一并记 `COMPLETE`；第一页之后才接上则记 `VERIFY`，下次探测复核。
+   - B 为 `VERIFY` / `CAUGHT_UP`：H 在第一页就接上时记 `CAUGHT_UP`（头部和衔接点同一响应看到）；第一页之后才接上则记 `VERIFY`，下次探测复核。
+   - 不论 B 是什么状态：H 的第一页就是自然末尾时记 `CAUGHT_UP`；H 到了自然末尾时，History 的范围也已经读过，History 在同一事务里记 `COMPLETE`，`hasBackfillPending` 随之为 false，「继续拉取更早收藏」不会再为 History 付费。B 自己扫到自然末尾时同样在那一页的事务里把 History 记 `COMPLETE`。
 
 **「继续拉取更早收藏」（`mode=CONTINUE_BACKFILL`）**：页面只在 `hasBackfillPending`（B 有游标，或 History 仍有有效未读）时显示。跳过第 1 页探测，本次预算全部用于 B（`phasePages = maxPages`）；B 完成后剩余预算给 History。B 失效时不请求 X，History 也不读，报告 `INVALID_TOKEN` 等待重置。没有可读的内容时不请求 X。H 未闭合时不动 H，报告 `HEAD_PENDING`，提示点「同步最新收藏」；H 的排名段整体高于 B，两段的有序区间不会交错。
 
-**容错衔接**：主规则不变，页内连续匹配完整窗口（至少两个不同 ID）。另加一条：页内连续 3 条 ID 在库里的排名恰好是 r、r-1、r-2，就视为接上了之前的覆盖。这样窗口里有 1–2 条被取消点赞，也不会退回「扫到自然末尾」。对 B 和 H 的每一页都适用，因此也覆盖 `VERIFY` 复核。为了不被不相干的排名误导，只接受：
+**窗口衔接**：一段扫描只在页面上看到它锚定的窗口本身时才算接上：窗口里的 Post 按窗口顺序一个接一个出现，中间不夹别的 Post。为了让窗口里被取消点赞的 Post 不把扫描推到自然末尾，允许缺几条：窗口至少 10 条时缺 2 条，6–9 条缺 1 条，更短的必须完整。看到「窗口长度 − 允许缺的条数」条就算接上，25 条的窗口就是 23 条。连续段可以跨页：上一页末尾的段数存在检查点的 `matched` 里，下一页的下一条在窗口里的位置不能超过「已见条数 + 允许缺的条数」，这样整段的缺口总数正好有界，不用另存跳过了哪些位置。对 B 和 H 的每一页都适用，也覆盖 `VERIFY` 复核和「接上 H 的头部窗口」。
 
-- 排名大于 0（旧数据为 0、History 为负数）；
-- 不高于本段开始时的最高排名（`orderFloor`），排除本段自己和之后写入的排名；
-- 不高于锚点窗口在库里的最高排名，排除被折叠、丢弃的 H 段或失败段留下的、窗口之上的连续排名。
+库里保存的排名不再作为衔接证据。R5.1 初版的「容错衔接」接受页内 3 条库里排名连续递减的 Post，9727789 的 C 级复核证明这不可靠（P1）：`/sync/recent`、头部探测或被丢弃的 H 都会给一串 Post 写上连续排名；这些 Post 被取消点赞、又重新点赞后回到顶部，排名还在，但它们下面现在是什么，排名说明不了。复核的复现里，这样提前「接上」使 8 条新赞丢失，下次点击仍报 `CAUGHT_UP`，补拉按钮也不出现。窗口衔接只认当前锚定窗口真正连续出现的部分。
 
-路线图原写「属于 B 的排名段」。B 的部分排名可能被后来的页覆盖，H 也可能被折叠，所以改为以窗口为上界。这一条放宽了完整性判断，列为 C 级重点。
+代价：3–22 条新赞时，探测页里的窗口不够 23 条，要再读一页 H 才接上，一次点击 2 个请求，和 R5.1 之前「探测 + B 续扫」相同；最多 2 条新赞仍是 1 个请求。H 开着时，两次点击之间新增 3 条以上就会折叠重读（每次至多一次预算）；如果每两次点击之间都持续新增 3 条以上，H 可能一直追不上，但不会遗漏，进度有界。
 
 **并发**：`sync()` 用 `tryLock`，另一次同步进行中时在读 X 之前返回 409 `SYNC_IN_PROGRESS`，不再排队后付费重跑。单独的 `/sync/recent`、`/sync/continuation` 和重置、账号确认仍用阻塞锁。
 
@@ -93,13 +93,29 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 - `HEAD_PENDING`：H 未闭合，backfill 没动它；
 - `HEAD_REBUILD`：H 的游标失效已丢弃，下次重建；
 - `BACKLOG_DONE`：B 没有可续扫的游标；
-- `WAIT_BACKLOG`：History 等 B 完成。
+- `WAIT_BACKLOG`：History 等 B 完成；
+- `PAGE_CONFIG`：服务器每次同步只允许 1 个请求，探测之后读不了 H，要改 `X_SYNC_MAX_PAGES`。
 
 **跨点击补齐**：每次最多新增 50 条的限制保留，既不要求一次结束，也不把请求数当新增数。稳定可访问的输入模型中，80 / 150 条新 Likes 都能跨多次点击补齐完整 ID 集合。以读取上限 50、页大小 25 为例：
 
-- 80 条新赞：第 1 次点击读 50 条；之后每次点击都要付一页探测，只能再读一页 H。第 3 次读到 `new-75..79` 加窗口的 20 条，靠容错衔接接上（B 窗口有排名时）；B 已是 `CAUGHT_UP`，所以记 `VERIFY`，第 4 次的探测（1 个请求）复核为 `CAUGHT_UP`。
-- 窗口是 V7 之前的旧数据（排名 0）时，必须连续看到整个窗口，要第 4 次才接上。
-- 路线图原写「两次点击后合并」，没算上每次的探测页，实测为第 3 次合并。
+- 80 条新赞：第 1 次点击读 50 条；之后每次点击都要付一页探测，只能再读一页 H。第 3 次读到 `new-75..79` 加窗口的前 20 条，连续段记在 `matched`（20）；第 4 次接着看到窗口后续几条，满 23 条接上。B 已是 `CAUGHT_UP`，所以记 `VERIFY`，第 5 次的探测（1 个请求）复核为 `CAUGHT_UP`。
+- 窗口有没有排名（V7 之前的旧数据为 0）不影响结果，都是第 4 次接上。
+- 路线图原写「两次点击后合并」，没算上每次的探测页。R5.1 初版靠排名在第 3 次合并，改为窗口衔接后是第 4 次。
+
+### 9727789 C 级复核的修复（2026-12-05）
+
+Codex 对 9727789 的 C 级复核提出 6 项，逐项修复并写成回归断言。每条断言都做过反证：把对应修复改回去，该断言就失败。
+
+| 项 | 问题 | 修复 | 回归 |
+| --- | --- | --- | --- |
+| P1 | 容错衔接相信 `/sync/recent` 或被丢弃 H 留下的连续排名，提前接上，漏掉新赞 | 改为「窗口衔接」，排名不再作为证据（见上文） | `XLikeHeadFirstSyncTest.p1StaleRanks…`（两种来源）、`p1AFewWindowPosts…` |
+| P2 | 折叠时旧 H 在页面事务之外先删，新 H 第一页失败就丢了旧 H | 旧 H 与它的 `sync_id=3` 摘要改在新 H 第一页的事务里删除；新 H 第一步不查旧摘要 | `XLikeHeadSweepH2Test.aReplacedHeadSweep…`（真实 H2 + Spring 事务，经 `sync` 入口）、`XLikeHeadFirstSyncTest.p2ACollapseThatGetsTheOldCursorBack…` |
+| P2 | 探测页已是自然末尾，开着的 H 却不关；上限 25 时永远 `ACTIVE` 并要求 50 | 自然末尾的探测页作为新 H 的第一页当页结束 | `p2AHeadCheckThatIsTheNaturalEnd…` |
+| P2 | H 到自然末尾后 B 为 `VERIFY`，History 仍是 `MORE`，补拉还要为 History 付费 | H 到自然末尾时 History 同事务记 `COMPLETE`（B 四种状态都覆盖）；B 到自然末尾同样 | `p2AHeadSweepThatReachesTheNaturalEnd…`、`XLikeCombinedSyncTest.secondPageFailure` |
+| P2 | `recentMaxPages=1`、`maxPages=1` 时 H 永远不动，没有提示 | 新停止原因 `PAGE_CONFIG`，前端提示改 `X_SYNC_MAX_PAGES` | `p2AServerAllowingOneRequestPerSync…`、`c-x-model` / `x-import` JS 测试 |
+| P3 | 401 重试后 `readLimitNeeded` 报 75（50 就够） | 只按页大小算：探测页 + 一页 H | `p3ACredentialRetry…` |
+
+相关测试随之调整：History 相关的 `XLikeCombinedSyncTest` 用例给 B 一个锚点窗口，让 B 接上而不是扫到自然末尾（否则 History 会被正确地记为完成）；`expiredHistory` 改为期望保守遍历到末尾后 History `COMPLETE`；10 条新赞与窗口内取消点赞的用例改为 2 个请求；80 条用例改为第 4 次合并。`XLikeRepository.findLikesOrders` 随排名证据一起删除。
 
 ## X API 能力边界
 
@@ -109,11 +125,11 @@ R5.1 之前，Recent 为 `ACTIVE` 时直接沿保存的游标往旧处续扫，�
 
 ## 页面事务与失败
 
-B 的每页由 Spring 代理上的 `saveRecentPage` 在同一个事务中保存条目、媒体、顺序、Unsupported 恢复和 B 检查点；任一失败整页回滚，之前成功的页面保留。跨页不做长事务，也没有文件操作。
+B 的每页由 Spring 代理上的 `saveRecentPage` 在同一个事务中保存条目、媒体、顺序、Unsupported 恢复和 B 检查点（B 在这一页到达自然末尾时也包括 History `COMPLETE`）；任一失败整页回滚，之前成功的页面保留。跨页不做长事务，也没有文件操作。
 
 H 的每页由 `saveHeadPage` 提交，同一事务里依次：
 
-1. 折叠或重建时先删除旧 H；
+1. 折叠、自然末尾探测或重建时先删除旧 H 及其 `sync_id=3` 摘要（这一页失败时一起回滚，旧 H 保留）；
 2. 按 H 排名段保存条目；
 3. 写 H 检查点，或在接上时删除 H 并改写 B；
 4. 需要时标记 History `COMPLETE`。
@@ -181,18 +197,19 @@ R5.1 新增的自动化证据：
   - B 为 `ACTIVE` 时新增 10 条：1 个请求，排最前，B 与 History 不变；
   - backfill 跳过探测，只从 B 游标读，History `WAIT_BACKLOG`；
   - 三次超预算连续折叠，最后完整补齐且顺序正确；
-  - 窗口内 1–2 条取消点赞，从 `CAUGHT_UP` 和 `VERIFY` 都走容错衔接；
+  - 窗口内 1–2 条取消点赞，从 `CAUGHT_UP` 和 `VERIFY` 都走窗口衔接（缺口上限内）；
+  - 9727789 C 级复核的回归（见上文表格）；
   - 探测 429 / 500 不改任何状态；
   - 账号不符时两个按钮都不读；
   - 并发第二次点击 `XSyncInProgressException`，且一个 HTTP 请求都不发；
   - 读取上限 25 / 50 / 100 / 200 下两个按钮各读 1 / 2 / 4 / 8 页，上限 25 时报告需要 50。
 - `XLikeCatchupTest`：
-  - 80 / 150 条：有排名的窗口第 3 次合并，旧数据窗口第 4 次；
+  - 80 / 150 条：窗口有无排名都在第 4 次合并；
   - 重启续传；
   - H 游标 400 自动重建、B 游标失效需显式重置；
   - 前缀匹配；
   - 单页头部额度仍能推进。
-- `XLikeHeadSweepH2Test`：真实 H2 schema 与真实 Spring 事务代理下，id=3 行与 `sync_id=3` 摘要和 B 互不影响；H 检查点写入失败、合并写入失败时，整页条目与排名回滚。
+- `XLikeHeadSweepH2Test`：真实 H2 schema 与真实 Spring 事务代理下，id=3 行与 `sync_id=3` 摘要和 B 互不影响；H 检查点写入失败、合并写入失败时，整页条目与排名回滚；经 `XLikeSyncService.sync` 入口折叠时新 H 检查点写入失败，旧 H、它的摘要、B 与条目都不变，之后 X 复用旧游标时折叠照常完成并最终按 API 顺序补齐。
 - `XImportControllerTest`：`mode` 透传，未知值 400，进行中 409 `SYNC_IN_PROGRESS`。
 - 前端：`c-x-model` / `c-x-page` / `x-import` 覆盖两个按钮的文案、显示条件、`mode` 参数与 409 提示。
 
@@ -203,6 +220,7 @@ R5.1 新增的自动化证据：
 | 实现阶段（2026-10-14 至 10-15，Codex） | JBR 21，`X_API_ENABLED=false`，另行提供 `X_SYNC_MYSQL_TEST_*`，启用并通过了迁移 MySQL 测试 | 385 tests，382 passed，0 failures / errors，3 skipped（旧 Gallery MySQL、animated persistence MySQL、LocalStack 未启用） | 133/133 |
 | 接手健康检查（2026-10-26，Claude Code） | 从 HEAD `4645b22` 导出的干净副本，JDK 17.0.19，`mvnw verify`，未设置任何 opt-in 环境变量 | 385 tests，0 failures / errors，4 skipped（3 个 MySQL opt-in，含本迁移测试，以及 LocalStack） | 133/133 |
 | R5.1 实现（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 734 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 571/571 |
+| 9727789 C 级复核修复（2026-12-05，Claude Code + Windows 复跑） | Windows + MS OpenJDK 21，`.\mvnw.cmd test` 与 `node --test src/test/js/*.test.js`，未设置 opt-in 环境变量 | 742 tests，0 failures，0 errors，22 skipped（仅 MySQL / LocalStack opt-in） | 573/573 |
 
 两次都属于自动化证据，不能替代真实 X API 验收。复现命令见 README 的[测试与构建](../README.md#测试与构建)。
 
