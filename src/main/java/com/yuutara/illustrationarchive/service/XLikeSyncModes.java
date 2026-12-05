@@ -169,13 +169,15 @@ final class XLikeSyncModes {
 	}
 
 	/**
-	 * Reads X's first page and decides: nothing new; new Likes that join within this page; or more than a page, which
-	 * starts (or, above an open head sweep that cannot be reached, restarts) the head sweep anchored at B's window.
+	 * Reads X's first page and decides: nothing new; new Likes above an open head sweep, on a page that leads into its
+	 * head window, which go on top while the sweep keeps its cursor; or anything else, which starts the head sweep
+	 * anchored at B's window. Above an open head sweep that is the collapse, kept for a page that does not lead into
+	 * the sweep's head window at all, or whose short lead the next page does not carry on into it.
 	 */
 	private void headCheck(Run run, String userId, RecentState b, RecentState h, List<String> window, int size) {
 		XLikeSyncScan result = run.head;
 		run.probeSize = size;
-		XLikePage probe = pages.fetch(userId, size, run.usage, result);
+		XLikePage probe = pages.fetch(userId, size, null, run.usage, result);
 		if (probe == null) return;
 		List<String> ids = XLikeRecentSweep.postIds(probe);
 		long above = Math.addExact(items.highestLikesOrder(), run.limits.maxScanned());
@@ -198,15 +200,43 @@ final class XLikeSyncModes {
 			result.reason = "CAUGHT_UP"; result.hasMore = false;
 			return;
 		}
-		if (h != null && XLikeRecentSweep.joinsWithin(ids, h.headIds())) {
-			// Fewer new Likes than a page above an unfinished head sweep: they go on top, the sweep goes on below.
-			var moved = new RecentState(h.nextToken(), h.maxResults(), h.status(), h.anchorIds(), ids, h.matched(),
-					h.orderNext(), h.orderFloor(), h.coverageToEnd());
-			result.count(persistence.saveAboveHead(probe, above, moved), run.usage);
-			continueHead(run, userId, moved, true);
-			return;
+		if (h != null && XLikeRecentSweep.trusted(h.headIds())) {
+			// New Likes above an unfinished head sweep, on a page that leads into its head window: they go on top and the
+			// sweep goes on below from its own cursor. The window seen whole, or a tail of more than half of it ending
+			// the page, shows that on this page alone; a shorter tail is followed onto the next page first.
+			var lead = XLikeRecentSweep.follow(ids, h.headIds(), XLikeRecentSweep.Run.NONE);
+			if (lead.joined() || lead.seen() >= XLikeRecentSweep.trustedTail(h.headIds().size())) {
+				aboveHead(run, userId, h, ids, above, List.of(probe));
+				return;
+			}
+			if (lead.seen() >= 2 && headRoom(run, size)) {
+				XLikePage next = pages.fetch(userId, size, probe.nextToken(), run.usage, result);
+				if (next == null) return; // Nothing saved, nothing moved: the next press checks again.
+				if (next.upstreamErrorCount() == 0
+						&& XLikeRecentSweep.follow(XLikeRecentSweep.postIds(next), h.headIds(), lead).joined()) {
+					aboveHead(run, userId, h, ids, above, List.of(probe, next));
+					return;
+				}
+				// The tail did not lead into the window. The new head sweep reads that page again from its cursor.
+			}
 		}
 		startHead(run, userId, b, h, size, probe);
+	}
+
+	/**
+	 * New Likes above the open head sweep: the pages read from the head are ranked above everything and the head window
+	 * moves up to the first of them, in one transaction. The cursor, anchor, run and rank band stay the sweep's own.
+	 */
+	private void aboveHead(Run run, String userId, RecentState h, List<String> top, long above, List<XLikePage> read) {
+		var moved = new RecentState(h.nextToken(), h.maxResults(), h.status(), h.anchorIds(), top, h.matched(),
+				h.orderNext(), h.orderFloor(), h.coverageToEnd());
+		for (var page : persistence.saveAboveHead(read, above, moved)) run.head.count(page, run.usage);
+		continueHead(run, userId, moved, true);
+	}
+
+	/** Whether this press may still read one more head page of {@code size}: head allowance and budget. */
+	private static boolean headRoom(Run run, int size) {
+		return run.limits.recentMaxPages() > run.usage.pages - run.headStart && run.usage.stopBefore(size) == null;
 	}
 
 	/**
@@ -228,9 +258,12 @@ final class XLikeSyncModes {
 	 * The head sweep goes on from its cursor, within the head allowance this press has left (the head check counts).
 	 * After an unchanged head check ({@code progressed} false) it may always try one page, page allowance permitting:
 	 * otherwise a one-page allowance would pay for the head check on every press and never move the sweep. When no
-	 * press could fit the head check and one sweep page at all, the report says what it would take: a higher read limit
-	 * ({@code readLimitNeeded}), or, for a server allowed a single request per sync, {@code PAGE_CONFIG}. Both count
-	 * page sizes only: a credential retry this press made is not something the next press needs room for.
+	 * press could fit the head check and one sweep page at all, the report says what it would take. Each limit is
+	 * checked on its own against what a press without retries needs: the request cap ({@code maxPages}) two requests,
+	 * reported as {@code PAGE_CONFIG}; the scan reservation ({@code maxScanned}) both pages; new items
+	 * ({@code maxNew}) the sweep page, since an unchanged head check adds none. A short item limit is reported as
+	 * {@code readLimitNeeded}, the larger of what the short ones need; both kinds of hint can apply at once. When none
+	 * is short, only this press ran out (a credential retry, say) and the next one moves the sweep as it is.
 	 */
 	private void continueHead(Run run, String userId, RecentState h, boolean progressed) {
 		int left = run.limits.recentMaxPages() - (run.usage.pages - run.headStart);
@@ -240,10 +273,10 @@ final class XLikeSyncModes {
 			run.head.reason = stop == null ? "RECENT_WINDOW" : stop;
 			run.head.hasMore = true;
 			if (!progressed) {
-				int both = run.probeSize + h.maxResults();
-				// A higher read limit also allows more requests (withReadLimit), so it is the first thing to ask for.
-				if (stop != null && run.tooLarge(both)) run.needed = both;
-				else if (run.limits.maxPages() < 2) run.head.reason = "PAGE_CONFIG";
+				int page = h.maxResults(), both = run.probeSize + page;
+				int needed = Math.max(both > run.limits.maxScanned() ? both : 0, page > run.limits.maxNew() ? page : 0);
+				if (needed > 0) run.needed = needed;
+				if (run.limits.maxPages() < 2) run.head.reason = "PAGE_CONFIG";
 			}
 			return;
 		}

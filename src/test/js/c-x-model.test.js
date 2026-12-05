@@ -379,6 +379,17 @@ test("a server allowing one request per sync says which setting to change instea
     assert.doesNotMatch(stuck.detail, /会接着补齐|额度/, "pressing again or a higher read limit would not help");
 });
 
+test("a server short of both requests and items per sync names both settings at once", () => {
+    // 1 request and 25 items per sync: raising only one of them would still leave the head sweep stuck.
+    const both = model().syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", head: phase({ pagesRequested: 1, pagesSaved: 1, existingCount: 25, scannedCount: 25, stopReason: "PAGE_CONFIG" }),
+            headStatus: "ACTIVE", hasBackfillPending: false, readLimitNeeded: 50 }), [25, 50, 100]);
+    assert.equal(both.problem, null);
+    assert.equal(both.headline, "新收藏还没补齐");
+    assert.match(both.detail, /X_SYNC_MAX_PAGES 调到 2 或以上/);
+    assert.match(both.detail, /至少需要 50 条额度/);
+});
+
 test("head check failures and a rebuilt head sweep are explained without asking for a reset", () => {
     const M = model();
     const failed = M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),

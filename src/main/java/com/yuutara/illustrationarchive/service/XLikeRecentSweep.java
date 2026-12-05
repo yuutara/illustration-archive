@@ -45,8 +45,9 @@ final class XLikeRecentSweep {
 	static boolean valid(RecentState state) {
 		return state.status() != null && Set.of("ACTIVE", "VERIFY", "CAUGHT_UP").contains(state.status())
 				&& state.maxResults() >= 5 && state.maxResults() <= 100 && state.orderNext() > state.orderFloor()
-				&& state.matched() >= 0 && (state.anchorIds() == null || state.matched() <= state.anchorIds().size())
-				&& (!"ACTIVE".equals(state.status()) || !trusted(state.anchorIds()) || state.matched() < state.anchorIds().size())
+				&& state.matched() >= 0 && (state.anchorIds() == null || runFits(state.matched(), state.anchorIds().size()))
+				&& (!"ACTIVE".equals(state.status()) || !trusted(state.anchorIds())
+						|| Run.carried(state.matched()).seen() < state.anchorIds().size())
 				&& (!"ACTIVE".equals(state.status()) || state.headIds() == null || (state.nextToken() != null && !state.nextToken().isBlank()));
 	}
 
@@ -72,8 +73,8 @@ final class XLikeRecentSweep {
 		int matched = current.matched();
 		boolean joined = false;
 		if (trusted(current.anchorIds())) {
-			var run = follow(ids, current.anchorIds(), matched);
-			matched = run.seen();
+			var run = follow(ids, current.anchorIds(), Run.carried(matched));
+			matched = run.matched();
 			joined = run.joined();
 		}
 		String status = (!page.hasMore() || joined) ? (current.headIds() == null ? "CAUGHT_UP" : "VERIFY") : "ACTIVE";
@@ -89,18 +90,47 @@ final class XLikeRecentSweep {
 		return isHead() ? syncState.headHasSeen(token) : syncState.recentHasSeen(token);
 	}
 
-	/** Whether one page alone reaches {@code anchor}, by the same rule as a sweep's pages. */
-	static boolean joinsWithin(List<String> ids, List<String> anchor) {
-		return trusted(anchor) && follow(ids, anchor, 0).joined();
-	}
-
 	/** Window Posts that may be missing (unliked since the window was saved) and still let a run reach the window. */
 	static int gapsAllowed(int size) {
 		return size >= 10 ? 2 : size >= 6 ? 1 : 0;
 	}
 
-	/** How far a run has got through the anchor window: Posts of it seen so far, and whether that is a join. */
-	record Run(int seen, boolean joined) { }
+	/**
+	 * Posts of a window a page has to end with to show, on its own, that the window now starts right below the Posts
+	 * above them: more than half of it. A shorter tail may be Posts unliked and liked again in the window's order on top
+	 * of Likes not read yet, so it has to be followed onto the next page first.
+	 */
+	static int trustedTail(int size) {
+		return size / 2 + 1;
+	}
+
+	/**
+	 * How far a run has got through the anchor window: Posts of it seen so far, the window position of the last of
+	 * them (-1 before the first), and whether that is a join.
+	 * <p>
+	 * A run that ends a page goes on on the next one, so the checkpoint keeps both numbers in its one {@code matched}
+	 * field, without a new column: {@code seen + GAP_UNIT * skipped}, where {@code skipped = last + 1 - seen} is how many
+	 * window positions the run has passed over, at most {@link #gapsAllowed} (2). A run without gaps is stored as
+	 * {@code seen} alone, which is all that checkpoints written before R5.1 ever hold: those joined only whole windows
+	 * from the first position, so they read back exactly as they were meant.
+	 */
+	record Run(int seen, int last, boolean joined) {
+		static final int GAP_UNIT = 1000;
+		static final Run NONE = new Run(0, -1, false);
+
+		static Run carried(int matched) {
+			int seen = matched % GAP_UNIT;
+			return seen == 0 ? NONE : new Run(seen, seen - 1 + matched / GAP_UNIT, false);
+		}
+
+		int matched() { return seen == 0 ? 0 : seen + GAP_UNIT * (last + 1 - seen); }
+	}
+
+	/** Whether a saved {@code matched} decodes to a run that fits a window of {@code size}: see {@link Run}. */
+	static boolean runFits(int matched, int size) {
+		int seen = matched % Run.GAP_UNIT, skipped = matched / Run.GAP_UNIT;
+		return seen <= size && skipped <= gapsAllowed(size) && (seen > 0 || skipped == 0) && seen + skipped <= size;
+	}
 
 	/**
 	 * A sweep has reached what it is anchored to only when the page shows the anchor window itself: its Posts one after
@@ -109,25 +139,26 @@ final class XLikeRecentSweep {
 	 * evidence: saved ranks, in particular, are not, because a Post liked again (or ranked by {@code /sync/recent}, a probe
 	 * or a dropped head sweep) keeps ranks that say nothing about what now lies below it on X.
 	 * <p>
-	 * {@code seen} carries a run over from the previous page, which ended with it. The skipped window positions never
-	 * need storing: after {@code s} Posts the next one may be at most {@code allowed} positions past {@code s}, which
-	 * bounds the gaps over the whole run exactly.
+	 * {@code carried} is the run the previous page ended with. Its next Post must be past the last one's window position
+	 * and at most {@code allowed} positions past {@code seen}: positions only ever go up, so no Post is counted twice or
+	 * out of order, and the gaps over the whole run stay within {@code allowed} exactly, whether or not it crosses pages.
+	 * The skipped positions themselves never need storing.
 	 */
-	static Run follow(List<String> ids, List<String> window, int seen) {
+	static Run follow(List<String> ids, List<String> window, Run carried) {
 		int size = window.size(), allowed = gapsAllowed(size);
-		int from = seen; // the earliest window position the next Post of this run may be at
+		int seen = carried.seen(), last = carried.last();
 		for (String id : ids) {
-			int at = seen > 0 ? position(window, id, from, seen + allowed) : -1;
+			int at = seen > 0 ? position(window, id, last + 1, seen + allowed) : -1;
 			if (at < 0) {
 				seen = 0; // the run is broken; this Post may start a new one
 				at = position(window, id, 0, allowed);
 			}
 			if (at < 0) continue;
 			seen++;
-			from = at + 1;
-			if (seen >= size - allowed) return new Run(seen, true);
+			last = at;
+			if (seen >= size - allowed) return new Run(seen, last, true);
 		}
-		return new Run(seen, false);
+		return seen == 0 ? Run.NONE : new Run(seen, last, false);
 	}
 
 	private static int position(List<String> window, String id, int from, int to) {

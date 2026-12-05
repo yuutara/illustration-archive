@@ -4,6 +4,7 @@ import com.yuutara.illustrationarchive.dto.XLikeSyncReport;
 import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository.RecentState;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
@@ -418,5 +419,202 @@ class XLikeHeadFirstSyncTest {
 		var next = run.sync();
 		assertEquals(2, next.head().pagesRequested(), "the same limit moves the head sweep on the next press");
 		assertNotEquals(cursor, run.f.headState == null ? null : run.f.headState.nextToken());
+	}
+
+	/* ---------------- Second C-level review (0aeb35b): one regression per finding ---------------- */
+
+	/** old-0..old-22 without old-3 (unliked) and old-21 (only further down): 21 Posts of the window, the last at 22. */
+	private static List<String> windowWithTwoGaps() {
+		var tail = new ArrayList<String>();
+		for (int i = 0; i <= 22; i++) if (i != 3 && i != 21) tail.add("old-" + i);
+		return tail;
+	}
+
+	@Test
+	void p1ARunCarriedOverAPageBoundaryOnlyClimbsTheWindowAndOldCheckpointsReadBackAsTheyWere() {
+		var window = ids("old", 25);
+		var tail = windowWithTwoGaps();
+		var run = XLikeRecentSweep.follow(tail, window, XLikeRecentSweep.Run.NONE);
+		assertEquals(21, run.seen());
+		assertEquals(22, run.last());
+		assertFalse(run.joined());
+		assertEquals(2021, run.matched(), "21 seen, 2 window positions passed over");
+		assertEquals(run, XLikeRecentSweep.Run.carried(run.matched()));
+
+		// The next page goes back to old-21: below the last position, so the run is broken, not counted on to a join.
+		var next = List.of("old-21", "old-23", "old-24", "b-0");
+		assertFalse(XLikeRecentSweep.follow(next, window, XLikeRecentSweep.Run.carried(run.matched())).joined());
+		var whole = new ArrayList<>(tail);
+		whole.addAll(next);
+		assertFalse(XLikeRecentSweep.follow(whole, window, XLikeRecentSweep.Run.NONE).joined(), "the same on one page");
+		// Without the step back the run joins across the boundary as it would on one page.
+		var onward = List.of("old-23", "old-24");
+		assertTrue(XLikeRecentSweep.follow(onward, window, XLikeRecentSweep.Run.carried(run.matched())).joined());
+
+		// Checkpoints written before R5.1 only ever hold gap-free runs, stored as the count alone: 20 is old-0..19.
+		var legacy = XLikeRecentSweep.Run.carried(20);
+		assertEquals(new XLikeRecentSweep.Run(20, 19, false), legacy);
+		assertTrue(XLikeRecentSweep.follow(List.of("old-20", "old-21", "old-22"), window, legacy).joined());
+		assertEquals(20, legacy.matched(), "and they are written back the same way");
+
+		// What a saved value may decode to: at most the window's allowed gaps, none without a run, all inside it.
+		for (int matched : List.of(0, 20, 1020, 2021, 1024, 2023)) {
+			assertTrue(XLikeRecentSweep.valid(active(window, matched)), String.valueOf(matched));
+		}
+		for (int matched : List.of(-1, 3020, 1000, 2000, 2024, 25, 1025)) {
+			assertFalse(XLikeRecentSweep.valid(active(window, matched)), String.valueOf(matched));
+		}
+		assertFalse(XLikeRecentSweep.valid(active(ids("old", 9), 2005)), "a 9-Post window allows one gap");
+		assertTrue(XLikeRecentSweep.valid(active(ids("old", 9), 1005)));
+	}
+
+	private static RecentState active(List<String> anchor, int matched) {
+		return new RecentState("cursor", 25, "ACTIVE", anchor, ids("new", 25), matched, 10_000, 0, false);
+	}
+
+	@Test
+	void p1AWindowPostSteppingBackAcrossPagesNeverReportsCaughtUpAboveUnreadLikes() throws Exception {
+		// Fixed snapshot. The head check is the head sweep's first page: 4 new Likes, then 21 Posts of the backlog's
+		// window old-0..24, the last at index 22. The next page starts with old-21 and old-23; counting old-21 there
+		// reached the 23 a join needs, closed the head sweep and left b-23..54 unread under a CAUGHT_UP report.
+		var run = new XLikeCatchupTest.Run(true, true);
+		rank(run);
+		var list = new ArrayList<>(ids("a", 4));
+		list.addAll(windowWithTwoGaps());
+		list.addAll(List.of("old-21", "old-23"));
+		list.addAll(ids("b", 55));
+		list.addAll(run.oldIds.subList(24, 300));
+		run.model.posts.clear();
+		run.model.posts.addAll(list);
+		run.expected.addAll(ids("a", 4));
+		run.expected.addAll(ids("b", 55));
+
+		var first = run.sync();
+		assertEquals(2, first.head().pagesRequested());
+		assertEquals("ACTIVE", first.headStatus(), "old-21 after old-22 is no join");
+		assertEquals(0, run.f.headState.matched(), "the run broke on old-21 and is not carried on");
+		assertEquals("CAUGHT_UP", run.f.recentState.status(), "the backlog sweep is not touched");
+		assertEquals("ACTIVE", run.sync().headStatus(), "the next press reads on instead of reporting caught up");
+		run.finish(40);
+		run.assertExactIds();
+		assertTrue(run.f.stored.keySet().containsAll(ids("b", 55)));
+	}
+
+	@Test
+	void p2AFewNewLikesOnEveryPressNeverStopTheOpenHeadSweep() throws Exception {
+		for (boolean snapshot : List.of(true, false)) {
+			// Page size 25, read limit 50. 80 new Likes open a head sweep; then 3 more before each of 12 presses. The
+			// head check shows the 3 and 22 Posts of the head window: they go on top, and the sweep reads on from its
+			// own cursor instead of being replaced and reading the same top two pages again on every press.
+			var run = new XLikeCatchupTest.Run(snapshot, true);
+			rank(run);
+			run.f.service.setReadLimit(() -> 50);
+			run.add("first", 80);
+			run.sync();
+			var opened = run.f.headState;
+			assertEquals("ACTIVE", opened.status());
+			for (int press = 0; press < 12; press++) {
+				run.add("more" + press, 3);
+				int before = requests(run);
+				var report = run.sync();
+				String at = (snapshot ? "snapshot" : "live") + " press " + press;
+				assertFalse(report.partial(), at);
+				assertEquals(2, requests(run) - before, at);
+				if (press == 0) {
+					assertTrue(run.model.requestedTokens.contains(opened.nextToken()), at + ": the sweep's own cursor");
+				}
+				if (run.f.headState != null && press < 2) {
+					assertEquals(opened.orderFloor(), run.f.headState.orderFloor(), at + ": the same sweep, not a new one");
+					assertEquals(opened.anchorIds(), run.f.headState.anchorIds(), at);
+				}
+				assertTrue(run.f.stored.keySet().containsAll(ids("more" + press, 3)), at);
+				if (press == 1) assertTrue(run.f.stored.keySet().containsAll(ids("first", 80)), at + ": the first 80");
+			}
+			run.finish(40);
+			run.assertExactIds();
+			run.assertApiOrder();
+		}
+	}
+
+	@Test
+	void p2AShortLeadIsFollowedOntoTheNextPageBeforeTheNewLikesGoAboveTheOpenHeadSweep() throws Exception {
+		// 15 new Likes above the open head sweep: the head check ends with 10 Posts of its head window, fewer than the
+		// 13 it trusts on their own. The next page shows the rest of the window: same sweep, cursor and band.
+		var run = ranked(true);
+		run.add("first", 80);
+		run.sync();
+		var opened = run.f.headState;
+		run.add("mid", 15);
+		int before = requests(run);
+		var report = run.sync();
+		assertEquals(2, requests(run) - before);
+		assertEquals(15, report.head().newCount());
+		assertEquals(opened.nextToken(), run.f.headState.nextToken(), "the sweep keeps its cursor");
+		assertEquals(opened.orderFloor(), run.f.headState.orderFloor(), "and its rank band: no collapse");
+		var top = new ArrayList<>(ids("mid", 15));
+		top.addAll(ids("first", 10));
+		assertEquals(top, run.f.headState.headIds());
+		run.finish(40);
+		run.assertExactIds();
+		run.assertApiOrder();
+	}
+
+	@Test
+	void p2AShortLeadLikedAgainOnTopOfUnreadLikesStillCollapsesAndLosesNothing() throws Exception {
+		// The trap a short lead must not fall into: the head window's top three unliked and liked again in its order,
+		// on top of 8 Likes not read yet, then 22 newer. Taken on its own, the lead would put the 22 on top and send the
+		// sweep on from its cursor far below the 8. Followed onto the next page it breaks, so the open sweep is
+		// replaced and the 8 are read.
+		var trap = ranked(true);
+		trap.add("first", 80);
+		trap.sync();
+		var replaced = trap.f.headState;
+		trap.add("a", 8);
+		relike(trap, "first-0", "first-1", "first-2");
+		trap.add("b", 22);
+		trap.sync();
+		assertNotEquals(replaced.orderFloor(), trap.f.headState.orderFloor(), "collapsed into a new head sweep");
+		assertEquals(trap.f.recentState.anchorIds(), trap.f.headState.anchorIds());
+		trap.finish(40);
+		trap.assertExactIds();
+		assertTrue(trap.f.stored.keySet().containsAll(ids("a", 8)));
+	}
+
+	@Test
+	void p3BudgetHintsTellTheRequestCapTheScanReserveAndTheNewItemLimitApart() throws Exception {
+		// One request and 25 items per sync: the item limit and the request cap are both short. Say both at once.
+		var capped = new XLikeCatchupTest.Run(false, true, new XLikeSyncBudget(25, 1, 1, 25, 25));
+		rank(capped);
+		capped.add("new", 80);
+		capped.sync();
+		var stuck = capped.sync();
+		assertEquals("PAGE_CONFIG", stuck.head().stopReason());
+		assertEquals(50, stuck.readLimitNeeded());
+		assertFalse(stuck.partial());
+
+		// Scan 50, new 25: a press without retries fits the head check (25 scanned, nothing new) and one head page.
+		// A credential retry uses up the scan reserve on this press only, which is no reason to ask for more.
+		var split = new XLikeCatchupTest.Run(false, true, new XLikeSyncBudget(25, 2, 6, 50, 25));
+		rank(split);
+		split.add("new", 80);
+		split.sync();
+		String cursor = split.f.headState.nextToken();
+		split.model.failFirstPage = 401;
+		var retried = split.sync();
+		assertEquals("SCAN_BUDGET", retried.head().stopReason());
+		assertNull(retried.readLimitNeeded(), "the configured limits hold a press without retries");
+		assertEquals(cursor, split.f.headState.nextToken());
+		var next = split.sync();
+		assertEquals(2, next.head().pagesRequested(), "the same configuration moves the head sweep on the next press");
+		assertNotEquals(cursor, split.f.headState.nextToken());
+
+		// Only the scan reserve short (scan 40, new 50): what that needs is the head check plus one head page.
+		var scan = new XLikeCatchupTest.Run(false, true, new XLikeSyncBudget(25, 2, 6, 40, 50));
+		rank(scan);
+		scan.add("new", 80);
+		scan.sync();
+		var short1 = scan.sync();
+		assertEquals("SCAN_BUDGET", short1.head().stopReason());
+		assertEquals(50, short1.readLimitNeeded());
 	}
 }

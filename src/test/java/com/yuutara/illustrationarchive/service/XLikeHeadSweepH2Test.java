@@ -147,6 +147,29 @@ class XLikeHeadSweepH2Test {
 				assertEquals(merged, state.loadRecent().orElseThrow());
 				assertTrue(state.recentHasSeen("shared-cursor"));
 				assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM x_like_item WHERE x_post_id='new-3'", Integer.class));
+
+				// Second C-level review of 0aeb35b. A run with gaps is kept in matched_count (21 seen, last at 22) and
+				// reads back as a valid checkpoint: no new column.
+				var gapped = new RecentState("head-cursor", 25, "ACTIVE", XLikeCatchupTest.ids("old", 25),
+						List.of("new-1", "new-2"), 2021, floor + (1L << 32) - 2, floor, false);
+				state.saveHead(gapped);
+				assertEquals(gapped, state.loadHead().orElseThrow());
+				assertTrue(XLikeRecentSweep.valid(state.loadHead().orElseThrow()));
+				// New Likes above it on two pages from the head: both pages and the moved head window commit together.
+				var moved = new RecentState("head-cursor", 25, "ACTIVE", XLikeCatchupTest.ids("old", 25),
+						List.of("top-1", "top-2", "top-3"), 2021, floor + (1L << 32) - 2, floor, false);
+				var above = List.of(page("top-next", "top-1", "top-2"), page("top-after", "top-3", "new-1"));
+				long topRank = items.highestLikesOrder() + 50;
+				fail.set(true);
+				assertThrows(IllegalStateException.class, () -> persistence.saveAboveHead(above, topRank, moved));
+				assertEquals(0, count(jdbc, "top-%"));
+				assertEquals(gapped, state.loadHead().orElseThrow());
+				assertEquals(floor + (1L << 32), rank(jdbc, "new-1"), "no rank moved");
+				fail.set(false);
+				persistence.saveAboveHead(above, topRank, moved);
+				assertEquals(moved, state.loadHead().orElseThrow());
+				assertEquals(List.of(topRank, topRank - 1, topRank - 2, topRank - 3),
+						List.of(rank(jdbc, "top-1"), rank(jdbc, "top-2"), rank(jdbc, "top-3"), rank(jdbc, "new-1")));
 			}
 		} finally {
 			jdbc.execute("DROP ALL OBJECTS");
