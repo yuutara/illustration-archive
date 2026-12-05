@@ -102,7 +102,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 - C：Codex 审状态机、双模式预算隔离、衔接放宽与事务边界。
 - D：既定隔离副本上的真实同步，按原授权另行安排。
 
-**实施记录（2026-12-05，Claude Code，待 B / C）**：已按本节实施，零 DDL，Flyway 未改。设计、状态表与验证见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#两段与双模式按钮r51)。与上文不同之处如下：
+**实施记录（2026-12-05，Claude Code，Codex C 级已签收 `ec36704`，待 B / D）**：已按本节实施，零 DDL，Flyway 未改。设计、状态表与验证见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#两段与双模式按钮r51)。与上文不同之处如下：
 
 - H 在 B 为 `VERIFY` / `CAUGHT_UP` 时同样使用（用户决定，见状态表）。
 - ~~容错衔接的排名范围~~：9727789 的 C 级复核证明库里的连续排名不能作为衔接证据（重新点赞的 Post 保留旧排名），已改为「窗口衔接」：只认锚定窗口按顺序连续出现，25 条窗口至多缺 2 条，排名不再参与；80 条用例随之改为第 4 次合并。另修了折叠的事务边界、自然末尾探测、History 收尾、单请求配置提示与 401 重试后的额度提示，逐项见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#9727789-c-级复核的修复2026-12-05)。
