@@ -1,6 +1,6 @@
 # Illustration Archive - Project State
 
-> 最后更新：2026-12-05。
+> 最后更新：2026-12-05（R5.1 实施）。
 
 ## 阶段与分支
 
@@ -47,6 +47,9 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 | R3.3 启动失败窗口的观感与文案 | B | 用户 | 需另搭损坏的图库；启动失败原因目前是 H2 原文 |
 | R3.4 设置页从旧版导入的文案、预览与问题列表 | B | 用户 | 需隔离副本 + 临时 MySQL 验收入口 |
 | R4.3 手机访问真机（微信扫码、图库与 X 收藏长按保存、关闭后打不开） | B | 用户 | 安卓微信、家里 Wi-Fi，使用隔离合成图库验收 |
+| R5.1 同步按钮区分与结果区文案（「同步最新收藏」/「继续拉取更早收藏」） | B | 用户 | 隔离验收服务；看按钮显示条件、忙碌态、409 提示与各类结果文案 |
+| R5.1 状态机、容错衔接、双模式预算隔离、页面事务 | C | Codex | 未提交，审查目标见 `docs/handoffs/NEXT.md` |
+| R5.1 真实同步 | D | 用户 + Codex | 既定隔离副本、原授权范围内另行安排 |
 | V2 视觉与动效 | B | 用户 | 桌面真窗外观与动效已随 1.0.0 隔离合验通过（12-04），仅余安卓微信抽屉和长按保存（随 R4.3 真机一并验） |
 
 ## 重要限制
@@ -63,7 +66,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 0.7.1 覆盖包已交付启用。1.0.0 候选包已完成 `f00cd9a` 快捷方式 `[Icons]` 保护修复与 **170/170** 回归验证，并从 `f00cd9a` 重建候选包（含空间占用 `2e2e50a`、5 套天色 `b2a2860`、Amairo 显示名 `68ea331` 及隔离真窗 B 级合验），已获 Codex C 级签收。覆盖现役 0.7.1 时沿用原安装目录，升级时机与正式发布由用户决定。AppCDS 放 1.x。
 
-1.x（第五轮 `R5.x`）融合规划已于 12-04 经用户确认落档，见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`AssetContentController` `private, no-cache` + ETag、`IllustrationGalleryMapper.xml#findPage` 去重复子查询、`ThumbnailService` 64MP 内存防护与去磁盘缓存、作者/标签 `LikePatterns` 转义）已于 12-05 完成实现并通过 A 级全量 Java 回归（724 run / 0 fail / 22 opt-in skipped；待 B 级验证浏览器 304 与封面、MySQL 契约测试随 CI Testcontainers 补齐）。接下来进入 1.1 工作包，优先按顺序推进 R5.1 同步头部优先与 R5.2 AI 稳定性；标“待定”的项做到对应包前再定。
+1.x（第五轮 `R5.x`）融合规划已于 12-04 经用户确认落档，见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`AssetContentController` `private, no-cache` + ETag、`IllustrationGalleryMapper.xml#findPage` 去重复子查询、`ThumbnailService` 64MP 内存防护与去磁盘缓存、作者/标签 `LikePatterns` 转义）已于 12-05 完成实现并通过 A 级全量 Java 回归（724 run / 0 fail / 22 opt-in skipped；待 B 级验证浏览器 304 与封面、MySQL 契约测试随 CI Testcontainers 补齐）。1.1 工作包进行中：R5.1 同步头部优先已于 12-05 由 Claude Code 实施并在 Windows 开发机跑通 A 级全量回归（Java 734 run / 0 fail / 0 error / 22 opt-in skipped；JS 571/571），尚未提交。待用户提交，再走 Codex C 级签收与隔离验收服务 B 级。偏差与设计见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。下一包 R5.2 AI 稳定性；标“待定”的项做到对应包前再定。
 
 ## 文档导航
 

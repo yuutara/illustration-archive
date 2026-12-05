@@ -36,58 +36,99 @@
         return '无法连接 X，请检查网络连接。进度已保存。';
     }
 
+    const NO_PHASE = { newCount: 0, existingCount: 0, newUnsupportedCount: 0, existingUnsupportedCount: 0, scannedCount: 0,
+        pagesSaved: 0, pagesRequested: 0, stopReason: 'SKIPPED_BY_MODE', upstreamStatus: null };
+
     /*
      * 同步报告 → { headline, detail, problem, readLimit }。计数都来自服务端，这里只负责说人话。
-     * 近期续扫、头部复核和较早收藏的进度分别显示。
+     * 两个按钮（R5.1）：“同步最新收藏”（LATEST_FIRST）只读最新一页并衔接新收藏，结果说新收藏有没有补齐；
+     * “继续拉取更早收藏”（CONTINUE_BACKFILL）只往更早的方向读。没有 mode 的旧报告按原来的合并方式说。
      */
     function syncSummary(report, choices = []) {
-        const recent = report.recent, history = report.history;
-        const found = recent.newCount + history.newCount;
-        const existing = recent.existingCount + history.existingCount;
+        const head = report.head || NO_PHASE, recent = report.recent, history = report.history;
+        const phases = [head, recent, history];
+        const sum = (key) => phases.reduce((total, phase) => total + (phase[key] ?? 0), 0);
+        const latest = report.mode === 'LATEST_FIRST', backfill = report.mode === 'CONTINUE_BACKFILL';
+        const found = sum('newCount');
+        const existing = sum('existingCount');
         const trashed = report.trashedExistingCount || 0;
-        const newUnsupported = (recent.newUnsupportedCount ?? 0) + (history.newUnsupportedCount ?? 0);
-        const existingUnsupported = (recent.existingUnsupportedCount ?? 0) + (history.existingUnsupportedCount ?? 0);
-        const scanned = recent.scannedCount + history.scannedCount;
+        const newUnsupported = sum('newUnsupportedCount');
+        const existingUnsupported = sum('existingUnsupportedCount');
+        const scanned = sum('scannedCount');
+        const requested = sum('pagesRequested');
         const parts = [];
         if (existing) parts.push(`${existing} 条已见过${existingUnsupported ? `（其中 ${existingUnsupported} 条仍无可归档图片）` : ''}`);
         if (trashed) parts.push(`其中 ${trashed} 件之前已归档的作品目前在回收站，可在回收站恢复`);
         if (newUnsupported) parts.push(`新发现中有 ${newUnsupported} 条无可归档图片`);
-        if (scanned) parts.push(`读取${recent.scanCountKnown === false || history.scanCountKnown === false ? '至少' : ''} ${scanned} 条`);
+        if (scanned) parts.push(`读取${phases.some((phase) => phase.scanCountKnown === false) ? '至少' : ''} ${scanned} 条`);
 
         let problem = null;
         if (report.partial) {
-            const reason = [recent.stopReason, history.stopReason];
+            const reason = phases.map((phase) => phase.stopReason);
             if (reason.includes('ACCOUNT_MISMATCH')) {
                 return { headline: '这次没有读取收藏', detail: '', problem: '当前登录的 X 账号不能继续这份同步进度。已保存的收藏不受影响。' };
             }
             if (reason.includes('INVALID_TOKEN') || reason.includes('INVALID_CHECKPOINT')) problem = '同步进度已失效，需要重置后重新衔接。已保存的收藏不受影响。';
-            else if (reason.includes('API_FAILURE')) problem = upstreamProblem(recent.upstreamStatus ?? history.upstreamStatus);
+            else if (reason.includes('API_FAILURE')) problem = upstreamProblem(head.upstreamStatus ?? recent.upstreamStatus ?? history.upstreamStatus);
             else if (reason.includes('API_PARTIAL')) problem = 'X 这次只返回了部分数据，进度保留，下次会重试。';
+            else if (reason.includes('HEAD_REBUILD')) problem = '新收藏的续读位置失效了，下次“同步最新收藏”会从最新处重新衔接。已保存的收藏不受影响，不需要重置。';
             else problem = '这次同步没有全部完成，进度已保存，可以再试一次。';
         }
 
         const needed = !problem && report.readLimitNeeded ? report.readLimitNeeded : null;
         const progress = [];
         const budgetStopped = (phase) => ['SCAN_BUDGET', 'NEW_BUDGET', 'PAGE_BUDGET'].includes(phase.stopReason);
-        if (!problem && report.recentStatus === 'VERIFY') {
-            progress.push('近期扫描已到衔接点，待复核最新一页。');
-        } else if (!problem && report.recentStatus === 'ACTIVE') {
-            if (recent.pagesSaved) progress.push('已继续扫描近期收藏，仍有待核对的范围。');
-            else if (budgetStopped(recent)) progress.push('预算不足，本次未推进近期扫描。');
-            else progress.push('近期还有待核对的收藏。');
-        }
-        if (!problem && report.historyStatus === 'MORE') {
-            if (history.pagesSaved) progress.push('已继续读取更早的收藏，仍有未读。');
-            else if (budgetStopped(history)) progress.push('本次预算不足以读取一页更早的收藏。');
-            else progress.push('更早的收藏本次尚未读取。');
+        const headOpen = report.headStatus === 'ACTIVE';
+        if (latest) {
+            if (!problem && headOpen) {
+                progress.push(budgetStopped(head) && !head.pagesSaved && !needed
+                    ? '新收藏还没补齐，本次额度只够核对最新一页。'
+                    : '新收藏比一次能读的多，再点“同步最新收藏”会接着补齐。');
+            }
+            if (!problem && report.recentStatus === 'VERIFY') progress.push('新收藏已衔接，下次同步会再核对一次最新一页。');
+            if (!problem && report.recentStatus === 'ACTIVE' && recent.pagesSaved) progress.push('已从最新处开始扫描收藏。');
+            if (!problem && report.hasBackfillPending) progress.push('更早的收藏还没拉完，可以点“继续拉取更早收藏”。');
+        } else if (backfill) {
+            if (!problem && report.recentStatus === 'ACTIVE') {
+                if (recent.pagesSaved) progress.push('已继续拉取更早的收藏，还没拉完。');
+                else if (budgetStopped(recent)) progress.push('预算不足，本次未拉取更早的收藏。');
+            }
+            if (!problem && report.historyStatus === 'MORE' && history.stopReason !== 'WAIT_BACKLOG') {
+                if (history.pagesSaved) progress.push('已继续读取更早的收藏，仍有未读。');
+                else if (budgetStopped(history)) progress.push('本次预算不足以读取一页更早的收藏。');
+            }
+            if (!problem && headOpen) progress.push('新收藏还没补齐，点“同步最新收藏”继续。');
+        } else {
+            if (!problem && report.recentStatus === 'VERIFY') {
+                progress.push('近期扫描已到衔接点，待复核最新一页。');
+            } else if (!problem && report.recentStatus === 'ACTIVE') {
+                if (recent.pagesSaved) progress.push('已继续扫描近期收藏，仍有待核对的范围。');
+                else if (budgetStopped(recent)) progress.push('预算不足，本次未推进近期扫描。');
+                else progress.push('近期还有待核对的收藏。');
+            }
+            if (!problem && report.historyStatus === 'MORE') {
+                if (history.pagesSaved) progress.push('已继续读取更早的收藏，仍有未读。');
+                else if (budgetStopped(history)) progress.push('本次预算不足以读取一页更早的收藏。');
+                else progress.push('更早的收藏本次尚未读取。');
+            }
         }
         if (needed) {
             const suggest = choices.find((reads) => reads >= needed);
             progress.push(`继续受限的扫描至少需要 ${needed} 条额度${suggest ? `，可以到设置里选 ${suggest} 条` : ''}。`);
         }
-        const noRead = needed && !recent.pagesRequested && !history.pagesRequested;
+        const noRead = needed && !requested;
+        let headline;
+        if (noRead) headline = '读取上限不足，这次没有读取收藏';
+        else if (latest) {
+            const settled = !report.partial && !headOpen;
+            headline = found ? `新收藏 +${found}，${settled ? '已补齐' : '还没补齐'}` : headOpen ? '新收藏还没补齐' : '没有发现新的收藏';
+        } else if (backfill) {
+            if (found) headline = `拉取到 ${found} 件更早的收藏`;
+            else if (!requested && !problem && !report.hasBackfillPending) headline = '更早的收藏都已拉取';
+            else headline = '没有拉取到新的收藏';
+        } else headline = found ? `新发现 ${found} 件收藏` : '没有发现新的收藏';
         return {
-            headline: noRead ? '读取上限不足，这次没有读取收藏' : found ? `新发现 ${found} 件收藏` : '没有发现新的收藏',
+            headline,
             detail: (parts.length ? parts.join('，') + '。' : '') + progress.join(''),
             problem,
             readLimit: !!needed,

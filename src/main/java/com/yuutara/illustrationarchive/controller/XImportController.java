@@ -8,7 +8,9 @@ import com.yuutara.illustrationarchive.dto.XLikeSyncReport;
 import com.yuutara.illustrationarchive.service.XApiException;
 import com.yuutara.illustrationarchive.service.XLikeSyncService;
 import com.yuutara.illustrationarchive.service.XImportService;
+import com.yuutara.illustrationarchive.service.XLikeSyncMode;
 import com.yuutara.illustrationarchive.service.XSyncConfirmationExpiredException;
+import com.yuutara.illustrationarchive.service.XSyncInProgressException;
 import com.yuutara.illustrationarchive.service.XSyncReadLimitChangedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,10 +36,14 @@ public class XImportController {
 		this.importService = importService;
 	}
 
-	/** {@code readLimit}: the per-sync limit the page showed. A different saved limit is refused before reading X. */
+	/**
+	 * {@code readLimit}: the per-sync limit the page showed. A different saved limit is refused before reading X.
+	 * {@code mode}: LATEST_FIRST (default, the newest Likes until they join) or CONTINUE_BACKFILL (older Likes).
+	 */
 	@PostMapping("/sync")
-	public XLikeSyncReport sync(@RequestParam(required = false) Integer readLimit) {
-		return syncService.sync(readLimit);
+	public XLikeSyncReport sync(@RequestParam(required = false) Integer readLimit,
+			@RequestParam(required = false) String mode) {
+		return syncService.sync(readLimit, XLikeSyncMode.parse(mode));
 	}
 
 	@PostMapping("/sync/recent")
@@ -118,6 +124,12 @@ public class XImportController {
 	public ResponseEntity<ApiError> confirmationExpired(XSyncConfirmationExpiredException exception) {
 		return ResponseEntity.status(HttpStatus.CONFLICT)
 				.body(new ApiError("CONFIRMATION_EXPIRED", null, exception.getMessage()));
+	}
+
+	@ExceptionHandler(XSyncInProgressException.class)
+	public ResponseEntity<ApiError> syncInProgress(XSyncInProgressException exception) {
+		return ResponseEntity.status(HttpStatus.CONFLICT)
+				.body(new ApiError("SYNC_IN_PROGRESS", null, exception.getMessage()));
 	}
 
 	@ExceptionHandler(XSyncReadLimitChangedException.class)

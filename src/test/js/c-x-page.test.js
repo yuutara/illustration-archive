@@ -913,7 +913,7 @@ test("sync asks for the limit the page shows, and a changed limit reads nothing 
     await settle();
     app.click("x-sync");
     await settle();
-    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=100");
+    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=100&mode=LATEST_FIRST");
 
     app.syncReply = [409, { code: "READ_LIMIT_CHANGED", readLimit: 200, message: "changed" }];
     const lists = app.lists.length;
@@ -929,7 +929,51 @@ test("sync asks for the limit the page shows, and a changed limit reads nothing 
     app.syncReply = null;
     app.click("x-sync");
     await settle();
-    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=200", "the next press is for the limit now shown");
+    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=200&mode=LATEST_FIRST", "the next press is for the limit now shown");
+});
+
+test("the backfill button shows only while older Likes are left, and asks for CONTINUE_BACKFILL", async () => {
+    const app = library([1]);
+    await settle();
+    assert.equal(app.element("x-sync").hidden, false);
+    assert.equal(app.element("x-backfill").hidden, true, "nothing older to fetch: one button");
+
+    app.progress = progress({ hasBackfillPending: true });
+    app.syncReply = [200, { ...finishedSync, mode: "LATEST_FIRST", head: { ...quiet, newCount: 3 }, headStatus: "CAUGHT_UP",
+        recentStatus: "ACTIVE", hasBackfillPending: true }];
+    app.click("x-sync");
+    await settle();
+    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=100&mode=LATEST_FIRST");
+    assert.equal(app.element("x-result-head").textContent, "新收藏 +3，已补齐");
+    assert.match(app.element("x-result-detail").textContent, /继续拉取更早收藏/);
+    assert.equal(app.element("x-backfill").hidden, false);
+
+    app.syncReply = [200, { ...finishedSync, mode: "CONTINUE_BACKFILL", recent: { ...quiet, newCount: 25, pagesSaved: 1 },
+        recentStatus: "ACTIVE", headStatus: "CAUGHT_UP", hasBackfillPending: true }];
+    let release;
+    app.hold.sync = new Promise((resolve) => { release = resolve; });
+    app.click("x-backfill");
+    await settle();
+    assert.equal(app.element("x-backfill").textContent, "拉取中…");
+    assert.equal(app.element("x-sync").disabled, true, "one sync at a time");
+    release();
+    await settle();
+    assert.equal(app.syncUrls.at(-1), "/api/x-import/sync?readLimit=100&mode=CONTINUE_BACKFILL");
+    assert.equal(app.element("x-result-head").textContent, "拉取到 25 件更早的收藏");
+    assert.equal(app.element("x-backfill").disabled, false);
+});
+
+test("a sync already running elsewhere reads nothing and says so", async () => {
+    const app = library([1]);
+    await settle();
+    app.syncReply = [409, { code: "SYNC_IN_PROGRESS", message: "running" }];
+    const lists = app.lists.length;
+    app.click("x-sync");
+    await settle();
+    assert.equal(app.element("x-result-head").textContent, "另一次同步还在进行");
+    assert.match(app.element("x-result-detail").textContent, /没有读取 X/);
+    assert.equal(app.lists.length, lists, "nothing to reload: nothing was read");
+    assert.equal(app.syncs, 1, "no retry by itself");
 });
 
 test("switching lists drops the old cards at once, and a failed load shows no cards from the other list", async () => {

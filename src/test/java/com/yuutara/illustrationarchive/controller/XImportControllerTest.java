@@ -33,7 +33,7 @@ class XImportControllerTest {
 		var service = mock(XLikeSyncService.class);
 		var recent = new XLikeSyncReport.Phase(2, 2, 30, 50, 5, 25, 2, 1, true, true, "RECENT_WINDOW", null);
 		var history = new XLikeSyncReport.Phase(1, 0, 0, 5, 0, 0, 0, 0, false, true, "API_FAILURE", 429);
-		when(service.sync(null)).thenReturn(new XLikeSyncReport(recent, history, 6, 100, 50, true, "MORE", "ACTIVE"));
+		when(service.sync(null, com.yuutara.illustrationarchive.service.XLikeSyncMode.LATEST_FIRST)).thenReturn(new XLikeSyncReport(recent, history, 6, 100, 50, true, "MORE", "ACTIVE"));
 		mvc(service).perform(post("/api/x-import/sync"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.recent.newCount").value(5))
 				.andExpect(jsonPath("$.history.pagesRequested").value(1))
@@ -43,7 +43,23 @@ class XImportControllerTest {
 				.andExpect(jsonPath("$.historyStatus").value("MORE"))
 				.andExpect(jsonPath("$.recentStatus").value("ACTIVE"))
 				.andExpect(content().string(not(containsString("nextToken"))));
-		verify(service).sync(null);
+		verify(service).sync(null, com.yuutara.illustrationarchive.service.XLikeSyncMode.LATEST_FIRST);
+	}
+	@Test
+	void theSyncModeIsPassedThroughAndAnUnknownModeOrARunningSyncIsRefused() throws Exception {
+		var service = mock(XLikeSyncService.class);
+		var phase = new XLikeSyncReport.Phase(0, 0, 0, 0, 0, 0, 0, 0, true, false, "SKIPPED_BY_MODE", null);
+		when(service.sync(100, com.yuutara.illustrationarchive.service.XLikeSyncMode.CONTINUE_BACKFILL))
+				.thenReturn(new XLikeSyncReport(phase, phase, 0, 100, 0, false, "COMPLETE", "CAUGHT_UP"));
+		when(service.sync(null, com.yuutara.illustrationarchive.service.XLikeSyncMode.LATEST_FIRST))
+				.thenThrow(new com.yuutara.illustrationarchive.service.XSyncInProgressException());
+		mvc(service).perform(post("/api/x-import/sync?readLimit=100&mode=CONTINUE_BACKFILL"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.recent.stopReason").value("SKIPPED_BY_MODE"));
+		mvc(service).perform(post("/api/x-import/sync?mode=LATEST_FIRST"))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SYNC_IN_PROGRESS"));
+		mvc(service).perform(post("/api/x-import/sync?mode=EVERYTHING"))
+				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+		verify(service).sync(100, com.yuutara.illustrationarchive.service.XLikeSyncMode.CONTINUE_BACKFILL);
 	}
 	@Test
 	void importEndpointReturnsPerPostSummary() throws Exception {
@@ -115,7 +131,7 @@ class XImportControllerTest {
 				.andExpect(content().string(not(containsString("anchorIds"))));
 		mvc(service).perform(post("/api/x-import/sync/recent/reset")).andExpect(status().isNoContent());
 		verify(service).resetInvalidRecent();
-		org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).sync(org.mockito.ArgumentMatchers.any());
+		org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).sync(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 	}
 
 	@Test
@@ -149,7 +165,7 @@ class XImportControllerTest {
 	void putBackAndRecentlySkippedForwardToTheService() throws Exception {
 		XLikeSyncService service = mock(XLikeSyncService.class);
 		when(service.unskip(List.of(3L, 4L), "0b6f6e5c-6a7d-4f0e-9b1e-2f6c8a1d3e4f")).thenReturn(new XLikeSyncService.UnskipSummary(2, 1));
-		when(service.sync(50)).thenThrow(new com.yuutara.illustrationarchive.service.XSyncReadLimitChangedException(200));
+		when(service.sync(50, com.yuutara.illustrationarchive.service.XLikeSyncMode.LATEST_FIRST)).thenThrow(new com.yuutara.illustrationarchive.service.XSyncReadLimitChangedException(200));
 		when(service.skipped(1, 40)).thenReturn(new XLikeInboxPage(List.of(new XLikeInboxItem(3L, "33", "Artist", "artist",
 				null, null, Instant.parse("2026-11-01T09:00:00Z"), List.of())), 1, 40, 41, 2));
 		when(service.unskip(List.of(), null)).thenThrow(new IllegalArgumentException("itemIds must contain at least one positive item id."));

@@ -12,7 +12,10 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public class XLikeRepository {
@@ -106,6 +109,16 @@ public class XLikeRepository {
 			jdbcTemplate.update("UPDATE x_like_item SET likes_order = ? WHERE x_post_id = ? AND likes_order < ?",
 					likesOrder, postId, likesOrder);
 		}
+	}
+
+	/** Stored ranks of these Posts, for the head-join check; Posts never saved are simply absent. */
+	public Map<String, Long> findLikesOrders(Collection<String> postIds) {
+		Map<String, Long> ranks = new HashMap<>();
+		if (postIds.isEmpty()) return ranks;
+		String marks = String.join(",", java.util.Collections.nCopies(postIds.size(), "?"));
+		jdbcTemplate.query("SELECT x_post_id, likes_order FROM x_like_item WHERE x_post_id IN (" + marks + ")",
+				rs -> { ranks.put(rs.getString("x_post_id"), rs.getLong("likes_order")); }, postIds.toArray());
+		return ranks;
 	}
 
 	/** Correct a retry's page ranks without moving earlier pages or a fresher head probe. */

@@ -29,21 +29,39 @@ class XLikeCatchupTest {
 
 	@Test
 	void eightyAndOneHundredFiftyAreEventuallyCompleteForLiveAndSnapshotTokens() throws Exception {
-		for (boolean snapshot : List.of(false, true)) for (int count : List.of(80, 150)) {
+		for (boolean ranked : List.of(true, false)) for (boolean snapshot : List.of(false, true)) for (int count : List.of(80, 150)) {
 			var run = new Run(snapshot, true);
+			// Ranked: the old window was saved by an earlier Recent sweep (ranks 10300 down to 10001). Unranked: legacy rank 0.
+			if (ranked) for (int i = 0; i < 300; i++) run.f.order.put(run.oldIds.get(i), 10300L - i);
 			run.add("new", count);
 			var first = run.sync();
-			assertEquals(50, first.recent().newCount());
-			assertEquals("ACTIVE", first.recentStatus());
-			assertNotNull(run.f.recentState.nextToken());
-			run.sync();
-			if (count == 80) assertTrue(run.f.stored.keySet().containsAll(ids("new", 80)));
+			assertEquals(50, first.head().newCount());
+			assertEquals("ACTIVE", first.headStatus(), "more new Likes than one press reads stay in the head sweep");
+			assertEquals("CAUGHT_UP", first.recentStatus(), "the backlog sweep is not touched");
+			assertNotNull(run.f.headState.nextToken());
+			// Each later press pays for the head check, so presses two and three each read one more head page. The
+			// third reads new-75..79 and old-0..19: ranked old Posts join by the tolerant rule; rank 0 needs the
+			// whole 25-Post window, so one more press.
+			run.sync(); run.sync();
+			if (count == 80) {
+				assertTrue(run.f.stored.keySet().containsAll(ids("new", 80)));
+				if (ranked) assertNull(run.f.headState, "joined and merged on the third press");
+				else {
+					assertEquals(20, run.f.headState.matched());
+					run.sync();
+					assertNull(run.f.headState, "joined and merged on the fourth press");
+				}
+				// Joined after its first page, so the head may have moved meanwhile: one head check settles it.
+				assertEquals("VERIFY", run.f.recentState.status());
+				var check = run.sync();
+				assertEquals(1, check.head().pagesRequested() + check.recent().pagesRequested());
+				assertEquals("CAUGHT_UP", run.f.recentState.status());
+			}
 			run.finish(40);
 			run.assertExactIds();
 			assertEquals("COMPLETE", run.f.saved.status());
 		}
 	}
-
 	@Test
 	void newLikesDuringCatchupAreReconciledAtVerification() throws Exception {
 		for (boolean snapshot : List.of(false, true)) {
@@ -58,57 +76,75 @@ class XLikeCatchupTest {
 	}
 
 	@Test
-	void oldHistoryCursorAndRecentFrontierBothMakeProgress() throws Exception {
+	void theNewestButtonLeavesHistoryAndBackfillMovesItFromItsOldCursor() throws Exception {
 		var run = new Run(true, false);
 		run.add("new", 150);
 		String oldCursor = run.f.saved.nextToken();
 		var first = run.sync();
-		assertEquals(1, first.recent().pagesSaved());
-		assertTrue(first.history().pagesSaved() >= 1);
+		assertTrue(first.head().pagesSaved() >= 1);
+		assertEquals(0, first.history().pagesRequested());
+		assertEquals(oldCursor, run.f.saved.nextToken());
+		assertTrue(first.hasBackfillPending());
+		var older = run.backfill();
+		assertTrue(older.history().pagesSaved() >= 1);
 		assertNotEquals(oldCursor, run.f.saved.nextToken());
+		assertTrue(run.model.requestedTokens.contains(oldCursor));
 		run.finish(100);
 		run.assertExactIds(); // includes the 300 initially missing OLD records as well
 		assertEquals("COMPLETE", run.f.saved.status());
-		assertTrue(run.model.requestedTokens.contains(oldCursor));
 	}
-
 	@Test
 	void processRestartRestoresCursorAnchorMatcherAndOrder() throws Exception {
 		var run = new Run(false, true);
 		run.add("restart", 150); run.sync();
-		String cursor = run.f.recentState.nextToken();
+		String cursor = run.f.headState.nextToken();
 		run.f.service = run.f.newService();
 		run.sync();
-		assertTrue(run.model.requestedTokens.contains(cursor));
-		for (int i = 0; i < 20 && "ACTIVE".equals(run.f.recentState.status()) && run.f.recentState.matched() == 0; i++) run.sync();
-		assertNotEquals("ACTIVE", run.f.recentState.status());
+		assertTrue(run.model.requestedTokens.contains(cursor), "an unchanged head goes on from the saved head cursor");
+		for (int i = 0; i < 20 && run.f.headState != null; i++) run.sync();
+		assertNull(run.f.headState);
 		run.f.service = run.f.newService();
 		run.finish(40);
 		run.assertExactIds();
 		run.assertApiOrder();
 	}
-
 	@Test
-	void failureRetriesTheSameFrontierAndExpiredTokenNeedsAnExplicitSafeReset() throws Exception {
+	void headFailureRetriesTheSameCursorAndARejectedHeadCursorIsRebuiltWithoutAReset() throws Exception {
 		for (int status : List.of(500, 429, 400)) {
 			var run = new Run(true, true);
 			run.add("recover", 80); run.sync();
-			String cursor = run.f.recentState.nextToken();
+			String cursor = run.f.headState.nextToken();
+			var backlogBefore = run.f.recentState;
 			run.model.failToken = cursor; run.model.failStatus = status;
 			var failed = run.sync();
 			assertTrue(failed.partial());
-			assertEquals(cursor, run.f.recentState.nextToken());
-			assertEquals(status == 400 ? "INVALID" : "ACTIVE", failed.recentStatus());
+			assertEquals(backlogBefore, run.f.recentState, "a head failure never touches the backlog sweep");
 			if (status == 400) {
-				var before = Set.copyOf(run.f.stored.keySet());
-				run.f.service.resetInvalidRecent();
-				assertEquals(before, run.f.stored.keySet());
-				assertEquals("COMPLETE", run.f.saved.status());
+				assertEquals("HEAD_REBUILD", failed.head().stopReason());
+				assertNull(run.f.headState, "dropped; the next press rebuilds it from the head");
+			} else {
+				assertEquals(cursor, run.f.headState.nextToken());
+				assertEquals(status, failed.head().upstreamStatus());
 			}
 			run.finish(50); run.assertExactIds();
 		}
 	}
 
+	@Test
+	void anExpiredBacklogCursorNeedsAnExplicitSafeReset() throws Exception {
+		var run = new Run(true, true);
+		run.f.recentState = null;
+		run.sync();
+		String cursor = run.f.recentState.nextToken();
+		run.model.failToken = cursor; run.model.failStatus = 400;
+		var failed = run.backfill();
+		assertTrue(failed.partial());
+		assertEquals("INVALID", failed.recentStatus());
+		var before = Set.copyOf(run.f.stored.keySet());
+		run.f.service.resetInvalidRecent();
+		assertEquals(before, run.f.stored.keySet());
+		run.finish(80); run.assertExactIds();
+	}
 	@Test
 	void oneExistingOrImportedPostCannotTerminateCatchup() throws Exception {
 		var run = new Run(false, true);
@@ -131,7 +167,6 @@ class XLikeCatchupTest {
 		assertTrue(run.f.stored.containsKey(missing));
 		assertEquals("CAUGHT_UP", run.f.recentState.status());
 	}
-
 	@Test
 	void bootstrapWithoutAnyTrustedAnchorSweepsToEndDespiteAlreadySavedPosts() throws Exception {
 		var run = new Run(false, true);
@@ -156,30 +191,35 @@ class XLikeCatchupTest {
 	}
 
 	@Test
-	void onePageBudgetsResumeInsteadOfSpendingEveryClickOnTheHead() throws Exception {
-		for (var budget : List.of(new XLikeSyncBudget(5, 1, 1, 5, 5), new XLikeSyncBudget(5, 1, 6, 30, 5))) {
-			var run = new Run(true, true, budget);
-			run.add("tiny", 80);
-			run.finish(120); run.assertExactIds();
-		}
-	}
+	void onePageHeadAllowancesStillMoveTheHeadSweepAndAReadLimitTooSmallForItSaysSo() throws Exception {
+		var tight = new Run(true, true, new XLikeSyncBudget(5, 1, 6, 30, 5));
+		tight.add("tiny", 80);
+		tight.finish(120); tight.assertExactIds();
 
+		var starved = new Run(true, true, new XLikeSyncBudget(5, 1, 1, 5, 5));
+		starved.add("tiny", 80);
+		starved.sync();
+		String cursor = starved.f.headState.nextToken();
+		var stuck = starved.sync();
+		assertEquals(10, stuck.readLimitNeeded(), "the head check and one head page");
+		assertEquals(cursor, starved.f.headState.nextToken());
+	}
 	@Test
 	void prefixMatchAcrossPagesIsPersistedAndARepeatedTokenDoesNotPretendToComplete() throws Exception {
 		var run = new Run(false, true);
-		run.add("prefix", 80); run.sync(); run.sync();
-		assertEquals(20, run.f.recentState.matched());
+		run.add("prefix", 80); run.sync(); run.sync(); run.sync();
+		assertEquals(20, run.f.headState.matched());
 		run.f.service = run.f.newService();
 		run.finish(40); run.assertExactIds();
 
 		var repeated = new Run(false, true);
 		repeated.add("loop", 150); repeated.sync();
-		repeated.model.repeatToken = repeated.f.recentState.nextToken();
+		repeated.model.repeatToken = repeated.f.headState.nextToken();
 		var stopped = repeated.sync();
-		assertTrue(stopped.partial()); assertEquals("INVALID", stopped.recentStatus());
-		assertTrue(stopped.recent().hasMore());
+		assertTrue(stopped.partial()); assertEquals("HEAD_REBUILD", stopped.head().stopReason());
+		assertTrue(stopped.head().hasMore());
+		assertNull(repeated.f.headState);
 	}
-
 	@Test
 	void headChangeDuringVerificationStartsAnotherBridgeSweep() throws Exception {
 		var run = new Run(true, true);
@@ -193,52 +233,49 @@ class XLikeCatchupTest {
 	}
 
 	@Test
-	void aLimitThatOnlyFitsTheHeadCheckSaysHowMuchHistoryNeedsAndAFittingOneMovesIt() throws Exception {
-		for (int historyPage : List.of(25, 100)) {
-			var run = new Run(true, false);
-			String cursor = run.f.saved.nextToken();
-			run.f.state(cursor, historyPage, "ACTIVE");
-			int tooSmall = historyPage == 25 ? 25 : 100;
-			run.f.service.setReadLimit(() -> tooSmall);
-			for (int i = 0; i < 2; i++) {
-				var report = run.sync();
-				assertFalse(report.partial());
-				assertEquals(0, report.history().pagesRequested(), "nothing fits after the head check");
-				assertEquals(25 + historyPage, report.readLimitNeeded(), "the head check plus one History page");
-				assertEquals(cursor, run.f.saved.nextToken());
-			}
-			int fits = historyPage == 25 ? 50 : 200;
-			run.f.service.setReadLimit(() -> fits);
-			// Run.sync() checks against the configured 100-read budget, which 200 rightly exceeds.
-			var report = run.f.service.sync();
-			assertTrue(report.recent().reservedScanCount() + report.history().reservedScanCount() <= fits);
-			assertTrue(report.history().pagesRequested() > 0, "History moves once the limit fits");
-			assertNull(report.readLimitNeeded());
-			assertTrue(run.model.requestedTokens.contains(cursor));
-			assertNotEquals(cursor, run.f.saved.nextToken());
+	void aHistoryPageLargerThanTheLimitSaysWhatItNeedsAndAFittingOneMovesIt() throws Exception {
+		var run = new Run(true, false);
+		String cursor = run.f.saved.nextToken();
+		run.f.state(cursor, 100, "ACTIVE");
+		run.f.service.setReadLimit(() -> 25);
+		for (int i = 0; i < 2; i++) {
+			int before = run.f.requests.size();
+			var report = run.f.service.sync(25, XLikeSyncMode.CONTINUE_BACKFILL);
+			assertFalse(report.partial());
+			assertEquals(before, run.f.requests.size(), "not even the account check");
+			assertEquals(100, report.readLimitNeeded());
+			assertEquals(cursor, run.f.saved.nextToken());
 		}
+		run.f.service.setReadLimit(() -> 100);
+		var report = run.f.service.sync(100, XLikeSyncMode.CONTINUE_BACKFILL);
+		assertTrue(report.history().pagesRequested() > 0, "History moves once the limit fits");
+		assertNull(report.readLimitNeeded());
+		assertTrue(run.model.requestedTokens.contains(cursor));
+		assertNotEquals(cursor, run.f.saved.nextToken());
 	}
-
 	@Test
-	void aTightBudgetReportsActiveRecentAndStillAdvancesHistory() throws Exception {
+	void theNewestButtonStopsAtItsAllowanceAndBackfillIsTheOneThatReadsHistory() throws Exception {
 		var run = new Run(true, false);
 		run.f.state(run.f.saved.nextToken(), 25, "ACTIVE");
+		String cursor = run.f.saved.nextToken();
 		run.f.service.setReadLimit(() -> 50);
 		run.add("new", 80);
 		var report = run.sync();
-		assertEquals("ACTIVE", report.recentStatus());
-		assertEquals("HISTORY_RESERVED", report.recent().stopReason());
-		assertEquals(1, report.recent().pagesSaved());
-		assertEquals("MORE", report.historyStatus());
-		assertEquals(1, report.history().pagesSaved());
-		assertNull(report.readLimitNeeded());
+		assertEquals("ACTIVE", report.headStatus());
+		assertEquals(50, report.head().newCount());
+		assertEquals("SKIPPED_BY_MODE", report.history().stopReason());
+		assertEquals(cursor, run.f.saved.nextToken());
+		assertTrue(report.hasBackfillPending());
+		var older = run.backfill();
+		assertEquals("HEAD_PENDING", older.head().stopReason(), "the open head sweep is left as it is");
+		assertEquals(2, older.history().pagesSaved());
+		assertNotEquals(cursor, run.f.saved.nextToken());
 	}
-
-	private static List<String> ids(String group, int count) {
+	static List<String> ids(String group, int count) {
 		return IntStream.range(0, count).mapToObj(i -> group + "-" + i).toList();
 	}
 
-	private static class Run {
+	static class Run {
 		final XLikeCombinedSyncTest.Fixture f;
 		final Model model;
 		final List<String> oldIds;
@@ -261,39 +298,59 @@ class XLikeCatchupTest {
 		void add(String group, int count) {
 			var fresh = ids(group, count); model.posts.addAll(0, fresh); expected.addAll(fresh);
 		}
-		XLikeSyncReport sync() {
+		/** No longer liked on X; the saved Post stays in the archive, so the expected saved IDs do not change. */
+		void unlike(String id) { model.posts.remove(id); }
+		XLikeSyncReport sync() { return sync(XLikeSyncMode.LATEST_FIRST); }
+		XLikeSyncReport backfill() { return sync(XLikeSyncMode.CONTINUE_BACKFILL); }
+		XLikeSyncReport sync(XLikeSyncMode mode) {
 			int before = f.likesRequests().size();
-			var report = f.service.sync();
-			assertTrue(f.likesRequests().size() - before <= f.limits.maxPages());
-			assertEquals(f.likesRequests().size() - before, report.recent().pagesRequested() + report.history().pagesRequested());
-			assertTrue(report.recent().reservedScanCount() + report.history().reservedScanCount() <= f.limits.maxScanned());
-			assertTrue(report.recent().newCount() + report.history().newCount() <= f.limits.maxNew());
+			var report = f.service.sync(null, mode);
+			var limits = f.service.currentBudget();
+			int made = f.likesRequests().size() - before;
+			assertTrue(made <= limits.maxPages());
+			if (mode == XLikeSyncMode.LATEST_FIRST) assertTrue(made <= limits.recentMaxPages() + 1, "head allowance");
+			else assertEquals(0, report.head().pagesRequested(), "backfill never reads the first page");
+			assertEquals(made, report.head().pagesRequested() + report.recent().pagesRequested() + report.history().pagesRequested());
+			assertTrue(report.head().reservedScanCount() + report.recent().reservedScanCount()
+					+ report.history().reservedScanCount() <= limits.maxScanned());
+			assertTrue(report.head().newCount() + report.recent().newCount() + report.history().newCount() <= limits.maxNew());
+			if (mode == XLikeSyncMode.LATEST_FIRST) assertEquals(0, report.history().pagesRequested(), "the newest button stops");
 			return report;
 		}
+		/** Presses the newest button, and the backfill button while it has older Likes to read, until all is joined. */
 		void finish(int limit) {
 			for (int i = 0; i < limit; i++) {
 				var report = sync();
-				assertFalse(report.partial(), report.recent().stopReason() + "/" + report.history().stopReason());
-				if ("CAUGHT_UP".equals(report.recentStatus()) && "COMPLETE".equals(report.historyStatus())) return;
+				assertFalse(report.partial(), report.head().stopReason() + "/" + report.recent().stopReason());
+				if (done(report)) return;
+				if (report.hasBackfillPending()) {
+					report = backfill();
+					assertFalse(report.partial(), report.recent().stopReason() + "/" + report.history().stopReason());
+					if (done(report)) return;
+				}
 			}
 			fail("Catchup did not converge within the bounded test clicks");
+		}
+		private static boolean done(XLikeSyncReport report) {
+			return "CAUGHT_UP".equals(report.recentStatus()) && "COMPLETE".equals(report.historyStatus())
+					&& !"ACTIVE".equals(report.headStatus());
 		}
 		void assertExactIds() { assertEquals(expected, f.stored.keySet()); }
 		void assertApiOrder() {
 			// Unswept V6 rows deliberately retain discovery/ID fallback; only API-observed ranks claim API order.
-			var ranked = f.order.entrySet().stream().filter(e -> e.getValue() > 0)
+			var ranked = f.order.entrySet().stream().filter(e -> e.getValue() > 0 && model.posts.contains(e.getKey()))
 					.sorted(Map.Entry.<String,Long>comparingByValue().reversed()).map(Map.Entry::getKey).toList();
 			assertEquals(model.posts.stream().filter(ranked::contains).toList(), ranked);
 		}
 	}
 
-	private static class Model {
+	static class Model {
 		final boolean snapshots;
 		final List<String> posts;
 		final Map<String, Slice> tokens = new HashMap<>();
 		final List<String> requestedTokens = new ArrayList<>();
 		String failToken, repeatToken;
-		int failStatus, serial;
+		int failStatus, serial, failFirstPage;
 		Model(boolean snapshots, List<String> posts) { this.snapshots = snapshots; this.posts = new ArrayList<>(posts); }
 		record Slice(List<String> snapshot, int offset) { }
 		String token(List<String> data, int offset) {
@@ -306,6 +363,9 @@ class XLikeCatchupTest {
 				var pair = part.split("=", 2); query.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
 			}
 			String cursor = query.get("pagination_token"); requestedTokens.add(cursor);
+			if (cursor == null && failFirstPage != 0) {
+				int status = failFirstPage; failFirstPage = 0; return XLikeCombinedSyncTest.Fixture.response(status, "{}");
+			}
 			if (cursor != null && cursor.equals(failToken)) {
 				failToken = null; return XLikeCombinedSyncTest.Fixture.response(failStatus, "{}");
 			}

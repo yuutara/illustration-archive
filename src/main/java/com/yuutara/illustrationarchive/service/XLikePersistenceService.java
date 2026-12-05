@@ -50,6 +50,36 @@ public class XLikePersistenceService {
 		return saved;
 	}
 
+	/**
+	 * What a head page leaves behind, written with the page. {@code restart} first drops any older head sweep;
+	 * {@code head} null drops the head sweep; {@code backlog} non-null is the backlog sweep the head was merged into;
+	 * {@code completeHistory} non-zero marks History complete with that page size.
+	 */
+	public record HeadCheckpoint(boolean restart, XLikeSyncStateRepository.RecentState head,
+			XLikeSyncStateRepository.RecentState backlog, int completeHistory) { }
+
+	/** A head page: its Posts, their ranks in the head band and the head or merged backlog checkpoint commit together. */
+	@Transactional
+	public XLikeSyncSummary saveHeadPage(XLikePage page, XLikeSyncStateRepository.RecentState current,
+			HeadCheckpoint after, Set<String> previouslyOrdered) {
+		if (after != null && after.restart()) syncState.clearHead();
+		XLikeSyncSummary saved = save(page, current.orderNext(), false, previouslyOrdered, current.orderFloor());
+		if (after == null) return saved;
+		if (after.head() != null) syncState.saveHead(after.head());
+		else syncState.clearHead();
+		if (after.backlog() != null) syncState.saveRecent(after.backlog());
+		if (after.completeHistory() > 0) syncState.markComplete(after.completeHistory());
+		return saved;
+	}
+
+	/** New Likes above an open head sweep: ranked above everything, and the head window moves up with them. */
+	@Transactional
+	public XLikeSyncSummary saveAboveHead(XLikePage page, long firstOrder, XLikeSyncStateRepository.RecentState head) {
+		XLikeSyncSummary saved = save(page, firstOrder, false, Set.of(), null);
+		syncState.saveHead(head);
+		return saved;
+	}
+
 	private XLikeSyncSummary save(XLikePage page, Long firstOrder, boolean history, Set<String> previouslyOrdered, Long floor) {
 		int added = 0;
 		int existing = 0;

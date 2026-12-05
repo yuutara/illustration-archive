@@ -341,7 +341,8 @@ class DesktopXIntegrationTest {
 		assertEquals("OK", json(send(running, cookie, "GET", "/api/x-import/inbox?page=0&size=24", null))
 				.path("syncProgress").path("accountStatus").asText(), "new credentials make the sighting stale");
 		apiPaths.clear();
-		HttpResponse<String> resumed = send(running, cookie, "POST", "/api/x-import/sync", "");
+		// The saved cursor belongs to the backlog sweep, which the backfill button moves (R5.1).
+		HttpResponse<String> resumed = send(running, cookie, "POST", "/api/x-import/sync?mode=CONTINUE_BACKFILL", "");
 		assertFalse(json(resumed).path("recent").path("stopReason").asText().equals("ACCOUNT_MISMATCH"), resumed.body());
 		assertTrue(apiPaths.stream().anyMatch(path -> path.startsWith("/2/users/42/liked_tweets") && path.contains("pagination_token=" + cursor)),
 				apiPaths.toString());
@@ -391,7 +392,7 @@ class DesktopXIntegrationTest {
 		http.send(HttpRequest.newBuilder(URI.create(callback() + "?state=" + authorizeQuery(waiting).get("state") + "&code=the-code"))
 				.GET().build(), HttpResponse.BodyHandlers.ofString());
 		apiPaths.clear();
-		send(running, cookie, "POST", "/api/x-import/sync", "");
+		send(running, cookie, "POST", "/api/x-import/sync?mode=CONTINUE_BACKFILL", "");
 
 		assertTrue(apiPaths.stream().anyMatch(path -> path.contains("pagination_token=" + cursor)), apiPaths.toString());
 	}

@@ -1,0 +1,338 @@
+package com.yuutara.illustrationarchive.service;
+
+import com.yuutara.illustrationarchive.dto.XLikePage;
+import com.yuutara.illustrationarchive.dto.XLikeSyncReport;
+import com.yuutara.illustrationarchive.repository.XLikeRepository;
+import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository;
+import com.yuutara.illustrationarchive.repository.XLikeSyncStateRepository.RecentState;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.Set;
+import java.util.function.Supplier;
+
+/**
+ * The two sync buttons. Progress is at most two sweeps: the backlog sweep B (row id=2, the original Recent progress)
+ * and, above it, the head sweep H (row id=3) that joins newer Likes to B's head window and is then merged into B.
+ * <ul>
+ * <li>{@code LATEST_FIRST} reads X's first page, decides whether anything is new, joins it, and stops: it never spends
+ * the rest of the limit on B or History.</li>
+ * <li>{@code CONTINUE_BACKFILL} skips the first page: B from its saved cursor, then History once B has finished.</li>
+ * </ul>
+ * Every page commits its Posts, ranks and checkpoint in one transaction, so stopping anywhere loses nothing.
+ */
+final class XLikeSyncModes {
+	private static final Logger log = LoggerFactory.getLogger(XLikeSyncService.class);
+
+	/** Who is reading: the X user ID, or null when the saved progress belongs to someone else. */
+	interface Reader {
+		String userId();
+	}
+
+	private final XLikePersistenceService persistence;
+	private final XLikeRepository items;
+	private final XLikeSyncStateRepository syncState;
+	private final XLikePageScanner pages;
+	private final XLikeRecentSweep backlog;
+	private final XLikeRecentSweep head;
+	private final Supplier<XLikeSyncReport.Progress> progress;
+
+	XLikeSyncModes(XLikePersistenceService persistence, XLikeRepository items, XLikeSyncStateRepository syncState,
+			XLikePageScanner pages, XLikeRecentSweep backlog, XLikeRecentSweep head,
+			Supplier<XLikeSyncReport.Progress> progress) {
+		this.persistence = persistence;
+		this.items = items;
+		this.syncState = syncState;
+		this.pages = pages;
+		this.backlog = backlog;
+		this.head = head;
+		this.progress = progress;
+	}
+
+	/** One press of a button: its phases, budget and the result shown to the user. */
+	private final class Run {
+		final XLikeSyncMode mode;
+		final XLikeSyncBudget limits;
+		final XLikeSyncBudget.Usage usage;
+		XLikeSyncScan head = new XLikeSyncScan(), recent = new XLikeSyncScan(), history = new XLikeSyncScan();
+		Integer needed;
+		/** Requests already made when the head check started: it and the head sweep share recentMaxPages. */
+		int headStart;
+
+		Run(XLikeSyncMode mode, XLikeSyncBudget limits) {
+			this.mode = mode;
+			this.limits = limits;
+			this.usage = new XLikeSyncBudget.Usage(limits);
+		}
+
+		/** A page this button needs that no click could ever fit: the limit itself has to go up. */
+		boolean tooLarge(int size) {
+			return size > Math.min(limits.maxScanned(), limits.maxNew());
+		}
+
+		XLikeSyncReport report() {
+			var after = progress.get();
+			return new XLikeSyncReport(recent.report(), history.report(), limits.maxPages(), limits.maxScanned(),
+					limits.maxNew(), head.partial || recent.partial || history.partial, after.historyStatus(),
+					after.recentStatus(), needed, head.trashedExisting + recent.trashedExisting + history.trashedExisting,
+					head.report(), mode.name(), after.headStatus(), after.hasBackfillPending());
+		}
+	}
+
+	XLikeSyncReport run(XLikeSyncMode mode, XLikeSyncBudget limits, Reader reader) {
+		Run run = new Run(mode, limits);
+		if (mode == XLikeSyncMode.CONTINUE_BACKFILL) backfill(run, reader);
+		else latest(run, reader);
+		return run.report();
+	}
+
+	/** The window a new head sweep must reach: where the backlog sweep's coverage starts. */
+	static List<String> backlogWindow(RecentState b) {
+		if (b == null) return null;
+		return "CAUGHT_UP".equals(b.status()) ? b.anchorIds() : b.headIds();
+	}
+
+	/** Never read from the head yet: no backlog sweep, or one that has not saved its first page. */
+	static boolean freshBacklog(RecentState b) {
+		return b == null || ("ACTIVE".equals(b.status()) && b.headIds() == null && XLikeRecentSweep.valid(b));
+	}
+
+	static boolean openHead(RecentState h) {
+		return h != null && "ACTIVE".equals(h.status()) && XLikeRecentSweep.valid(h);
+	}
+
+	/** Older Likes the backfill button would read: the backlog sweep's cursor, or History's. */
+	static boolean backlogPending(RecentState b) {
+		return b != null && "ACTIVE".equals(b.status()) && b.nextToken() != null && XLikeRecentSweep.valid(b);
+	}
+
+	/* ---------------- LATEST_FIRST ---------------- */
+
+	private void latest(Run run, Reader reader) {
+		run.recent.reason = "SKIPPED_BY_MODE";
+		run.history.reason = "SKIPPED_BY_MODE";
+		XLikeSyncScan lead = run.head;
+		int startReserved = run.usage.reserved;
+		run.headStart = run.usage.pages;
+		try {
+			RecentState b = syncState.loadRecent().orElse(null);
+			RecentState h = syncState.loadHead().orElse(null);
+			boolean staleHead = h != null && !openHead(h);
+			if (staleHead) h = null;
+			List<String> window = h != null ? h.headIds() : backlogWindow(b);
+			int size;
+			if (h == null && freshBacklog(b)) {
+				// First read, or a reset backlog sweep: it starts at the head anyway, so it is the head check.
+				lead = run.recent;
+				size = b == null ? run.limits.recentPageSize() : b.maxResults();
+			} else if (h == null && !XLikeRecentSweep.valid(b) && !XLikeRecentSweep.trusted(window)) {
+				// Nothing trustworthy to join new Likes to: the backlog sweep needs its explicit reset first.
+				run.recent.reason = "INVALID_TOKEN"; run.recent.partial = true; run.recent.hasMore = true;
+				return;
+			} else {
+				size = h != null ? h.maxResults() : run.limits.recentPageSize();
+			}
+			String blocked = run.usage.stopBefore(size);
+			if (blocked != null) {
+				lead.reason = blocked; lead.hasMore = true;
+				if (run.tooLarge(size)) run.needed = size;
+				return;
+			}
+			String userId = reader.userId();
+			if (userId == null) { refused(run, lead); return; }
+			if (staleHead) syncState.clearHead();
+			if (lead == run.recent) {
+				if (b == null) {
+					b = backlog.fresh(null, size, false);
+					syncState.restartRecent(b);
+				}
+				run.recent = pages.scan(userId, b.maxResults(), b.nextToken(), run.limits.recentMaxPages(), false,
+						run.usage, true, b, backlog);
+				return;
+			}
+			headCheck(run, userId, b, h, window, size);
+		} catch (XApiException failure) {
+			lead.reason = "API_FAILURE"; lead.partial = true; lead.scanKnown = false;
+			lead.upstreamStatus = failure.upstreamStatus();
+		} catch (RuntimeException failure) {
+			log.warn("X Likes head check could not be read or saved.", failure);
+			lead.reason = "STATE_FAILURE"; lead.partial = true; lead.hasMore = true;
+		} finally {
+			if (lead == run.head) {
+				run.head.requested = run.usage.pages - run.headStart;
+				run.head.reserved = run.usage.reserved - startReserved;
+			}
+		}
+	}
+
+	/**
+	 * Reads X's first page and decides: nothing new; new Likes that join within this page; or more than a page, which
+	 * starts (or, above an open head sweep that cannot be reached, restarts) the head sweep anchored at B's window.
+	 */
+	private void headCheck(Run run, String userId, RecentState b, RecentState h, List<String> window, int size) {
+		XLikeSyncScan result = run.head;
+		XLikePage probe = pages.fetch(userId, size, run.usage, result);
+		if (probe == null) return;
+		List<String> ids = XLikeRecentSweep.postIds(probe);
+		long above = Math.addExact(items.highestLikesOrder(), run.limits.maxScanned());
+		if (probe.upstreamErrorCount() > 0) {
+			// Keep what X did send, ranked above everything, but move no checkpoint: the page is read again.
+			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
+			result.reason = "API_PARTIAL"; result.partial = true; result.hasMore = true;
+			return;
+		}
+		if (sameHead(ids, window, probe.hasMore())) {
+			result.count(persistence.saveOrderedPage(probe, above, false, Set.of()), run.usage);
+			if (h != null) { continueHead(run, userId, h, false); return; }
+			if ("VERIFY".equals(b.status()) || "CAUGHT_UP".equals(b.status())) backlog.finish(b, ids);
+			result.reason = "CAUGHT_UP"; result.hasMore = false;
+			return;
+		}
+		if (h != null && head.joinsWithin(ids, h.headIds(), Long.MAX_VALUE)) {
+			// Fewer new Likes than a page above an unfinished head sweep: they go on top, the sweep goes on below.
+			var moved = new RecentState(h.nextToken(), h.maxResults(), h.status(), h.anchorIds(), ids, h.matched(),
+					h.orderNext(), h.orderFloor(), h.coverageToEnd());
+			result.count(persistence.saveAboveHead(probe, above, moved), run.usage);
+			continueHead(run, userId, moved, true);
+			return;
+		}
+		// A new head sweep from this page. Above an open one this is the collapse: the old cursor is dropped and the
+		// part it had read is read again, so there are never more than two sweeps. Its cursor digests go first: X may
+		// hand out the same cursor for the same position, which must not look like a loop to the new sweep.
+		if (h != null) syncState.clearHead();
+		RecentState start = head.fresh(backlogWindow(b), size, false);
+		RecentState next = head.step(start, probe);
+		result.count(persistence.saveHeadPage(probe, start, head.afterHead(next, true), Set.of()), run.usage);
+		if ("ACTIVE".equals(next.status())) continueHead(run, userId, next, true);
+		else head.complete(result, next);
+	}
+
+	/**
+	 * The head sweep goes on from its cursor, within the head allowance this press has left (the head check counts).
+	 * After an unchanged head check ({@code progressed} false) it may always try one page, page allowance permitting:
+	 * otherwise a one-page allowance would pay for the head check on every press and never move the sweep. When the
+	 * read limit cannot fit the head check and one sweep page at all, the report says what it would take.
+	 */
+	private void continueHead(Run run, String userId, RecentState h, boolean progressed) {
+		int left = run.limits.recentMaxPages() - (run.usage.pages - run.headStart);
+		if (left <= 0 && !progressed) left = 1;
+		String stop = run.usage.stopBefore(h.maxResults());
+		if (left <= 0 || stop != null) {
+			run.head.reason = stop == null ? "RECENT_WINDOW" : stop;
+			run.head.hasMore = true;
+			int both = run.usage.reserved + h.maxResults();
+			if (!progressed && stop != null && run.tooLarge(both)) run.needed = both;
+			return;
+		}
+		run.head.add(pages.scan(userId, h.maxResults(), h.nextToken(), left, false, run.usage, true, h, head));
+	}
+
+	/**
+	 * Unchanged when the first k Posts (k = the shorter of the two, at least two different) are the saved window's.
+	 * An account with fewer than two Likes can only be compared whole, at the natural end.
+	 */
+	static boolean sameHead(List<String> ids, List<String> window, boolean hasMore) {
+		if (window == null) return false;
+		int k = Math.min(ids.size(), window.size());
+		if (k >= 2 && XLikeRecentSweep.trusted(window.subList(0, k))) return ids.subList(0, k).equals(window.subList(0, k));
+		return !hasMore && ids.equals(window);
+	}
+
+	/* ---------------- CONTINUE_BACKFILL ---------------- */
+
+	private void backfill(Run run, Reader reader) {
+		try {
+			RecentState b = syncState.loadRecent().orElse(null);
+			RecentState h = syncState.loadHead().orElse(null);
+			var saved = syncState.load();
+			run.head.reason = openHead(h) ? "HEAD_PENDING" : "SKIPPED_BY_MODE";
+			boolean pending = backlogPending(b);
+			boolean historyPending = saved.filter(XLikeSyncService::canContinueHistory).isPresent();
+			if (b != null && !XLikeRecentSweep.valid(b)) {
+				run.recent.reason = "INVALID_TOKEN"; run.recent.partial = true; run.recent.hasMore = true;
+				run.history.reason = "SKIPPED_AFTER_FAILURE";
+				return;
+			}
+			if (!pending) run.recent.reason = freshBacklog(b) ? "NOT_STARTED" : "BACKLOG_DONE";
+			if (!pending && !historyPending) {
+				historyWithoutReading(run, saved);
+				return;
+			}
+			int first = pending ? b.maxResults() : saved.get().maxResults();
+			XLikeSyncScan lead = pending ? run.recent : run.history;
+			String blocked = run.usage.stopBefore(first);
+			if (blocked != null) {
+				lead.reason = blocked; lead.hasMore = true;
+				if (pending) run.history.reason = historyPending ? "WAIT_BACKLOG" : historyReason(saved);
+				if (run.tooLarge(first)) run.needed = first;
+				return;
+			}
+			String userId;
+			try {
+				userId = reader.userId();
+			} catch (XApiException failure) {
+				lead.reason = "API_FAILURE"; lead.partial = true; lead.scanKnown = false;
+				lead.upstreamStatus = failure.upstreamStatus();
+				if (pending) run.history.reason = "SKIPPED_AFTER_FAILURE";
+				return;
+			}
+			if (userId == null) { refused(run, lead); return; }
+			if (pending) {
+				run.recent = pages.scan(userId, b.maxResults(), b.nextToken(), run.limits.maxPages(), false,
+						run.usage, true, b, backlog);
+				var after = syncState.loadRecent().orElse(null);
+				if (run.recent.partial) { run.history.reason = "SKIPPED_AFTER_FAILURE"; return; }
+				if (backlogPending(after)) {
+					// History only gets what is left once the backlog sweep has finished.
+					run.history.reason = historyPending ? "WAIT_BACKLOG" : historyReason(syncState.load());
+					if (run.recent.stoppedByBudget() && run.recent.saved == 0 && run.tooLarge(b.maxResults())) {
+						run.needed = b.maxResults();
+					}
+					return;
+				}
+			}
+			historyPhase(run, userId);
+		} catch (RuntimeException failure) {
+			log.warn("X Likes sync state could not be read or saved.", failure);
+			run.history.reason = "STATE_FAILURE"; run.history.partial = true;
+		}
+	}
+
+	private void historyPhase(Run run, String userId) {
+		var state = syncState.load();
+		if (state.isEmpty() || !"ACTIVE".equals(state.get().status())) {
+			historyWithoutReading(run, state);
+			return;
+		}
+		if (!XLikeSyncService.validHistory(state.get())) {
+			syncState.markInvalid(state.get().maxResults());
+			run.history.reason = "INVALID_TOKEN"; run.history.partial = true; run.history.hasMore = true;
+			return;
+		}
+		int size = state.get().maxResults();
+		run.history = pages.scan(userId, size, state.get().nextToken(), run.limits.maxPages(), true, run.usage, true);
+		if (run.history.stoppedByBudget() && run.history.saved == 0 && run.tooLarge(size)) run.needed = size;
+	}
+
+	/** History needs no request: not started, complete, or waiting for its explicit reset. */
+	private static void historyWithoutReading(Run run, java.util.Optional<XLikeSyncStateRepository.State> state) {
+		run.history.reason = historyReason(state);
+		if ("INVALID_TOKEN".equals(run.history.reason)) {
+			run.history.partial = true; run.history.hasMore = true;
+		}
+	}
+
+	private static String historyReason(java.util.Optional<XLikeSyncStateRepository.State> state) {
+		if (state.isEmpty()) return "WAIT_RECENT_BOOTSTRAP";
+		if ("COMPLETE".equals(state.get().status())) return "HISTORY_COMPLETE";
+		return XLikeSyncService.validHistory(state.get()) ? "WAIT_BACKLOG" : "INVALID_TOKEN";
+	}
+
+	/** The signed-in account is not the one this progress belongs to: nothing was read and nothing moved. */
+	private static void refused(Run run, XLikeSyncScan lead) {
+		run.recent.reason = "ACCOUNT_MISMATCH"; run.recent.partial = true;
+		if (lead != run.recent) lead.reason = "SKIPPED_AFTER_FAILURE";
+		run.history.reason = "SKIPPED_AFTER_FAILURE";
+	}
+}

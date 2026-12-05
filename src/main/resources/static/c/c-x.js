@@ -313,7 +313,7 @@
         $('x-archive').classList.toggle('bb-primary', !skipped && rest === 0);
         $('x-restore').hidden = !skipped;
         $('x-dismiss').hidden = !skipped;
-        ['x-archive', 'x-archive-rest', 'x-restore', 'x-dismiss', 'x-side-dismiss', 'x-skip', 'x-clear', 'x-sync', 'x-view-pending', 'x-view-skipped']
+        ['x-archive', 'x-archive-rest', 'x-restore', 'x-dismiss', 'x-side-dismiss', 'x-skip', 'x-clear', 'x-sync', 'x-backfill', 'x-view-pending', 'x-view-skipped']
             .forEach((id) => { $(id).disabled = state.busy; });
         $('x-recovery-actions').querySelectorAll('button').forEach((button) => { button.disabled = state.busy; });
         const all = state.items.length > 0 && state.items.every((item) => state.selected.has(item.id));
@@ -393,6 +393,7 @@
             state.selected.forEach((id) => { if (!present.has(id)) state.selected.delete(id); });
             renderList();
             renderRecovery();
+            renderBackfill();
             syncPreview();
             if (window.AppShell) window.AppShell.refreshInbox();
             return true;
@@ -422,12 +423,18 @@
     }
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { thumbPlaced = false; placeViewThumb(); });
 
+    // 只有还有更早的收藏没拉完时才给第二个按钮：主按钮从不替它花额度
+    function renderBackfill() {
+        $('x-backfill').hidden = isSkippedView() || !state.connected || !state.progress?.hasBackfillPending;
+    }
+
     function renderView() {
         const skipped = isSkippedView();
         $('x-view-pending').setAttribute('aria-pressed', String(!skipped));
         $('x-view-skipped').setAttribute('aria-pressed', String(skipped));
         placeViewThumb();
         $('x-sync').hidden = skipped || !state.connected;
+        renderBackfill();
         $('x-sync-cost').hidden = skipped || !state.connected;
         $('x-sync-cost-text').textContent = M.syncReadLimit(state.scanBudget);
         $('x-sync-billing').textContent = M.syncBillingNotice;
@@ -511,7 +518,7 @@
         if (costNoticeSeen() && !previousSyncFoundNothing) return true;
         const explanation = previousSyncFoundNothing
             ? '上一次同步没有发现新的收藏，继续同步仍会产生 X API 费用。'
-            : '费用从你的 X 开发者额度中扣除。只有点“同步”时才会读取。';
+            : '费用从你的 X 开发者额度中扣除。只有点同步按钮时才会读取。';
         const ok = await confirmSheet('同步会产生 X API 费用',
             `${explanation}${M.syncReadLimit(state.scanBudget)}。${M.syncBillingNotice}`, '继续同步');
         if (ok) { try { localStorage.setItem(COST_NOTICE_KEY, '1'); } catch (e) { /* 下次再提示一次 */ } }
@@ -540,31 +547,41 @@
         });
     }
 
-    async function sync() {
+    /*
+     * 两个按钮共用一次同步流程（R5.1）：LATEST_FIRST 只读最新一页并衔接新收藏，CONTINUE_BACKFILL 只往更早的方向读。
+     * 同一时间只允许一次同步；另一处已经在同步时服务端在读 X 之前拒绝（409 SYNC_IN_PROGRESS）。
+     */
+    async function sync(mode = 'LATEST_FIRST') {
         if (state.busy || isSkippedView() || !$('x-confirm').hidden) return;
         if (!(await confirmCost()) || state.busy || isSkippedView()) return;
         state.busy = true;
-        const button = $('x-sync');
+        const button = mode === 'CONTINUE_BACKFILL' ? $('x-backfill') : $('x-sync');
+        const label = button.textContent;
         button.disabled = true;
-        button.textContent = '同步中…';
+        button.textContent = mode === 'CONTINUE_BACKFILL' ? '拉取中…' : '同步中…';
         syncSelection();
         try {
             // 带上页面写着的上限：别处改过设置时，服务端在读 X 之前拒绝，按新额度重新决定
-            const response = await fetch(`/api/x-import/sync?readLimit=${encodeURIComponent(state.scanBudget)}`,
+            const response = await fetch(`/api/x-import/sync?readLimit=${encodeURIComponent(state.scanBudget)}&mode=${mode}`,
                 { method: 'POST', headers: { Accept: 'application/json' } });
             const body = await response.json().catch(() => ({}));
             if (response.status === 409 && body.code === 'READ_LIMIT_CHANGED') {
                 state.scanBudget = body.readLimit;
                 renderView();
                 showResult('读取上限已经改了，这次没有同步',
-                    `现在${M.syncReadLimit(body.readLimit)}。没有读取 X，也没有产生费用；确认后再点“同步”。`,
+                    `现在${M.syncReadLimit(body.readLimit)}。没有读取 X，也没有产生费用；确认后再点一次。`,
                     { problem: true, settings: true, settingsHash: 'x-read-limit' });
+                return;
+            }
+            if (response.status === 409 && body.code === 'SYNC_IN_PROGRESS') {
+                showResult('另一次同步还在进行', '这次没有读取 X，也没有产生费用。等它完成后再试。', { problem: true });
                 return;
             }
             if (!response.ok) throw new Error(body.message || `HTTP ${response.status}`);
             const summary = M.syncSummary(body, state.scanBudgets);
-            if (!body.partial && (body.recent.pagesRequested > 0 || body.history.pagesRequested > 0)) {
-                previousSyncFoundNothing = body.recent.newCount + body.history.newCount === 0;
+            const phases = [body.head, body.recent, body.history].filter(Boolean);
+            if (!body.partial && phases.some((phase) => phase.pagesRequested > 0)) {
+                previousSyncFoundNothing = phases.reduce((total, phase) => total + phase.newCount, 0) === 0;
             }
             showResult(summary.problem || summary.headline, summary.problem ? summary.headline + '。' + summary.detail : summary.detail, {
                 problem: !!summary.problem,
@@ -578,7 +595,7 @@
         } finally {
             state.busy = false;
             button.disabled = false;
-            button.textContent = '同步';
+            button.textContent = label;
             syncSelection();
         }
     }
@@ -960,7 +977,8 @@
         (document.activeElement === $('x-confirm-ok') ? $('x-confirm-cancel') : $('x-confirm-ok')).focus();
     });
 
-    $('x-sync').addEventListener('click', sync);
+    $('x-sync').addEventListener('click', () => sync('LATEST_FIRST'));
+    $('x-backfill').addEventListener('click', () => sync('CONTINUE_BACKFILL'));
     $('x-archive').addEventListener('click', () => archive([...state.selected]));
     $('x-skip').addEventListener('click', () => skip([...state.selected]));
     $('x-archive-rest').addEventListener('click', archiveRest);

@@ -286,6 +286,28 @@ test("partial Sync refreshes saved posts and an invalid history reset never call
     assert.equal(calls.filter(call => call.url === "/api/x-import/sync").length, 1);
 });
 
+test("the backfill button appears only while older Likes are left and asks for CONTINUE_BACKFILL", async () => {
+    const pending = { recentStatus: "ACTIVE", historyStatus: "MORE", unscannedIntervals: true, hasBackfillPending: true };
+    const { elements, calls } = await page([
+        { url: "/api/x-import/inbox?page=0&size=24", body: { ...inboxPage([]), syncProgress: { ...pending, hasBackfillPending: false } } },
+        { url: "/api/x-import/sync", body: { mode: "LATEST_FIRST", head: syncPhase({ newCount: 3 }),
+            recent: syncPhase({ pagesRequested: 0, newCount: 0, stopReason: "SKIPPED_BY_MODE" }),
+            history: syncPhase({ pagesRequested: 0, newCount: 0, stopReason: "SKIPPED_BY_MODE" }), ...pending, partial: false } },
+        { url: "/api/x-import/inbox?page=0&size=24", body: { ...inboxPage([]), syncProgress: pending } },
+        { url: "/api/x-import/sync?mode=CONTINUE_BACKFILL", body: { mode: "CONTINUE_BACKFILL",
+            recent: syncPhase({ newCount: 4 }), history: syncPhase({ pagesRequested: 0, newCount: 0, stopReason: "WAIT_BACKLOG" }),
+            ...pending, partial: false } },
+        { url: "/api/x-import/inbox?page=0&size=24", body: { ...inboxPage([]), syncProgress: pending } }
+    ]);
+    assert.equal(elements.get("backfill-button").hidden, true);
+    await elements.get("sync-button").dispatch("click");
+    assert.match(elements.get("sync-result").textContent, /最新新发现 3，历史新发现 0/);
+    assert.equal(elements.get("backfill-button").hidden, false);
+    await elements.get("backfill-button").dispatch("click");
+    assert.match(elements.get("sync-result").textContent, /最新新发现 0，更早新发现 4/);
+    assert.equal(calls.filter(call => call.options?.method === "POST").length, 2);
+});
+
 test("failed Sync response refreshes local Inbox without retrying the paid operation", async () => {
     const { elements, calls } = await page([
         { url: "/api/x-import/inbox?page=0&size=24", body: inboxPage([]) },

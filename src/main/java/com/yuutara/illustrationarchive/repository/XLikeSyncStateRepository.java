@@ -81,10 +81,18 @@ public class XLikeSyncStateRepository {
 		jdbcTemplate.update("DELETE FROM x_like_sync_seen_token WHERE sync_id = 1");
 	}
 
-	public Optional<RecentState> loadRecent() {
+	/** Sweep rows: id=2 is the Recent backlog sweep, id=3 the head sweep above it. Both share one layout. */
+	private static final int BACKLOG = 2, HEAD = 3;
+
+	public Optional<RecentState> loadRecent() { return loadSweep(BACKLOG); }
+
+	/** The head sweep, which only exists while new Likes are being joined to the backlog sweep's head window. */
+	public Optional<RecentState> loadHead() { return loadSweep(HEAD); }
+
+	private Optional<RecentState> loadSweep(int id) {
 		return jdbcTemplate.query("""
 				SELECT next_token,max_results,status,anchor_ids,head_ids,matched_count,
-				       order_next,order_floor,coverage_to_end FROM x_like_sync_state WHERE id=2
+				       order_next,order_floor,coverage_to_end FROM x_like_sync_state WHERE id=?
 				""", (rs, row) -> {
 			try {
 				return new RecentState(rs.getString("next_token"), rs.getInt("max_results"), rs.getString("status"),
@@ -93,29 +101,38 @@ public class XLikeSyncStateRepository {
 			} catch (RuntimeException invalid) {
 				return new RecentState(null, rs.getInt("max_results"), "INVALID", null, null, 0, 0, 0, false);
 			}
-		}).stream().findFirst();
+		}, id).stream().findFirst();
 	}
 
-	public boolean recentHasSeen(String token) {
-		return !jdbcTemplate.query("SELECT token_sha256 FROM x_like_sync_seen_token WHERE sync_id=2 AND token_sha256=?",
-				(rs, row) -> rs.getBytes("token_sha256"), hash(token)).isEmpty();
+	public boolean recentHasSeen(String token) { return sweepHasSeen(BACKLOG, token); }
+
+	public boolean headHasSeen(String token) { return sweepHasSeen(HEAD, token); }
+
+	private boolean sweepHasSeen(int id, String token) {
+		return !jdbcTemplate.query("SELECT token_sha256 FROM x_like_sync_seen_token WHERE sync_id=? AND token_sha256=?",
+				(rs, row) -> rs.getBytes("token_sha256"), id, hash(token)).isEmpty();
 	}
 
 	/** Called inside the page transaction so data and its checkpoint commit together. */
 	@Transactional
-	public void saveRecent(RecentState state) {
+	public void saveRecent(RecentState state) { saveSweep(BACKLOG, state); }
+
+	@Transactional
+	public void saveHead(RecentState state) { saveSweep(HEAD, state); }
+
+	private void saveSweep(int id, RecentState state) {
 		jdbcTemplate.update("""
 				INSERT INTO x_like_sync_state (id,next_token,max_results,status,updated_at,anchor_ids,head_ids,
 				    matched_count,order_next,order_floor,coverage_to_end)
-				VALUES (2,?,?,?,?,?,?,?,?,?,?)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?)
 				ON DUPLICATE KEY UPDATE next_token=VALUES(next_token),max_results=VALUES(max_results),
 				    status=VALUES(status),updated_at=VALUES(updated_at),anchor_ids=VALUES(anchor_ids),head_ids=VALUES(head_ids),
 				    matched_count=VALUES(matched_count),order_next=VALUES(order_next),order_floor=VALUES(order_floor),
 				    coverage_to_end=VALUES(coverage_to_end)
-				""", state.nextToken(), state.maxResults(), state.status(), utcNow(), json(state.anchorIds()), json(state.headIds()),
-				state.matched(), state.orderNext(), state.orderFloor(), state.coverageToEnd());
+				""", id, state.nextToken(), state.maxResults(), state.status(), utcNow(), json(state.anchorIds()),
+				json(state.headIds()), state.matched(), state.orderNext(), state.orderFloor(), state.coverageToEnd());
 		if (state.nextToken() != null && "ACTIVE".equals(state.status())) {
-			jdbcTemplate.update("INSERT IGNORE INTO x_like_sync_seen_token (sync_id,token_sha256) VALUES (2,?)", hash(state.nextToken()));
+			jdbcTemplate.update("INSERT IGNORE INTO x_like_sync_seen_token (sync_id,token_sha256) VALUES (?,?)", id, hash(state.nextToken()));
 		}
 	}
 
@@ -123,6 +140,13 @@ public class XLikeSyncStateRepository {
 	public void restartRecent(RecentState state) {
 		jdbcTemplate.update("DELETE FROM x_like_sync_seen_token WHERE sync_id=2");
 		saveRecent(state);
+	}
+
+	/** Drops the head sweep and its cursor digests. Saved Posts and their ranks stay. */
+	@Transactional
+	public void clearHead() {
+		jdbcTemplate.update("DELETE FROM x_like_sync_state WHERE id=3");
+		jdbcTemplate.update("DELETE FROM x_like_sync_seen_token WHERE sync_id=3");
 	}
 
 	public Optional<Account> loadAccount() {

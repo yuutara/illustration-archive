@@ -43,9 +43,9 @@
 | --- | --- | --- |
 | id=1 | History | 不变 |
 | id=2 | 积压段 B | 原 Recent，字段与含义不变 |
-| id=3 | 头部段 H | 与 B 同结构，游标摘要用 `sync_id=3`；只在 B 为 `ACTIVE` / `INVALID` 时存在 |
+| id=3 | 头部段 H | 与 B 同结构，游标摘要用 `sync_id=3`；只在新赞多于一次能读完时存在，接上 B 后删除 |
 
-`id`、`sync_id` 都是 TINYINT，没有取值约束，`hasProgress`、`restartFor` 自然覆盖新行；`resetInvalidRecent` / `resetInvalidContinuation` 改为一并清除 id=3。B 为 `VERIFY` / `CAUGHT_UP` 时沿用现有探测逻辑，不建 H。
+`id`、`sync_id` 都是 TINYINT，没有取值约束，`hasProgress`、`restartFor` 自然覆盖新行；`resetInvalidRecent` / `resetInvalidContinuation` 改为一并清除 id=3。B 为 `VERIFY` / `CAUGHT_UP` 时，新赞多于一页同样进 H；B 只保存旧积压（首次建立边界或重置之后）。2026-12-05 实施时由用户决定，取代原来的「不建 H」。
 
 **双模式按钮与每次点击**：
 
@@ -82,7 +82,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 
 - `POST /api/x-import/sync` 接受可选参数 `mode`（`LATEST_FIRST` / `CONTINUE_BACKFILL`）。
 - `XLikeSyncReport` 增加 `mode` 与 `head` 阶段，`Progress` 增加 `headStatus`、`hasBackfillPending`。都是附加字段，旧页面忽略。
-- 结果区第一行固定写新点赞（「+12，已补齐」或「还差约 N 条」），有未完积压或更早收藏时明确提示并展示「继续拉取更早收藏」按钮。
+- 结果区第一行固定写新点赞（「新收藏 +12，已补齐」或「新收藏 +N，还没补齐」；Likes 接口不给总数，「还差约 N 条」无法估计），有未完积压或更早收藏时明确提示并展示「继续拉取更早收藏」按钮。
 - `sync()` 的 `synchronized` 排队改为 `tryLock`：进行中的第二个请求返回 409，不再排队后付费重跑。
 
 **实施顺序**：先把 Recent 段的推进、衔接、完成抽成小类并统一修复 `usage.limits.recentPageSize()`，不改行为，现有测试全过；再加 H 与双模式。实施后改写 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md) 的 Recent 一节与状态表。
@@ -92,7 +92,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 - A：断言期望的完整 Post ID 集合。覆盖：
   - B 为 `ACTIVE` 时点 `LATEST_FIRST` 新增 10 条，第一次点击就进收件箱且排最前，并**即停不消耗剩余预算扫 B/History**。
   - 存在积压 B 与 History 时点 `CONTINUE_BACKFILL`，**跳过第 1 页探测**并专扫旧赞。
-  - 新增 80 条、预算 50，两次 `LATEST_FIRST` 点击后合并。
+  - 新增 80 条、预算 50，多次 `LATEST_FIRST` 点击后合并。实测第 3 次合并，原写「两次」没算每次的探测页；窗口为旧数据（排名 0）时第 4 次。
   - 连续三次超预算触发折叠。
   - W 内 1–2 条被取消点赞走容错衔接。
   - 探测 429 / 500、H 游标 400、页面保存失败回滚（真实 Spring 事务）、重启续传、账号不符、`sync()` 并发返回 409。
@@ -101,6 +101,15 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 - B：用户看同步按钮区分与结果区文案。
 - C：Codex 审状态机、双模式预算隔离、衔接放宽与事务边界。
 - D：既定隔离副本上的真实同步，按原授权另行安排。
+
+**实施记录（2026-12-05，Claude Code，待 B / C）**：已按本节实施，零 DDL，Flyway 未改。设计、状态表与验证见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md#两段与双模式按钮r51)。与上文不同之处如下：
+
+- H 在 B 为 `VERIFY` / `CAUGHT_UP` 时同样使用（用户决定，见状态表）。
+- 容错衔接的排名范围：大于 0，不高于本段开始时的最高排名，且不高于锚点窗口在库里的最高排名。原写「属于 B 的排名段」，改动是为了不被折叠或丢弃的 H 段误导。
+- 头部未变时，即使 `recentMaxPages` 只剩探测那一页，也允许再读一页 H，否则 H 永远推进不了。读取上限 25 时探测就用完额度，报告 `readLimitNeeded=50`。
+- `CONTINUE_BACKFILL` 遇 B `INVALID` 不请求 X，History 也不读，等用户重置；H 未闭合时不动 H，报告 `HEAD_PENDING`。
+- 只有 `sync()` 改为 `tryLock` 返回 409；单独的 `/sync/recent`、`/sync/continuation` 仍阻塞等待。
+- 取消 History 预留页：两个按钮各自独占本次预算。
 
 **否决**
 

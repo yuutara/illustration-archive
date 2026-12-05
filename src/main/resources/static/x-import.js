@@ -14,6 +14,7 @@
     const stateMessage = document.getElementById("inbox-state-message");
     const retryButton = document.getElementById("inbox-retry-button");
     const syncButton = document.getElementById("sync-button");
+    const backfillButton = document.getElementById("backfill-button");
     const resetHistoryButton = document.getElementById("reset-history-button");
     const resetRecentButton = document.getElementById("reset-recent-button");
     const adoptAccountButton = document.getElementById("adopt-account-button");
@@ -97,6 +98,7 @@
         const locked = busy || loading || refreshRequired;
         selectedCount.textContent = `本页已选 ${selectionCount} 项`;
         syncButton.disabled = locked;
+        backfillButton.disabled = locked;
         resetHistoryButton.disabled = locked;
         resetRecentButton.disabled = locked;
         adoptAccountButton.disabled = locked;
@@ -438,16 +440,22 @@
         }
     }
 
-    async function syncLatest() {
+    // Sync Likes 只读最新一页并衔接新收藏；更早的部分由“继续拉取更早收藏”在预算内续读
+    async function syncLatest(mode = "LATEST_FIRST") {
         if (busy || loading || refreshRequired) return;
+        const backfill = mode === "CONTINUE_BACKFILL";
         busy = true;
         updateActions();
         setMessage("", false);
-        setSyncResult("正在发现最新 Likes，并在预算内补齐历史…", false);
+        setSyncResult(backfill ? "正在继续拉取更早的 Likes…" : "正在读取最新 Likes…", false);
         try {
-            const response = await fetch("/api/x-import/sync", { method: "POST", headers: { Accept: "application/json" } });
+            const response = await fetch(backfill ? "/api/x-import/sync?mode=CONTINUE_BACKFILL" : "/api/x-import/sync",
+                { method: "POST", headers: { Accept: "application/json" } });
             const result = await response.json();
+            if (response.status === 409 && result.code === "SYNC_IN_PROGRESS") throw new Error("另一次同步还在进行，这次没有读取 X");
             if (!response.ok) throw new Error(result.message || `HTTP ${response.status}`);
+            const head = result.head || { newCount: 0, existingCount: 0, processedCount: 0, unsupportedCount: 0,
+                scannedCount: 0, scanCountKnown: true, pagesRequested: 0, pagesSaved: 0 };
             const recent = result.recent, history = result.history;
             const reasons = {
                 NATURAL_END: "自然结束", HISTORY_COMPLETE: "历史此前已扫描完",
@@ -459,19 +467,27 @@
                 INVALID_TOKEN: "分页游标失效或重复", API_FAILURE: "API 请求或解析失败",
                 API_PARTIAL: "API 返回部分数据，保留进度等待重试", SAVE_FAILURE: "本页保存失败",
                 STATE_FAILURE: "同步进度保存失败", SKIPPED_AFTER_FAILURE: "前阶段失败，未继续",
-                NOT_STARTED: "未开始"
+                NOT_STARTED: "未开始", SKIPPED_BY_MODE: "本次未读取", HEAD_PENDING: "最新收藏还没补齐",
+                HEAD_REBUILD: "最新收藏的续读位置失效，下次从最新处重新衔接", BACKLOG_DONE: "近期已拉取完",
+                WAIT_BACKLOG: "等近期拉取完再继续"
             };
-            const scanned = recent.scannedCount + history.scannedCount;
-            const known = recent.scanCountKnown && history.scanCountKnown;
+            const scanned = head.scannedCount + recent.scannedCount + history.scannedCount;
+            const known = head.scanCountKnown !== false && recent.scanCountKnown && history.scanCountKnown;
             const historyState = { MORE: "历史仍有剩余，下次继续", COMPLETE: "保存的历史进度已到末尾",
                 INVALID: "历史进度失效，需手动重置", UNKNOWN: "历史剩余尚未确认" };
             renderSyncProgress({ recentStatus: result.recentStatus || "UNKNOWN", historyStatus: result.historyStatus,
-                unscannedIntervals: result.recentStatus !== "CAUGHT_UP" || result.historyStatus !== "COMPLETE" });
-            setSyncResult(`${result.partial ? "同步部分完成" : "本次同步结束"}：最新新发现 ${recent.newCount}，历史新发现 ${history.newCount}；`
-                + `已有 ${recent.existingCount + history.existingCount}（其中已归档/跳过 ${recent.processedCount + history.processedCount}），`
-                + `Unsupported ${recent.unsupportedCount + history.unsupportedCount}；扫描${known ? "" : "至少"} ${scanned} 条，`
-                + `Likes 请求 ${recent.pagesRequested + history.pagesRequested} 页，保存 ${recent.pagesSaved + history.pagesSaved} 页。`
-                + `最新：${reasons[recent.stopReason] || recent.stopReason}；历史：${reasons[history.stopReason] || history.stopReason}。`
+                unscannedIntervals: result.recentStatus !== "CAUGHT_UP" || result.historyStatus !== "COMPLETE"
+                    || result.headStatus === "ACTIVE",
+                headStatus: result.headStatus, hasBackfillPending: result.hasBackfillPending });
+            const latestNew = backfill ? 0 : head.newCount + recent.newCount;
+            const olderNew = backfill ? recent.newCount + history.newCount : history.newCount;
+            const phaseReason = (phase) => reasons[phase.stopReason] || phase.stopReason;
+            setSyncResult(`${result.partial ? "同步部分完成" : "本次同步结束"}：最新新发现 ${latestNew}，`
+                + `${backfill ? "更早" : "历史"}新发现 ${olderNew}；`
+                + `已有 ${head.existingCount + recent.existingCount + history.existingCount}（其中已归档/跳过 ${head.processedCount + recent.processedCount + history.processedCount}），`
+                + `Unsupported ${head.unsupportedCount + recent.unsupportedCount + history.unsupportedCount}；扫描${known ? "" : "至少"} ${scanned} 条，`
+                + `Likes 请求 ${head.pagesRequested + recent.pagesRequested + history.pagesRequested} 页，保存 ${head.pagesSaved + recent.pagesSaved + history.pagesSaved} 页。`
+                + `${result.head ? `头部：${phaseReason(head)}；` : ""}最新：${phaseReason(recent)}；历史：${phaseReason(history)}。`
                 + `${historyState[result.historyStatus] || "历史剩余尚未确认"}。`, result.partial);
             setToast(result.partial ? "同步部分完成，请查看上方结果。" : "本次同步结束，详情见上方结果。");
             await loadInbox({ targetPage: 0, preservePosition: false });
@@ -487,6 +503,7 @@
 
     function renderSyncProgress(progress) {
         savedSyncProgress = progress;
+        backfillButton.hidden = !xSyncEnabled || !progress.hasBackfillPending;
         const refused = { CHANGED: `当前登录的 ${progress.currentAccount} 不是这份进度的账号，未读取 Likes；登录错了可以重新连接原账号，确实要换账号才需要清除旧进度。`,
             UNATTRIBUTED: `这份进度没有记录账号，未读取 Likes。请确认 ${progress.currentAccount} 是否为以前同步用的账号。` }[progress.accountStatus];
         resetHistoryButton.hidden = !xSyncEnabled || Boolean(refused) || progress.historyStatus !== "INVALID";
@@ -640,7 +657,8 @@
     }
 
     syncButton.hidden = !xSyncEnabled;
-    syncButton.addEventListener("click", syncLatest);
+    syncButton.addEventListener("click", () => syncLatest());
+    backfillButton.addEventListener("click", () => syncLatest("CONTINUE_BACKFILL"));
     resetHistoryButton.addEventListener("click", resetHistory);
     resetRecentButton.addEventListener("click", resetRecent);
     adoptAccountButton.addEventListener("click", adoptAccount);

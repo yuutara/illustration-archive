@@ -353,3 +353,43 @@ test("trash-related sync summaries and duplicate-in-trash archive results surfac
     assert.match(outcome.problems.get(10), /回收站/);
     assert.equal(outcome.problems.get(11), "图库里已有这张图，可以跳过");
 });
+
+test("the newest button says how many new Likes it joined and whether they are all in", () => {
+    const M = model();
+    const latest = (head, extra = {}) => M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", head: phase(head), headStatus: "CAUGHT_UP", hasBackfillPending: false, ...extra }));
+    assert.equal(latest({ newCount: 10, scannedCount: 25, pagesRequested: 1, stopReason: "CAUGHT_UP" }).headline, "新收藏 +10，已补齐");
+    const open = latest({ newCount: 50, pagesRequested: 2, pagesSaved: 2, stopReason: "RECENT_WINDOW" }, { headStatus: "ACTIVE" });
+    assert.equal(open.headline, "新收藏 +50，还没补齐");
+    assert.match(open.detail, /再点“同步最新收藏”会接着补齐/);
+    assert.equal(latest({ existingCount: 25, pagesRequested: 1, stopReason: "CAUGHT_UP" }).headline, "没有发现新的收藏");
+    const older = latest({ newCount: 2, stopReason: "CAUGHT_UP" }, { hasBackfillPending: true, recentStatus: "ACTIVE", historyStatus: "MORE" });
+    assert.match(older.detail, /可以点“继续拉取更早收藏”/);
+    assert.doesNotMatch(older.detail, /更早的收藏本次尚未读取|近期还有待核对/, "the newest button never pretends it should have read older Likes");
+});
+
+test("head check failures and a rebuilt head sweep are explained without asking for a reset", () => {
+    const M = model();
+    const failed = M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", partial: true, head: phase({ stopReason: "API_FAILURE", upstreamStatus: 429 }) }));
+    assert.match(failed.problem, /过一会儿/);
+    const rebuilt = M.syncSummary(report(phase({ stopReason: "SKIPPED_BY_MODE" }), phase({ stopReason: "SKIPPED_BY_MODE" }),
+        { mode: "LATEST_FIRST", partial: true, head: phase({ pagesSaved: 1, newCount: 25, stopReason: "HEAD_REBUILD" }) }));
+    assert.match(rebuilt.problem, /重新衔接/);
+    assert.match(rebuilt.problem, /不需要重置/);
+});
+
+test("the backfill button reports older Likes and says when there is nothing left", () => {
+    const M = model();
+    const backfill = (recent, history, extra = {}) => M.syncSummary(report(phase(recent), phase(history),
+        { mode: "CONTINUE_BACKFILL", head: phase({ stopReason: "SKIPPED_BY_MODE" }), headStatus: "CAUGHT_UP", ...extra }));
+    const moved = backfill({ newCount: 25, pagesRequested: 1, pagesSaved: 1, stopReason: "RECENT_WINDOW" },
+        { stopReason: "WAIT_BACKLOG" }, { recentStatus: "ACTIVE", historyStatus: "MORE", hasBackfillPending: true });
+    assert.equal(moved.headline, "拉取到 25 件更早的收藏");
+    assert.match(moved.detail, /已继续拉取更早的收藏，还没拉完/);
+    assert.doesNotMatch(moved.detail, /一页更早的收藏/, "History waiting for the backlog is not a budget problem");
+    const done = backfill({ stopReason: "BACKLOG_DONE" }, { stopReason: "HISTORY_COMPLETE" }, { hasBackfillPending: false });
+    assert.equal(done.headline, "更早的收藏都已拉取");
+    const pending = backfill({ stopReason: "BACKLOG_DONE" }, { stopReason: "HISTORY_COMPLETE" }, { headStatus: "ACTIVE" });
+    assert.match(pending.detail, /新收藏还没补齐，点“同步最新收藏”继续/);
+});
