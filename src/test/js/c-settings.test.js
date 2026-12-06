@@ -45,21 +45,33 @@ const connectionOf = (state, savedLogin = "NONE", { status, ...rest } = {}) => (
 const mobileOff = () => ({ enabled: false, active: false, port: -1, addresses: [], address: null, error: null,
     devices: [], pairing: null });
 
+const modelsOf = (overrides = {}) => ({
+    model: "gemini-4-hydrogen", fallbackModel: null, defaultModel: "gemini-4-hydrogen", customAllowed: true,
+    catalog: [
+        { id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", tier: "RECOMMENDED" },
+        { id: "gemini-3.1-flash-lite", displayName: "Gemini 3.1 Flash-Lite", tier: "FALLBACK" }
+    ],
+    ...overrides
+});
+
 async function setup({ host = true, saved = "TRAY", accept = true, connection = connectionOf("DISCONNECTED"), keySaved = false,
-    verifiedAt = null, search = "", answer, mobile = mobileOff() } = {}) {
+    verifiedAt = null, search = "", answer, mobile = mobileOff(), models = modelsOf() } = {}) {
     const nodes = new Map();
     const element = (id) => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
     element("window").hidden = true;
     const choices = ["ASK", "TRAY", "EXIT"].map((value) => Object.assign(new Node(), { value }));
     const sent = [];
     const copied = [];
-    const app = { nodes, choices, sent, copied, element, connection, mobile, timers: [], location: { search, href: "" }, reads: [] };
+    const app = { nodes, choices, sent, copied, element, connection, mobile, models, timers: [], location: { search, href: "" }, reads: [] };
     const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
     const fetch = async (url, options = {}) => {
         app.reads.push(url);
         if (url === "/api/x-auth/status") return reply(200, app.connection);
         if (url === "/api/desktop/settings") return reply(200, { dataDirectory: "D:\\data", version: "1", geminiKeySaved: keySaved, geminiVerifiedAt: verifiedAt, closeAction: saved });
         if (url === "/api/desktop/mobile") return reply(200, app.mobile);
+        if (url === "/api/desktop/settings/ai-models" && (options.method || "GET") === "GET") {
+            return app.models ? reply(200, app.models) : reply(500, { message: "unavailable" });
+        }
         sent.push([url, options]);
         if (answer) return reply(...await answer(url, options));
         return accept ? reply(204) : reply(500, { message: "disk full" });
@@ -206,7 +218,7 @@ test("the page asks for no Client Secret and promises neither free use nor a con
 
 test("nothing is read from X or Gemini by opening the page", async () => {
     const { reads, sent } = await setup({ connection: connectionOf("CONNECTED", "USABLE", { clientId: "client-id-123" }) });
-    assert.deepEqual([...new Set(reads)].sort(), ["/api/desktop/mobile", "/api/desktop/settings", "/api/x-auth/status"]);
+    assert.deepEqual([...new Set(reads)].sort(), ["/api/desktop/mobile", "/api/desktop/settings", "/api/desktop/settings/ai-models", "/api/x-auth/status"]);
     assert.equal(sent.length, 0);
 });
 
@@ -660,4 +672,84 @@ test("the phone permission is a switch whose flip only animates once someone has
     assert.match(css, /\.set-switch input\[type="checkbox"\]\.is-live::before \{ transition: transform \.48s var\(--fx-bouncy\)/, "overshoots both ways");
     assert.doesNotMatch(css.match(/\.set-switch input\[type="checkbox"\]::before \{[^}]*\}/)[0], /transition/, "no transition before the first touch");
     assert.match(source, /addEventListener\('pointerdown', liven\)/);
+});
+
+/* ---------------- 翻译模型 ---------------- */
+
+const optionTexts = (select) => select.children.map((option) => [option.value, option.textContent]);
+
+test("the model choices come from the server's catalog, with no fallback and a custom experiment offered", async () => {
+    const app = await setup();
+    assert.equal(app.element("ai-models").hidden, false);
+    assert.deepEqual(optionTexts(app.element("ai-model")), [
+        ["gemini-4-hydrogen", "Gemini 4 Hydrogen（推荐）"],
+        ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite（适合做备用）"],
+        ["__custom__", "自定义模型 ID（实验）"]
+    ]);
+    assert.equal(app.element("ai-model").value, "gemini-4-hydrogen");
+    assert.equal(optionTexts(app.element("ai-fallback"))[0][1], "不使用备用模型");
+    assert.equal(app.element("ai-fallback").value, "");
+    assert.equal(app.element("ai-model-custom-field").hidden, true);
+    assert.match(html, /每次重试或改用备用模型都是一次新请求，可能计费/);
+    assert.match(html, /自定义模型 ID 属于实验功能/);
+});
+
+test("a saved custom model shows up as the experiment with its ID filled in", async () => {
+    const app = await setup({ models: modelsOf({ model: "gemini-9-exp", fallbackModel: "gemini-3.1-flash-lite" }) });
+    assert.equal(app.element("ai-model").value, "__custom__");
+    assert.equal(app.element("ai-model-custom").value, "gemini-9-exp");
+    assert.equal(app.element("ai-model-custom-field").hidden, false);
+    assert.equal(app.element("ai-fallback").value, "gemini-3.1-flash-lite");
+});
+
+test("without the model endpoint the model block stays hidden", async () => {
+    const app = await setup({ models: null });
+    assert.equal(app.element("ai-models").hidden, true);
+});
+
+test("choosing the experiment reveals the ID field, and a bad ID is caught before anything is sent", async () => {
+    const app = await setup();
+    const select = app.element("ai-model");
+    select.value = "__custom__";
+    select.listeners.get("change")();
+    assert.equal(app.element("ai-model-custom-field").hidden, false);
+    for (const bad of ["../files", "Gemini-4", "a/b", "", "a..b", "x".repeat(65)]) {
+        app.element("ai-model-custom").value = bad;
+        app.element("ai-model-save").listeners.get("click")();
+        assert.match(app.element("ai-model-error").textContent, /小写字母、数字/, bad);
+    }
+    assert.equal(app.sent.length, 0);
+    assert.equal(app.motion.calls.filter(([kind]) => kind === "shake").length, 6);
+});
+
+test("the fallback cannot be the primary model", async () => {
+    const app = await setup();
+    app.element("ai-fallback").value = "gemini-4-hydrogen";
+    app.element("ai-model-save").listeners.get("click")();
+    assert.equal(app.element("ai-model-error").textContent, "备用模型不能和主模型相同");
+    assert.equal(app.sent.length, 0);
+});
+
+test("saving both models sends them together and shows what the server kept", async () => {
+    const app = await setup({ answer: async (url, options) => [200, modelsOf({
+        model: JSON.parse(options.body).model, fallbackModel: JSON.parse(options.body).fallbackModel || null }) ] });
+    app.element("ai-model").value = "__custom__";
+    app.element("ai-model-custom").value = " gemini-9-exp ";
+    app.element("ai-fallback").value = "gemini-3.1-flash-lite";
+    await app.element("ai-model-save").listeners.get("click")();
+    assert.equal(app.sent.length, 1);
+    assert.equal(app.sent[0][0], "/api/desktop/settings/ai-models");
+    assert.equal(app.sent[0][1].method, "PUT");
+    assert.deepEqual(JSON.parse(app.sent[0][1].body), { model: "gemini-9-exp", fallbackModel: "gemini-3.1-flash-lite" });
+    assert.equal(app.element("ai-model-custom").value, "gemini-9-exp");
+    assert.equal(app.element("ai-model-error").hidden, true);
+    assert.equal(app.element("ai-model-save").disabled, false);
+});
+
+test("a refused save keeps the error and the form usable", async () => {
+    const app = await setup({ answer: async () => [400, { message: "只能选择内置模型列表里的模型。" }] });
+    app.element("ai-fallback").value = "gemini-3.1-flash-lite";
+    await app.element("ai-model-save").listeners.get("click")();
+    assert.equal(app.element("ai-model-error").textContent, "没有保存：只能选择内置模型列表里的模型。");
+    assert.equal(app.element("ai-model-save").disabled, false);
 });

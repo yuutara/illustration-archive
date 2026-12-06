@@ -81,7 +81,8 @@ class CGalleryAcceptanceServer {
 			if (fakes != null) {
 				Files.writeString(home.resolve("acceptance-fakes.txt"), "base=" + fakes.baseUrl() + "\nanyClientId=fake-client-id"
 						+ "\nrejectedClientId=" + FakeIntegrations.REJECTED_CLIENT + "\ngoodKey=" + FakeIntegrations.GOOD_KEY
-						+ "\nquotaKey=" + FakeIntegrations.QUOTA_KEY + "\nanyOtherKey=refused\naccount=" + FakeIntegrations.ACCOUNT
+						+ "\nquotaKey=" + FakeIntegrations.QUOTA_KEY + "\nsafetyKey=" + FakeIntegrations.SAFETY_KEY
+						+ "\nbusyKey=" + FakeIntegrations.BUSY_KEY + "\nanyOtherKey=refused\naccount=" + FakeIntegrations.ACCOUNT
 						+ "\n", StandardCharsets.UTF_8);
 			}
 			JdbcTemplate jdbc = new JdbcTemplate(running.context().getBean(DataSource.class));

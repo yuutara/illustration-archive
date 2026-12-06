@@ -317,3 +317,10 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .sv-info .ai-section .btn:hover:not(:disabled) { border-color: var(--gl-sep-strong, var(--line)); background: var(--gl-sep-strong, var(--paper-2)); }
 .ai-section .ai-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .ai-section .ai-error { margin: 6px 0 0; color: var(--danger); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.ai-section .ai-meta { margin: 10px 0 0; color: var(--ink-2); font-size: 12px; line-height: 1.5; }
+.ai-section .btn + .btn { margin-left: 8px; }
+.ai-section > .link { display: inline-block; margin: 8px 0 0 12px; font-size: 13px; }
+.ai-tech { margin-top: 10px; color: var(--muted); font-size: 12px; }
+.ai-tech summary { cursor: pointer; width: fit-content; }
+.ai-tech pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--well); box-shadow: var(--well-edge); font: 11px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-tech .ai-copy { margin-top: 4px; font-size: 12px; }

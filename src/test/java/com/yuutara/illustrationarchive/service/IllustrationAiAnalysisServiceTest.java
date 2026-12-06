@@ -59,7 +59,7 @@ class IllustrationAiAnalysisServiceTest {
 				assertEquals(IntStream.rangeClosed(1, count).boxed().toList(), media.stream().map(Media::position).toList());
 				for (String image : images) assertTrue(image.startsWith("data:image/jpeg;base64,/9j/"));
 				return new AiAnalysisResponse(List.of(), "free", media, List.of());
-			}).when(client).analyze(anyList(), anyList(), anyList());
+			}).when(client).analyze(anyList(), anyList(), anyList(), eq(false));
 			var response = service.analyze(7);
 			assertEquals(count, response.analyzedAssets().size());
 		}
@@ -76,10 +76,10 @@ class IllustrationAiAnalysisServiceTest {
 		var expected = new AiAnalysisResponse(
 				List.of(new AiAnalysisResponse.Page(1, "一位站在阳光下的少女", List.of())),
 				"gemini-4-hydrogen-v1", List.of(new Media(1, 1, "image/png")), List.of());
-		when(client.analyze(anyList(), anyList(), anyList())).thenReturn(expected);
+		when(client.analyze(anyList(), anyList(), anyList(), anyBoolean())).thenReturn(expected);
 		var response = service.analyze(7);
 		assertSame(expected, response);
-		verify(client).analyze(anyList(), eq(List.of(new Media(1, 1, "image/png"))), eq(List.of()));
+		verify(client).analyze(anyList(), eq(List.of(new Media(1, 1, "image/png"))), eq(List.of()), eq(false));
 	}
 
 	@Test
@@ -92,15 +92,24 @@ class IllustrationAiAnalysisServiceTest {
 		when(assets.findAnalysisSources(7)).thenReturn(List.of(gif, firstStatic, mp4, secondStatic));
 		service.analyze(7);
 		verify(client).analyze(anyList(), eq(List.of(new Media(32, 2, "image/png"), new Media(34, 4, "image/jpeg"))),
-				eq(List.of(new Media(31, 1, "image/gif"), new Media(33, 3, "video/mp4"))));
+				eq(List.of(new Media(31, 1, "image/gif"), new Media(33, 3, "video/mp4"))), eq(false));
 		verify(storage, never()).load("never.gif");
 		verify(storage, never()).load("never.mp4");
 	}
 
 	@Test
 	void missingIllustrationIs404BeforeAnyExternalWork() {
-		status(404, () -> service.analyze(7));
+		assertEquals(AiErrorCode.NOT_FOUND, code(404, () -> service.analyze(7)));
 		verifyNoInteractions(client, assets, storage);
+	}
+
+	@Test
+	void retryWithTheFallbackModelReachesTheClientAsAsked() throws Exception {
+		existing();
+		var png = source(1, "image/png");
+		when(assets.findAnalysisSources(7)).thenReturn(List.of(png));
+		service.analyze(7, true);
+		verify(client).analyze(anyList(), anyList(), anyList(), eq(true));
 	}
 
 	@Test
@@ -110,10 +119,10 @@ class IllustrationAiAnalysisServiceTest {
 		for (var sources : List.of(List.<AnalysisSource>of(), List.of(dynamic),
 				IntStream.range(0, 5).mapToObj(i -> new AnalysisSource(i, "a", "image/jpeg", 10, i)).toList())) {
 			when(assets.findAnalysisSources(7)).thenReturn(sources);
-			status(422, () -> service.analyze(7));
+			assertEquals(sources.size() > 4 ? AiErrorCode.TOO_LARGE : AiErrorCode.NO_STATIC_IMAGE, code(422, () -> service.analyze(7)));
 		}
 		verifyNoInteractions(storage);
-		verify(client, never()).analyze(anyList(), anyList(), anyList());
+		verify(client, never()).analyze(anyList(), anyList(), anyList(), anyBoolean());
 	}
 
 	@Test
@@ -155,7 +164,7 @@ class IllustrationAiAnalysisServiceTest {
 		ByteBuffer.wrap(png, 16, 4).putInt(1_000_000);
 		status(422, () -> service.prepareImage(new AnalysisSource(1, "a", "image/png", png.length, 0)));
 		when(storage.load("a")).thenReturn(new ByteArrayResource(new byte[]{1, 2, 3}));
-		status(422, () -> service.prepareImage(new AnalysisSource(1, "a", "image/png", 3, 0)));
+		assertEquals(AiErrorCode.TOO_LARGE, code(422, () -> service.prepareImage(new AnalysisSource(1, "a", "image/png", 3, 0))));
 	}
 
 	@Test
@@ -172,6 +181,12 @@ class IllustrationAiAnalysisServiceTest {
 		var output = new ByteArrayOutputStream();
 		try (var stream = new MemoryCacheImageOutputStream(output)) { assertTrue(ImageIO.write(image, format, stream)); }
 		return output.toByteArray();
+	}
+
+	private static AiErrorCode code(int expected, Runnable call) {
+		var failure = assertThrows(AiFailure.class, call::run);
+		assertEquals(expected, failure.getStatusCode().value());
+		return failure.code();
 	}
 
 	private static void status(int expected, Runnable call) {

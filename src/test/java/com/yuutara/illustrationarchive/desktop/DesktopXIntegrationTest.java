@@ -77,6 +77,10 @@ class DesktopXIntegrationTest {
 	private final List<String> apiPaths = new CopyOnWriteArrayList<>();
 	private final List<String> bearers = new CopyOnWriteArrayList<>();
 	private final List<String> geminiKeys = new CopyOnWriteArrayList<>();
+	/** The model ID of each Gemini request, from its path. */
+	private final List<String> geminiModels = new CopyOnWriteArrayList<>();
+	/** A status that only this model answers with; other models keep {@link #geminiStatus}. */
+	private final Map<String, Integer> geminiStatusByModel = new ConcurrentHashMap<>();
 	private final AtomicInteger tokenAnswers = new AtomicInteger();
 	private volatile int geminiStatus = 200;
 	private volatile String geminiErrorBody;
@@ -108,7 +112,16 @@ class DesktopXIntegrationTest {
 		fakeX.createContext("/2/users/", exchange -> api(exchange, likesPage(exchange)));
 		fakeX.createContext("/v1beta/models/", exchange -> {
 			geminiKeys.add(exchange.getRequestHeaders().getFirst("x-goog-api-key"));
+			String path = exchange.getRequestURI().getPath();
+			String model = path.substring("/v1beta/models/".length(), path.indexOf(':'));
+			geminiModels.add(model);
 			exchange.getRequestBody().readAllBytes();
+			Integer modelStatus = geminiStatusByModel.get(model);
+			if (modelStatus != null) {
+				reply(exchange, modelStatus, "{\"error\":{\"code\":" + modelStatus + ",\"status\":\"NOT_FOUND\",\"message\":\"models/"
+						+ model + " is not found\"}}");
+				return;
+			}
 			HeldExchange held = heldGemini;
 			if (held != null) held.block();
 			String errorBody = geminiErrorBody;
@@ -987,6 +1000,52 @@ class DesktopXIntegrationTest {
 	}
 
 	@Test
+	void theModelsPickedInSettingsApplyToTheNextAnalysisWithoutARestart() throws Exception {
+		DesktopServer.Running running = start();
+		String cookie = sessionCookie(running);
+		long id = importImage(running, cookie);
+		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/gemini-key", "{\"apiKey\":\"test-key-1\"}").statusCode());
+		JsonNode initial = json(send(running, cookie, "GET", "/api/desktop/settings/ai-models", null));
+		assertEquals("gemini-4-hydrogen", initial.path("model").asText());
+		assertTrue(initial.path("fallbackModel").isNull(), "no fallback until the user picks one");
+		assertTrue(initial.path("customAllowed").asBoolean());
+		assertEquals(List.of("gemini-4-hydrogen", "gemini-3.1-flash-lite"),
+				initial.path("catalog").valueStream().map(entry -> entry.path("id").asText()).toList());
+		assertEquals("RECOMMENDED", initial.path("catalog").path(0).path("tier").asText());
+
+		JsonNode lite = json(send(running, cookie, "PUT", "/api/desktop/settings/ai-models",
+				"{\"model\":\"gemini-3.1-flash-lite\",\"fallbackModel\":\"\"}"));
+		assertEquals("gemini-3.1-flash-lite", lite.path("model").asText());
+		assertTrue(geminiModels.isEmpty(), "choosing a model sends nothing to Google");
+		HttpResponse<String> analyzed = send(running, cookie, "POST", "/api/illustrations/" + id + "/ai-analysis", "");
+		assertEquals(200, analyzed.statusCode(), analyzed.body());
+		assertEquals(List.of("gemini-3.1-flash-lite"), geminiModels, "the same running app uses the new choice");
+
+		for (String refused : List.of("{\"model\":\"../v1beta/files\"}", "{\"model\":\"Gemini-4\"}", "{\"model\":\"a/b\"}",
+				"{\"model\":\"\"}", "{\"model\":\"gemini-4-hydrogen\",\"fallbackModel\":\"gemini-4-hydrogen\"}",
+				"{\"model\":\"gemini-4-hydrogen\",\"fallbackModel\":\"x:generateContent\"}")) {
+			HttpResponse<String> response = send(running, cookie, "PUT", "/api/desktop/settings/ai-models", refused);
+			assertEquals(400, response.statusCode(), refused);
+			assertFalse(json(response).path("message").asText().isBlank());
+		}
+		assertEquals("gemini-3.1-flash-lite", json(send(running, cookie, "GET", "/api/desktop/settings/ai-models", null))
+				.path("model").asText(), "a refused choice changes nothing");
+
+		JsonNode experimental = json(send(running, cookie, "PUT", "/api/desktop/settings/ai-models",
+				"{\"model\":\"gemini-9-exp\",\"fallbackModel\":\"gemini-4-hydrogen\"}"));
+		assertEquals("gemini-9-exp", experimental.path("model").asText());
+		assertEquals("gemini-4-hydrogen", experimental.path("fallbackModel").asText());
+		geminiStatusByModel.put("gemini-9-exp", 404);
+		geminiModels.clear();
+		JsonNode fellBack = json(send(running, cookie, "POST", "/api/illustrations/" + id + "/ai-analysis", ""));
+		assertEquals(List.of("gemini-9-exp", "gemini-4-hydrogen"), geminiModels);
+		assertTrue(fellBack.path("fallbackUsed").asBoolean());
+		assertEquals(2, fellBack.path("attempts").asInt());
+		assertEquals("gemini-9-exp", new DesktopSettings(home.toString()).aiModel(), "a restart keeps the choice");
+		assertEquals("gemini-4-hydrogen", new DesktopSettings(home.toString()).aiFallbackModel());
+	}
+
+	@Test
 	void savingAKeyProvesNothingAndOnlyAnAnalysisTheUserAskedForDoes() throws Exception {
 		DesktopServer.Running running = start();
 		String cookie = sessionCookie(running);
@@ -1115,6 +1174,7 @@ class DesktopXIntegrationTest {
 			HttpResponse<String> swapErrResp = inFlightSwapErr.join();
 			assertEquals(502, swapErrResp.statusCode());
 			assertTrue(json(swapErrResp).path("message").asText().contains("到设置检查"));
+			assertEquals("KEY_REJECTED", json(swapErrResp).path("code").asText());
 			assertFalse(swapErrResp.body().contains("fake-key-2"));
 			assertEquals(1, captured.list.size());
 			String swapErrLog = captured.list.get(0).getFormattedMessage();
@@ -1140,7 +1200,9 @@ class DesktopXIntegrationTest {
 			removeErrHold.release();
 			HttpResponse<String> removeErrResp = inFlightRemoveErr.join();
 			assertEquals(503, removeErrResp.statusCode());
-			assertTrue(json(removeErrResp).path("message").asText().contains("NOT_FOUND"));
+			assertEquals("MODEL_NOT_FOUND", json(removeErrResp).path("code").asText());
+			assertEquals("NOT_FOUND", json(removeErrResp).path("googleStatus").asText());
+			assertTrue(json(removeErrResp).path("openSettings").asBoolean());
 			assertFalse(json(removeErrResp).path("message").asText().contains("未启用"));
 			assertFalse(removeErrResp.body().contains("fake-key-3"));
 			assertEquals(1, captured.list.size());

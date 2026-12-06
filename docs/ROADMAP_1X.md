@@ -120,6 +120,8 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 
 ## R5.2 AI 稳定性
 
+> **2026-12-05 已实施，待验收**（A 级见 [PROJECT_STATE](PROJECT_STATE.md)；实现说明见 [DESKTOP_POC](DESKTOP_POC.md#ai-稳定性r522026-12-05)）。「检查模型名」用户决定本轮不做。实施时的补充：本地错误另有 `NOT_FOUND`、`NO_STATIC_IMAGE`；错误体加 `fallbackModel`（仅超时后提供“用备用模型重试”时出现），结果加 `attempts`、`triedModels`、`fallbackUsed`；排队计入 90 秒总时限；核对 Spring 7 API 后只复用 `ExponentialBackOff`（理由见实现说明）；桌面默认不配备用模型。
+
 **诊断**：「AI 分析暂不可用」只来自 `GeminiClient.upstreamFailure` 的 5xx 分支：Google 返回 503，或 502 / 504 以外的 5xx，常见是模型过载。它与白名单、Key 配置无关。对应的 Google 状态写在 `logs\desktop.log` 的 `Gemini upstream failure` 一行（这次的日志未核对）。其他缺口：
 
 - 没有重试和回退，过载时只能手动再点。
@@ -410,7 +412,7 @@ like.js 能免费回答「点过哪些、大概什么时候、帖子写了什么
 
 做到对应工作包前再问用户：
 
-- R5.2：「检查模型名」按钮是否做。
+- R5.2：「检查模型名」按钮是否做（2026-12-05 定：本轮不做，以后再议）。
 - R5.4：桌面顶栏星标快捷条（先出原型验证留白）。
 - R5.5：纯文字点赞是否默认排除（先统计真实文件）；like.js 帮首次同步建立边界；补齐单批与每日上限的默认值（暂定 100 / 500）。
 - R5.6：桌面端 AI 指纹缓存是否也要跨重启持久化；Redis 8 还是 Valkey 8。

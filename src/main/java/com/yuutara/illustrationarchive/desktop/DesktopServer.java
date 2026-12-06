@@ -220,7 +220,12 @@ public final class DesktopServer {
 		properties.put("gemini.base-url", "https://generativelanguage.googleapis.com");
 		properties.put("gemini.api-key", "");
 		properties.put("gemini.credential-file", root.resolve("config").resolve("gemini-key.txt").toString());
+		// Defaults only: the models picked in Settings (settings.properties) win on every request, without a restart.
+		// Pinned here so a GEMINI_MODEL meant for a server deployment does not change the desktop default.
 		properties.put("gemini.model", "gemini-4-hydrogen");
+		properties.put("gemini.fallback-model", "");
+		properties.put("gemini.allow-custom-model", "true");
+		properties.put("ai.analysis.max-concurrent", "2");
 		// A blank X_SYNC_MAX_PAGES= or AI_ANALYSIS_TIMEOUT_SECONDS= in the environment must not stop the
 		// gallery from opening. Values are the usual defaults; the sync budget also caps each click's cost.
 		properties.put("ai.analysis.timeout-seconds", "90");

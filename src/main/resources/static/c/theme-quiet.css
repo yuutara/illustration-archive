@@ -512,9 +512,9 @@ html[data-look="quiet"] .ed-actions { border-top-color: var(--gl-sep); }
 @media (max-width: 1080px) {
     html[data-look="quiet"] .sv-editor { width: 350px; }
 }
-html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .ed-picker, .set-field input) { border-color: transparent; border-radius: 8px; background: var(--well); box-shadow: var(--well-edge); }
+html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .ed-picker, .set-field input, .set-field select) { border-color: transparent; border-radius: 8px; background: var(--well); box-shadow: var(--well-edge); }
 html[data-look="quiet"] .ed-picker:hover { border-color: transparent; background: var(--well-hover); }
-html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .set-field input):focus { border-color: var(--accent); background: var(--card); box-shadow: var(--focus-ring); }
+html[data-look="quiet"] :is(.ed-field input, .ed-field textarea, .set-field input, .set-field select):focus { border-color: var(--accent); background: var(--card); box-shadow: var(--focus-ring); }
 html[data-look="quiet"] :is(.ed-tag, .ed-tag-add) { border-radius: 8px; }
 html[data-look="quiet"] .ed-tag-add { border-color: var(--dash); }
 html[data-look="quiet"] .ed-dirty { border-radius: 8px; color: var(--ink-2); background: var(--well); }

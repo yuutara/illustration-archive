@@ -42,4 +42,8 @@ X_SYNC_MAX_NEW=50
 AI_ANALYSIS_ENABLED=false
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.1-flash-lite
+# Optional: retried automatically when the primary is overloaded, rate limited or unavailable. Each attempt may be billed.
+GEMINI_FALLBACK_MODEL=
+# true allows model IDs outside the built-in catalog (experimental; must match ^[a-z0-9]+([.-][a-z0-9]+)*$).
+GEMINI_ALLOW_CUSTOM_MODEL=false
 AI_ANALYSIS_TIMEOUT_SECONDS=90

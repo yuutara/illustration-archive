@@ -9,7 +9,6 @@ import com.yuutara.illustrationarchive.storage.FileStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -23,6 +22,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -51,11 +51,19 @@ public class IllustrationAiAnalysisService {
 		this.evidence = evidence;
 	}
 
-	// No database transaction spans file reads or the external HTTP request. No archive writes.
 	public AiAnalysisResponse analyze(long id) {
+		return analyze(id, false);
+	}
+
+	/**
+	 * No database transaction spans file reads or the external HTTP request. No archive writes.
+	 *
+	 * @param useFallback start with the fallback model (the page offers this after a timeout)
+	 */
+	public AiAnalysisResponse analyze(long id, boolean useFallback) {
 		long totalStart = System.nanoTime();
 		if (illustrations.findDetailBaseById(id).isEmpty()) {
-			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "插画不存在。");
+			throw new AiFailure(AiErrorCode.NOT_FOUND, "插画不存在。");
 		}
 		client.checkAvailable();
 		String attempt = evidence.aiAttempt();
@@ -63,8 +71,9 @@ public class IllustrationAiAnalysisService {
 		var staticSources = sources.stream().filter(source -> "image/jpeg".equals(source.mimeType())
 				|| "image/png".equals(source.mimeType())).toList();
 		if (staticSources.isEmpty() || staticSources.size() > 4) {
-			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-					staticSources.isEmpty() ? "这件作品没有可分析的静态图片。" : "这件作品的静态图片较多，暂时无法一次分析。可继续查看原图。");
+			throw staticSources.isEmpty()
+					? new AiFailure(AiErrorCode.NO_STATIC_IMAGE, "这件作品没有可分析的静态图片。")
+					: new AiFailure(AiErrorCode.TOO_LARGE, "这件作品的静态图片较多，暂时无法一次分析。可继续查看原图。");
 		}
 		long prepareStart = System.nanoTime();
 		var analyzed = new ArrayList<Media>();
@@ -83,19 +92,23 @@ public class IllustrationAiAnalysisService {
 		long prepareMs = nanosToMillis(prepareStart);
 		long callStart = System.nanoTime();
 		try {
-			AiAnalysisResponse result = client.analyze(images, analyzed, skipped);
+			AiAnalysisResponse result = client.analyze(images, analyzed, skipped, useFallback);
 			long httpMs = nanosToMillis(callStart);
 			evidence.aiWorked(attempt);
 			if (result == null) return null;
 			long totalMs = nanosToMillis(totalStart);
-			log.info("AI analysis finished: id={} actualModel={} analyzed={} skipped={} prepareMs={} httpMs={} totalMs={} status=200",
-					id, result.model(), analyzed.size(), skipped.size(), prepareMs, httpMs, totalMs);
+			log.info("AI analysis finished: id={} actualModel={} attempts={} triedModels={} fallbackUsed={} analyzed={} skipped={} prepareMs={} httpMs={} totalMs={} status=200",
+					id, result.model(), result.attempts(), result.triedModels(), result.fallbackUsed(), analyzed.size(), skipped.size(),
+					prepareMs, httpMs, totalMs);
 			return result;
 		} catch (ResponseStatusException failure) {
 			long httpMs = nanosToMillis(callStart);
 			long totalMs = nanosToMillis(totalStart);
-			log.info("AI analysis failed: id={} analyzed={} skipped={} prepareMs={} httpMs={} totalMs={} status={}",
-					id, analyzed.size(), skipped.size(), prepareMs, httpMs, totalMs, failure.getStatusCode().value());
+			var detail = failure instanceof AiFailure ai ? ai.detail() : null;
+			log.info("AI analysis failed: id={} code={} attempts={} triedModels={} analyzed={} skipped={} prepareMs={} httpMs={} totalMs={} status={}",
+					id, detail == null ? "-" : detail.code(), detail == null ? 0 : detail.attempts(),
+					detail == null ? List.of() : detail.triedModels(), analyzed.size(), skipped.size(), prepareMs, httpMs, totalMs,
+					failure.getStatusCode().value());
 			throw failure;
 		}
 	}
@@ -162,8 +175,7 @@ public class IllustrationAiAnalysisService {
 				}
 			}
 		} catch (Exception exception) {
-			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-					"这张图片暂时无法分析。可继续查看原图，或重新导入较小的 JPEG / PNG 版本。");
+			throw new AiFailure(AiErrorCode.TOO_LARGE, "这张图片暂时无法分析。可继续查看原图，或重新导入较小的 JPEG / PNG 版本。");
 		}
 	}
 }

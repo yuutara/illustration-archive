@@ -68,6 +68,27 @@ class FakeIntegrationsTest {
 		assertEquals(FakeIntegrations.ACCOUNT, JSON.readTree(send(cookie, "GET", "/api/x-auth/status", null)).path("verifiedAccount").asText());
 	}
 
+	@Test
+	void theAcceptanceKeysShowASafetyBlockAndAnOverloadThatTheFallbackAnswers() throws Exception {
+		running = DesktopServer.start(home, 0, true, fakes.overrides());
+		String cookie = http.send(HttpRequest.newBuilder(running.sessionUri()).GET().build(), HttpResponse.BodyHandlers.ofString())
+				.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
+		CGalleryTestLibrary.build(running, 1);
+		long id = new org.springframework.jdbc.core.JdbcTemplate(running.context().getBean(javax.sql.DataSource.class))
+				.queryForObject("SELECT MIN(id) FROM illustration", Long.class);
+		String analyze = "/api/illustrations/" + id + "/ai-analysis";
+
+		send(cookie, "PUT", "/api/desktop/settings/gemini-key", "{\"apiKey\":\"" + FakeIntegrations.SAFETY_KEY + "\"}");
+		assertEquals("AI_SAFETY_BLOCKED", JSON.readTree(send(cookie, "POST", analyze, "")).path("code").asText());
+
+		send(cookie, "PUT", "/api/desktop/settings/gemini-key", "{\"apiKey\":\"" + FakeIntegrations.BUSY_KEY + "\"}");
+		assertEquals("UPSTREAM_OVERLOADED", JSON.readTree(send(cookie, "POST", analyze, "")).path("code").asText());
+		send(cookie, "PUT", "/api/desktop/settings/ai-models",
+				"{\"model\":\"gemini-4-hydrogen\",\"fallbackModel\":\"gemini-3.1-flash-lite\"}");
+		JsonNode fellBack = JSON.readTree(send(cookie, "POST", analyze, ""));
+		assertTrue(fellBack.path("fallbackUsed").asBoolean(), fellBack.toString());
+	}
+
 	private String send(String cookie, String method, String path, String body) throws Exception {
 		HttpRequest.Builder request = HttpRequest.newBuilder(running.baseUri().resolve(path)).header("Cookie", cookie)
 				.header("Content-Type", "application/json")

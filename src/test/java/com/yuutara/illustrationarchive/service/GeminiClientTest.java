@@ -38,9 +38,11 @@ class GeminiClientTest {
 	private static final String MODEL = "gemini-4-hydrogen";
 	private static final String LITE_MODEL = "gemini-3.1-flash-lite";
 	private static final String IMAGE = "data:image/jpeg;base64,AQ==";
+	private static final String BASE = "https://generativelanguage.googleapis.com";
 	private final HttpClient http = mock(HttpClient.class);
 	private final ObjectMapper mapper = new ObjectMapper();
-	private final GeminiClient client = new GeminiClient(http, mapper, true, "test-only-key", MODEL, 90);
+	private final List<java.time.Duration> sleeps = new java.util.ArrayList<>();
+	private final GeminiClient client = client(true, "test-only-key", MODEL, 90);
 	private final List<Media> media = List.of(new Media(11, 1, "image/png"));
 	private final Logger logger = (Logger) LoggerFactory.getLogger(GeminiClient.class);
 	private final ListAppender<ILoggingEvent> capturedLogs = new ListAppender<>();
@@ -66,6 +68,17 @@ class GeminiClientTest {
 		capturedLogs.stop();
 		logger.setLevel(previousLevel);
 		logger.setAdditive(previousAdditive);
+	}
+
+	private GeminiClient client(boolean enabled, String key, String model, int timeoutSeconds) {
+		return client(enabled, () -> key, model, "", false, timeoutSeconds);
+	}
+
+	/** Retries wait on {@link #sleeps}, not the clock, so a retried branch costs no real time. */
+	private GeminiClient client(boolean enabled, java.util.function.Supplier<String> key, String model, String fallback,
+			boolean allowCustom, int timeoutSeconds) {
+		return new GeminiClient(() -> http, mapper, enabled, key, model, fallback, allowCustom, timeoutSeconds, 2, BASE,
+				System::nanoTime, sleeps::add);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -101,7 +114,9 @@ class GeminiClientTest {
 			assertEquals("test-only-key", request.headers().firstValue("x-goog-api-key").orElseThrow());
 			assertNull(request.uri().getQuery());
 			assertTrue(request.headers().firstValue("Authorization").isEmpty());
-			assertEquals(90, request.timeout().orElseThrow().toSeconds());
+			var timeout = request.timeout().orElseThrow();
+			assertTrue(timeout.compareTo(java.time.Duration.ofSeconds(89)) > 0 && timeout.compareTo(java.time.Duration.ofSeconds(90)) <= 0,
+					"the first attempt gets what is left of the shared 90 s");
 			var json = mapper.readTree(body(request));
 			assertEquals(3, json.size());
 			var generationConfig = json.path("generationConfig");
@@ -142,7 +157,7 @@ class GeminiClientTest {
 	@Test
 	void explicitFlashLiteConfigurationStaysCompatibleAndOmitsThinkingConfig() {
 		reply(200, envelope(RESULT));
-		var liteClient = new GeminiClient(http, mapper, true, "test-only-key", LITE_MODEL, 90);
+		var liteClient = client(true, "test-only-key", LITE_MODEL, 90);
 		liteClient.analyze(List.of(IMAGE), media, List.of());
 		verify(http).sendAsync(argThat(request -> {
 			assertEquals("https://generativelanguage.googleapis.com/v1beta/models/" + LITE_MODEL + ":generateContent", request.uri().toString());
@@ -155,11 +170,15 @@ class GeminiClientTest {
 	@Test
 	void maxTokensAndModelUnavailableErrorsReportSafeDetails() {
 		reply(200, envelope(RESULT).replace("\"STOP\"", "\"MAX_TOKENS\""));
-		assertTrue(status(502, this::analyze).getReason().contains("MAX_TOKENS"));
+		var truncated = failure(502, AiErrorCode.TRUNCATED, this::analyze);
+		assertTrue(truncated.getReason().contains("MAX_TOKENS"));
+		assertEquals(2, truncated.detail().attempts(), "a truncated answer is retried once on the same model");
 		reply(404, googleError(404, "NOT_FOUND", "models/gemini-4-hydrogen is not found"));
-		String msg404 = status(503, this::analyze).getReason();
-		assertTrue(msg404.contains("gemini-4-hydrogen") && msg404.contains("404") && msg404.contains("NOT_FOUND"));
-		assertFalse(msg404.contains("未启用"));
+		var notFound = failure(503, AiErrorCode.MODEL_NOT_FOUND, this::analyze);
+		assertTrue(notFound.getReason().contains("gemini-4-hydrogen"));
+		assertEquals(404, notFound.detail().httpStatus());
+		assertEquals("NOT_FOUND", notFound.detail().googleStatus());
+		assertFalse(notFound.getReason().contains("未启用"));
 	}
 
 	@Test
@@ -181,7 +200,7 @@ class GeminiClientTest {
 	@Test
 	void rejectsAnOversizedSerializedInlineRequestBeforeNetwork() {
 		String image = "data:image/jpeg;base64," + "A".repeat(20_000_000);
-		assertTrue(status(422, () -> client.analyze(List.of(image), media, List.of())).getReason().contains("较小版本"));
+		assertTrue(failure(422, AiErrorCode.TOO_LARGE, () -> client.analyze(List.of(image), media, List.of())).getReason().contains("较小版本"));
 		verifyNoInteractions(http);
 	}
 
@@ -222,12 +241,11 @@ class GeminiClientTest {
 
 	@Test
 	void rejectsDisabledMissingKeyUnsupportedModelAndInvalidTimeoutWithoutRequest() {
-		for (var unavailable : List.of(new GeminiClient(http, mapper, false, "key", MODEL, 90),
-				new GeminiClient(http, mapper, true, "", MODEL, 90),
-				new GeminiClient(http, mapper, true, "key", "gemini-3.1-pro-preview", 90),
-				new GeminiClient(http, mapper, true, "key", MODEL, 0))) {
-			status(503, unavailable::checkAvailable);
-		}
+		assertEquals(AiErrorCode.AI_DISABLED, failure(503, null, client(false, "key", MODEL, 90)::checkAvailable).code());
+		assertEquals(AiErrorCode.KEY_MISSING, failure(503, null, client(true, "", MODEL, 90)::checkAvailable).code());
+		assertEquals(AiErrorCode.MODEL_NOT_ALLOWED,
+				failure(503, null, client(true, "key", "gemini-3.1-pro-preview", 90)::checkAvailable).code());
+		assertEquals(AiErrorCode.AI_DISABLED, failure(503, null, client(true, "key", MODEL, 0)::checkAvailable).code());
 		verifyNoInteractions(http);
 	}
 
@@ -235,10 +253,11 @@ class GeminiClientTest {
 	void disabledClientOrInvalidConfigReturns503WithoutReadingUnreadableCredentialFile(@TempDir Path credentialDirectory) {
 		var keys = new GeminiKeyStore("", credentialDirectory.toString());
 		for (var disabledOrMisconfigured : List.of(
-				new GeminiClient(mapper, false, keys, MODEL, 90, "http://127.0.0.1:1"),
-				new GeminiClient(http, mapper, false, keys, MODEL, 90),
-				new GeminiClient(http, mapper, true, keys, "gemini-3.1-pro-preview", 90),
-				new GeminiClient(http, mapper, true, keys, MODEL, 0))) {
+				new GeminiClient(mapper, false, keys, MODEL, "", false, 90, 2, "http://127.0.0.1:1"),
+				client(false, keys::apiKey, MODEL, "", false, 90),
+				client(true, keys::apiKey, "gemini-3.1-pro-preview", "", false, 90),
+				client(true, keys::apiKey, MODEL, "../files", true, 90),
+				client(true, keys::apiKey, MODEL, "", false, 0))) {
 			status(503, disabledOrMisconfigured::checkAvailable);
 			status(503, () -> disabledOrMisconfigured.analyze(List.of(IMAGE), media, List.of()));
 		}
@@ -247,13 +266,118 @@ class GeminiClientTest {
 
 	@Test
 	void mapsHttpFailuresAndErrorInside200WithoutLeakingUpstreamBody() {
-		for (int code : List.of(400, 401, 403, 429, 404, 500, 502, 503, 504)) {
-			int expected = code == 429 ? 429 : code == 504 ? 504 : code == 404 || code == 500 || code == 503 ? 503 : 502;
+		var expected = new java.util.LinkedHashMap<Integer, AiErrorCode>();
+		expected.put(400, AiErrorCode.KEY_REJECTED);
+		expected.put(401, AiErrorCode.KEY_REJECTED);
+		expected.put(403, AiErrorCode.KEY_REJECTED);
+		expected.put(429, AiErrorCode.RATE_LIMITED);
+		expected.put(404, AiErrorCode.MODEL_NOT_FOUND);
+		expected.put(500, AiErrorCode.UPSTREAM_OVERLOADED);
+		expected.put(502, AiErrorCode.UPSTREAM_ERROR);
+		expected.put(503, AiErrorCode.UPSTREAM_OVERLOADED);
+		expected.put(504, AiErrorCode.TIMEOUT);
+		for (var entry : expected.entrySet()) {
+			int code = entry.getKey();
+			int status = entry.getValue().httpStatus();
 			reply(code, "SECRET upstream body");
-			assertFalse(status(expected, this::analyze).getReason().contains("SECRET"));
+			var failure = failure(status, entry.getValue(), this::analyze);
+			assertFalse(failure.getReason().contains("SECRET"));
+			assertEquals(code, failure.detail().httpStatus());
 			reply(200, "{\"error\":{\"code\":" + code + ",\"message\":\"SECRET\"}}");
-			status(expected, this::analyze);
+			failure(status, entry.getValue(), this::analyze);
 		}
+	}
+
+	@Test
+	void readsGoogleErrorDetailsToTellKeyLocationQuotaRateAndModelApart() {
+		String keyInvalid = googleError(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.",
+				"{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_INVALID\",\"domain\":\"googleapis.com\"}");
+		reply(400, keyInvalid);
+		var key = failure(502, AiErrorCode.KEY_REJECTED, this::analyze);
+		assertEquals("API_KEY_INVALID", key.detail().googleReason());
+		assertTrue(key.getReason().contains("到设置检查"));
+
+		reply(400, googleError(400, "FAILED_PRECONDITION", "User location is not supported for the API use."));
+		failure(502, AiErrorCode.LOCATION_UNSUPPORTED, this::analyze);
+
+		reply(400, googleError(400, "INVALID_ARGUMENT", "Thinking level is not supported for this model."));
+		failure(503, AiErrorCode.MODEL_NOT_FOUND, this::analyze);
+
+		for (String daily : List.of(
+				googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded",
+						"{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaMetric\":\"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\"quotaValue\":\"250\"}]}",
+						"{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"2s\"}"),
+				googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded for metric: x, limit: 0, model: gemini-4-hydrogen"))) {
+			clearInvocations(http);
+			reply(429, daily);
+			var quota = failure(429, AiErrorCode.QUOTA_DAILY, this::analyze);
+			assertEquals(1, quota.detail().attempts(), "a used-up daily quota is not retried on the same model");
+			assertFalse(AiErrorCode.QUOTA_DAILY.retryable());
+		}
+		assertEquals("GenerateRequestsPerDayPerProjectPerModel-FreeTier", failureFor(429, googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded",
+				"{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\"}]}"))
+				.detail().googleReason());
+		assertTrue(sleeps.isEmpty());
+	}
+
+	@Test
+	void aShortRateLimitHintIsWaitedOnceAndALongOneIsNot() {
+		String shortHint = googleError(429, "RESOURCE_EXHAUSTED", "Rate limited",
+				"{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"3.5s\"}");
+		reply(429, shortHint);
+		var limited = failure(429, AiErrorCode.RATE_LIMITED, this::analyze);
+		assertEquals(List.of(java.time.Duration.ofMillis(3500)), sleeps);
+		assertEquals(2, limited.detail().attempts());
+		assertEquals(java.time.Duration.ofMillis(3500), limited.detail().retryAfter());
+		assertTrue(limited.getReason().contains("4 秒"));
+
+		sleeps.clear();
+		reply(429, googleError(429, "RESOURCE_EXHAUSTED", "Rate limited",
+				"{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"30s\"}"));
+		assertEquals(1, failure(429, AiErrorCode.RATE_LIMITED, this::analyze).detail().attempts());
+		assertTrue(sleeps.isEmpty());
+	}
+
+	@Test
+	void anOverloadedModelIsRetriedTwiceWithJitteredExponentialDelays() {
+		reply(503, googleError(503, "UNAVAILABLE", "The model is overloaded. Please try again later."));
+		var overloaded = failure(503, AiErrorCode.UPSTREAM_OVERLOADED, this::analyze);
+		assertEquals(3, overloaded.detail().attempts());
+		assertEquals(2, sleeps.size());
+		assertTrue(sleeps.get(0).toMillis() >= 1000 && sleeps.get(0).toMillis() <= 1500, sleeps.toString());
+		// Spring's jitter grows with the multiplier: the second delay is 2 s ± 1 s, never below the first interval.
+		assertTrue(sleeps.get(1).toMillis() >= 1000 && sleeps.get(1).toMillis() < 3000, sleeps.toString());
+		assertTrue(overloaded.getReason().contains("繁忙"));
+		assertFalse(overloaded.getReason().contains("API Key"));
+		verify(http, times(3)).sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
+	}
+
+	@Test
+	void customModelIdsAreCheckedBeforeTheyCanReachTheRequestPath() {
+		for (String hostile : List.of("../v1beta/files", "gemini-4-hydrogen:generateContent?alt=sse", "Gemini-4", "a..b", "-a", "a-",
+				".a", "a/b", "a b", "a%2fb", "a\nb", "ｇemini", "x".repeat(65))) {
+			assertEquals(AiErrorCode.MODEL_NOT_ALLOWED,
+					failure(503, null, () -> client(true, () -> "key", hostile, "", true, 90).checkAvailable()).code(), hostile);
+			assertEquals(AiErrorCode.MODEL_NOT_ALLOWED,
+					failure(503, null, () -> client(true, () -> "key", MODEL, hostile, true, 90).checkAvailable()).code(), hostile);
+			assertThrows(IllegalArgumentException.class, () -> client.allowedModel(hostile), hostile);
+		}
+		assertEquals(AiErrorCode.MODEL_NOT_ALLOWED, failure(503, null,
+				() -> client(true, () -> "key", "gemini-9-test.preview-1", "", false, 90).checkAvailable()).code(),
+				"a valid but unknown ID needs custom models switched on");
+		verifyNoInteractions(http);
+
+		String custom = "gemini-9-test.preview-1";
+		assertEquals(GeminiModels.Tier.EXPERIMENTAL, GeminiModels.resolve("a".repeat(64), true).orElseThrow().tier());
+		reply(200, envelope(RESULT));
+		client(true, () -> "test-only-key", custom, "", true, 90).analyze(List.of(IMAGE), media, List.of());
+		verify(http).sendAsync(argThat(request -> {
+			assertEquals(BASE + "/v1beta/models/" + custom + ":generateContent", request.uri().toString());
+			var config = mapper.readTree(body(request)).path("generationConfig");
+			assertFalse(config.has("thinkingConfig"), "an experimental model gets no thinking parameter");
+			assertEquals("application/json", config.path("responseMimeType").asText());
+			return true;
+		}), any(HttpResponse.BodyHandler.class));
 	}
 
 	@Test
@@ -272,11 +396,60 @@ class GeminiClientTest {
 
 	@Test
 	void safetyBlocksMissingCandidatesEmptyPartsAndMissingFinishReasonFailSafely() {
-		for (String response : List.of("null", "{}", "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}",
-				"{\"candidates\":[]}", "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[]}}]}",
-				envelope(RESULT).replace("\"STOP\"", "\"SAFETY\""),
+		for (String response : List.of("null", "{}", "{\"candidates\":[]}",
+				"{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[]}}]}",
+				envelope(RESULT).replace("\"STOP\"", "\"OTHER\""),
 				"{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{}\"}]}}]}")) {
-			reply(200, response); status(502, this::analyze);
+			reply(200, response);
+			failure(502, AiErrorCode.INVALID_RESULT, this::analyze);
+		}
+	}
+
+	@Test
+	void safetyBlocksAreTheirOwnFailureAndAreNeitherRetriedNorSentToTheFallback() {
+		var withFallback = client(true, () -> "test-only-key", MODEL, LITE_MODEL, false, 90);
+		for (String reason : List.of("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "RECITATION")) {
+			for (String response : List.of(envelope(RESULT).replace("\"STOP\"", "\"" + reason + "\""),
+					"{\"promptFeedback\":{\"blockReason\":\"" + reason + "\"}}")) {
+				clearInvocations(http);
+				capturedLogs.list.clear();
+				reply(200, response);
+				var blocked = failure(422, AiErrorCode.AI_SAFETY_BLOCKED, () -> withFallback.analyze(List.of(IMAGE), media, List.of()));
+				assertEquals(1, blocked.detail().attempts());
+				assertEquals(List.of(MODEL), blocked.detail().triedModels());
+				assertEquals(reason, blocked.detail().googleReason());
+				assertTrue(blocked.getReason().contains(reason) && blocked.getReason().contains("安全策略"));
+				assertFalse(blocked.getReason().contains("API Key 无效"));
+				verify(http, times(1)).sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
+				assertTrue(onlyLog().contains(response.contains("promptFeedback")
+						? "promptBlockReason=" + reason : "finishReason=" + reason), onlyLog());
+			}
+		}
+		assertTrue(sleeps.isEmpty());
+	}
+
+	@Test
+	void eachValidationRuleThatFailsIsNamedInTheLog() {
+		var rules = new java.util.LinkedHashMap<String, String>();
+		rules.put("page-count", envelope(RESULT.replace("{\"pages\":[", "{\"pages\":[{\"index\":2,\"description\":\"\",\"texts\":[]},")));
+		rules.put("page-index", envelope(RESULT.replace("\"index\":1", "\"index\":2")));
+		rules.put("root-fields", envelope(RESULT.replace("}", ",\"summary\":\"摘要\"}")));
+		rules.put("texts-count", envelope(RESULT.replace("\"texts\":[]", "\"texts\":["
+				+ String.join(",", java.util.Collections.nCopies(41, "{\"source\":\"a\",\"translation\":\"b\",\"note\":\"\"}")) + "]")));
+		rules.put("result-json", envelope("not json"));
+		rules.put("response-json", "not json");
+		for (var rule : rules.entrySet()) {
+			capturedLogs.list.clear();
+			reply(200, rule.getValue());
+			var invalid = failure(502, AiErrorCode.INVALID_RESULT, this::analyze);
+			assertEquals(2, invalid.detail().attempts(), "an invalid result is retried once");
+			assertEquals(2, capturedLogs.list.size());
+			for (var event : capturedLogs.list) {
+				assertTrue(event.getFormattedMessage().contains("validationRule=" + rule.getKey()), event.getFormattedMessage());
+				assertTrue(event.getFormattedMessage().contains("model=" + MODEL));
+			}
+			assertEquals("attempt=1", attemptOf(capturedLogs.list.get(0).getFormattedMessage()));
+			assertEquals("attempt=2", attemptOf(capturedLogs.list.get(1).getFormattedMessage()));
 		}
 	}
 
@@ -309,7 +482,7 @@ class GeminiClientTest {
 	void fullBodyDeadlineCancelsUnfinishedRequest() {
 		var pending = new CompletableFuture<HttpResponse<String>>();
 		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(pending);
-		var shortClient = new GeminiClient(http, mapper, true, "key", MODEL, 1);
+		var shortClient = client(true, "key", MODEL, 1);
 		assertInstanceOf(java.util.concurrent.TimeoutException.class,
 				status(504, () -> shortClient.analyze(List.of(IMAGE), media, List.of())).getCause());
 		assertTrue(pending.isCancelled());
@@ -319,12 +492,14 @@ class GeminiClientTest {
 	void logsStandardGoogleErrorFieldsWhileKeepingBrowserMessageFriendly() {
 		String error = googleError(400, "INVALID_ARGUMENT", "Unknown name responseFormat at generation_config");
 		reply(400, error);
-		var failure = status(502, this::analyze);
+		var failure = failure(503, AiErrorCode.MODEL_NOT_FOUND, this::analyze);
 		String logged = onlyLog();
 		assertTrue(logged.contains("httpStatus=400"));
 		assertTrue(logged.contains("google.error.code=400"));
 		assertTrue(logged.contains("google.error.status=INVALID_ARGUMENT"));
 		assertTrue(logged.contains("google.error.message=Unknown name responseFormat at generation_config"));
+		assertTrue(logged.contains("model=" + MODEL + " attempt=1"));
+		assertTrue(logged.contains("latencyMs="));
 		assertFalse(failure.getReason().contains("responseFormat"));
 		assertNull(capturedLogs.list.get(0).getThrowableProxy());
 	}
@@ -397,7 +572,9 @@ class GeminiClientTest {
 		var io = new java.io.IOException("transport failure", root);
 		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
 				.thenReturn(CompletableFuture.failedFuture(io));
-		var failure = status(502, this::analyze);
+		var failure = failure(502, AiErrorCode.NETWORK, this::analyze);
+		assertTrue(failure.getReason().contains("TLS"));
+		assertTrue(onlyLog().contains("networkKind=TLS"));
 		assertSame(io, failure.getCause().getCause());
 		assertSame(root, failure.getCause().getCause().getCause());
 		String logged = onlyLog();
@@ -443,7 +620,7 @@ class GeminiClientTest {
 				}
 			});
 			upstream.start();
-			var liveClient = new GeminiClient(mapper, true, keys, MODEL, 10,
+			var liveClient = new GeminiClient(mapper, true, keys, MODEL, "", false, 10, 2,
 					"http://127.0.0.1:" + upstream.getAddress().getPort());
 
 			// 1. Concurrent replacement during HTTP 400
@@ -461,7 +638,8 @@ class GeminiClientTest {
 			keys.save(oldKey);
 			var removedFailure = status(503, () -> liveClient.analyze(List.of(IMAGE), media, List.of()));
 			assertTrue(sawExpectedHeader.get());
-			assertTrue(removedFailure.getReason().contains(MODEL) && removedFailure.getReason().contains("NOT_FOUND"));
+			assertTrue(removedFailure.getReason().contains(MODEL));
+			assertEquals("NOT_FOUND", ((AiFailure) removedFailure).detail().googleStatus());
 			String removedLog = onlyLog();
 			assertFalse(removedLog.contains(oldKey));
 			assertTrue(removedLog.contains("Unavailable for [REDACTED]"));
@@ -479,7 +657,7 @@ class GeminiClientTest {
 				if (removeKey) keys.clear(); else keys.save(newKey);
 				return CompletableFuture.failedFuture(new javax.net.ssl.SSLHandshakeException("Handshake failed for " + oldKey));
 			});
-			var netClient = new GeminiClient(http, mapper, true, keys, MODEL, 90);
+			var netClient = client(true, keys::apiKey, MODEL, "", false, 90);
 			var netFailure = status(502, () -> netClient.analyze(List.of(IMAGE), media, List.of()));
 			assertFalse(netFailure.getReason().contains("Handshake"));
 			String netLog = onlyLog();
@@ -498,8 +676,46 @@ class GeminiClientTest {
 		assertTrue(onlyLog().contains("rootCauseMessage=Connection refused"));
 	}
 
-	private String googleError(int code, String status, String message) {
-		return mapper.writeValueAsString(java.util.Map.of("error", java.util.Map.of("code", code, "status", status, "message", message)));
+	@Test
+	void networkFailuresSayWhetherNameLookupConnectionOrHandshakeFailed() {
+		var cases = new java.util.LinkedHashMap<Throwable, String>();
+		var unresolved = new java.net.ConnectException("x");
+		unresolved.initCause(new java.nio.channels.UnresolvedAddressException());
+		cases.put(unresolved, "DNS");
+		cases.put(new java.net.UnknownHostException("generativelanguage.googleapis.com"), "DNS");
+		cases.put(new java.net.ConnectException("Connection refused"), "CONNECT");
+		cases.put(new javax.net.ssl.SSLHandshakeException("PKIX path building failed"), "TLS");
+		cases.put(new java.io.IOException("connection reset"), "IO");
+		for (var entry : cases.entrySet()) {
+			capturedLogs.list.clear();
+			when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+					.thenReturn(CompletableFuture.failedFuture(entry.getKey()));
+			var network = failure(502, AiErrorCode.NETWORK, this::analyze);
+			assertEquals(1, network.detail().attempts(), "a network failure is not retried");
+			assertTrue(onlyLog().contains("networkKind=" + entry.getValue()), onlyLog());
+		}
+		capturedLogs.list.clear();
+		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+				.thenReturn(CompletableFuture.failedFuture(new java.net.http.HttpConnectTimeoutException("connect timed out")));
+		failure(504, AiErrorCode.TIMEOUT, this::analyze);
+		assertTrue(onlyLog().contains("networkKind=CONNECT_TIMEOUT"));
+	}
+
+	private String googleError(int code, String status, String message, String... details) {
+		var error = new java.util.LinkedHashMap<String, Object>(java.util.Map.of("code", code, "status", status, "message", message));
+		if (details.length > 0) error.put("details", java.util.Arrays.stream(details).map(mapper::readTree).toList());
+		return mapper.writeValueAsString(java.util.Map.of("error", error));
+	}
+
+	private AiFailure failureFor(int status, String body) {
+		reply(status, body);
+		return assertThrows(AiFailure.class, this::analyze);
+	}
+
+	private static String attemptOf(String logged) {
+		var matcher = java.util.regex.Pattern.compile("attempt=\\d+").matcher(logged);
+		assertTrue(matcher.find(), logged);
+		return matcher.group();
 	}
 
 	private String onlyLog() {
@@ -518,6 +734,14 @@ class GeminiClientTest {
 	}
 
 	private void analyze() { client.analyze(List.of(IMAGE), media, List.of()); }
+	/** @param code null when any code will do */
+	private static AiFailure failure(int expected, AiErrorCode code, Runnable call) {
+		var error = assertThrows(AiFailure.class, call::run);
+		assertEquals(expected, error.getStatusCode().value());
+		if (code != null) assertEquals(code, error.code());
+		return error;
+	}
+
 	private static ResponseStatusException status(int expected, Runnable call) {
 		var error = assertThrows(ResponseStatusException.class, call::run);
 		assertEquals(expected, error.getStatusCode().value()); return error;

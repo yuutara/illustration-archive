@@ -50,48 +50,154 @@ function mount(fetchImpl, extra = {}) {
     return render;
 }
 
-async function answered(status, body) {
+async function answered(status, body, extra = {}) {
     const urls = [];
     const render = mount(async (url) => {
         urls.push(url);
         return { ok: status < 400, status, json: async () => body };
-    });
+    }, extra);
     actionBtn(render()).listeners.get("click")();
     await new Promise((resolve) => setImmediate(resolve));
-    return { box: render(), urls };
+    return { box: render(), urls, render };
 }
 
-test("a key Gemini refused leads back to Settings and can be retried", async () => {
-    const { box } = await answered(502, { message: "Gemini 拒绝了这次请求。请到设置检查。（HTTP 400 INVALID_ARGUMENT，详情见 logs\\desktop.log）" });
+const buttons = (box) => box.findAll("button", (b) => b.className === "btn").map((b) => b.textContent);
+const failure = (code, overrides = {}) => ({
+    code, message: `${code} 的说明`, retryable: false, openSettings: false, model: "gemini-4-hydrogen",
+    httpStatus: null, googleStatus: null, googleReason: null, retryAfterSeconds: null, attempts: 1,
+    triedModels: ["gemini-4-hydrogen"], fallbackModel: null, ...overrides
+});
+
+test("a key Gemini refused leads back to Settings and shows what Google said, without a pointless retry", async () => {
+    const { box } = await answered(502, failure("KEY_REJECTED", {
+        message: "Gemini 拒绝了这次请求，可能是 API Key 无效或已被停用、项目没有权限或结算有问题。请到设置检查。",
+        openSettings: true, httpStatus: 400, googleStatus: "INVALID_ARGUMENT", googleReason: "API_KEY_INVALID"
+    }));
     assert.equal(box.find("a").href, "/c/settings.html#ai");
-    assert.equal(actionBtn(box).textContent, "重试");
+    assert.equal(box.find("a").textContent, "打开设置");
+    assert.deepEqual(buttons(box), []);
     assert.match(box.allText(), /Gemini 拒绝了这次请求/);
+    assert.match(box.find("pre").textContent, /googleHttp: 400 INVALID_ARGUMENT/);
+    assert.match(box.find("pre").textContent, /googleReason: API_KEY_INVALID/);
 });
 
 test("a passing failure offers a retry, not a trip to Settings", async () => {
-    const { box } = await answered(429, { message: "已达到 Gemini 的额度或速率限制（HTTP 429 RESOURCE_EXHAUSTED），请稍后再试。" });
+    const { box } = await answered(429, failure("RATE_LIMITED", { retryable: true, retryAfterSeconds: 42 }));
     assert.equal(box.find("a"), undefined);
-    assert.equal(actionBtn(box).textContent, "重试");
+    assert.deepEqual(buttons(box), ["重试"]);
+    assert.match(box.find("pre").textContent, /retryAfterSeconds: 42/);
 });
 
-test("model unavailable (404/503 without 未启用) shows exact failure and retry without blaming missing key", async () => {
-    const { box } = await answered(503, { message: "模型 gemini-4-hydrogen 在当前接口不可用（HTTP 404 NOT_FOUND），具体错误见 logs\\desktop.log。" });
-    assert.equal(box.find("a"), undefined);
-    assert.equal(actionBtn(box).textContent, "重试");
-    assert.match(box.allText(), /gemini-4-hydrogen.*404 NOT_FOUND/);
+test("guidance follows code, retryable and openSettings, never the wording of the message", async () => {
+    const lookalike = await answered(503, failure("UPSTREAM_OVERLOADED", {
+        message: "AI 分析未启用？请到设置检查。", retryable: true
+    }));
+    assert.doesNotMatch(lookalike.box.allText(), /还没有填写 Gemini API Key/);
+    assert.equal(lookalike.box.find("a"), undefined, "the words 到设置检查 alone no longer open Settings");
+    assert.deepEqual(buttons(lookalike.box), ["重试"]);
+    const source = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/c-ai.js"), "utf8");
+    assert.doesNotMatch(source, /\/未启用\/|\/到设置检查\//);
+});
+
+test("an unavailable model names itself and points to Settings without blaming a missing key", async () => {
+    const { box } = await answered(503, failure("MODEL_NOT_FOUND", {
+        message: "模型 gemini-4-hydrogen 不可用：当前 Key 看不到它，或它不支持这次请求的参数。可以到设置改选模型。",
+        openSettings: true, httpStatus: 404, googleStatus: "NOT_FOUND"
+    }));
+    assert.equal(box.find("a").href, "/c/settings.html#ai");
+    assert.match(box.allText(), /gemini-4-hydrogen/);
     assert.doesNotMatch(box.allText(), /还没有填写 Gemini API Key/);
 });
 
 test("truncation (MAX_TOKENS) is surfaced with retry", async () => {
-    const { box } = await answered(502, { message: "AI 返回内容超出长度限制被截断（MAX_TOKENS），请重试。" });
-    assert.equal(actionBtn(box).textContent, "重试");
+    const { box } = await answered(502, failure("TRUNCATED", {
+        message: "AI 返回内容超出长度限制被截断（MAX_TOKENS），请重试。", retryable: true, attempts: 2
+    }));
+    assert.deepEqual(buttons(box), ["重试"]);
     assert.match(box.allText(), /MAX_TOKENS/);
+    assert.match(box.find("pre").textContent, /attempts: 2/);
 });
 
 test("the missing key is the one failure with nothing to retry", async () => {
-    const { box } = await answered(503, { message: "AI 分析未启用或后端配置未完成。" });
+    const { box } = await answered(503, failure("KEY_MISSING", { message: "还没有填写 Gemini API Key。", openSettings: true }));
     assert.match(box.allText(), /还没有填写 Gemini API Key/);
     assert.equal(box.find("a").href, "/c/settings.html#ai");
+    assert.equal(box.find("a").textContent, "到设置中填写");
+    assert.deepEqual(buttons(box), []);
+    assert.equal(box.find("details"), undefined);
+});
+
+test("a safety block says so plainly and offers neither retry nor Settings", async () => {
+    const { box } = await answered(422, failure("AI_SAFETY_BLOCKED", {
+        message: "Google 的安全策略拦截了这次分析（IMAGE_SAFETY），重试也不会改变结果。这与 API Key 和网络无关。",
+        googleReason: "IMAGE_SAFETY", httpStatus: 200
+    }));
+    assert.deepEqual(buttons(box), []);
+    assert.equal(box.find("a"), undefined);
+    assert.match(box.allText(), /安全策略拦截/);
+    assert.match(box.allText(), /继续查看原图/);
+    assert.match(box.find("pre").textContent, /code: AI_SAFETY_BLOCKED/);
+});
+
+test("after a timeout the fallback model can be tried by hand, and that request asks for it", async () => {
+    const { box, urls, render } = await answered(504, failure("TIMEOUT", {
+        message: "AI 分析超时，请稍后再试。", retryable: true, fallbackModel: "gemini-3.1-flash-lite"
+    }));
+    assert.deepEqual(buttons(box), ["重试", "用备用模型重试"]);
+    box.findAll("button", (b) => b.textContent === "用备用模型重试")[0].listeners.get("click")();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(urls, ["/api/illustrations/7/ai-analysis", "/api/illustrations/7/ai-analysis?useFallback=true"]);
+    assert.ok(render());
+});
+
+test("technical details list only the checked fields and can be copied", async () => {
+    const copied = [];
+    const { box } = await answered(503, failure("UPSTREAM_OVERLOADED", {
+        message: "Gemini 暂时繁忙（模型 gemini-3.1-flash-lite 过载），请稍后再试。", retryable: true, model: "gemini-3.1-flash-lite",
+        httpStatus: 503, googleStatus: "UNAVAILABLE", attempts: 4, triedModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"]
+    }), { navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } } });
+    const details = box.find("details");
+    assert.equal(details.className, "ai-tech");
+    assert.equal(details.find("summary").textContent, "技术详情");
+    const text = details.find("pre").textContent;
+    assert.equal(text, [
+        "code: UPSTREAM_OVERLOADED", "model: gemini-3.1-flash-lite", "googleHttp: 503 UNAVAILABLE", "attempts: 4",
+        "triedModels: gemini-4-hydrogen → gemini-3.1-flash-lite", "message: Gemini 暂时繁忙（模型 gemini-3.1-flash-lite 过载），请稍后再试。"
+    ].join("\n"));
+    const copy = details.find("button");
+    await copy.listeners.get("click")();
+    assert.deepEqual(copied, [text]);
+    assert.equal(copy.textContent, "已复制");
+});
+
+test("when the clipboard refuses, the copy button says to select the text by hand", async () => {
+    const { box } = await answered(502, failure("NETWORK", { retryable: true }),
+        { navigator: { clipboard: { writeText: async () => { throw new Error("denied"); } } } });
+    const copy = box.find("details").find("button");
+    await copy.listeners.get("click")();
+    assert.equal(copy.textContent, "没能复制，请手动选中");
+});
+
+test("the local server being unreachable offers a retry without technical details", async () => {
+    const render = mount(async () => { throw new Error("offline"); });
+    actionBtn(render()).listeners.get("click")();
+    await new Promise((resolve) => setImmediate(resolve));
+    const box = render();
+    assert.match(box.allText(), /无法连接到本地图库服务/);
+    assert.deepEqual(buttons(box), ["重试"]);
+    assert.equal(box.find("details"), undefined);
+});
+
+test("a result from retries or the fallback names the model and the number of requests; a plain one adds nothing", async () => {
+    const fallback = await answered(200, response([], { model: "gemini-3.1-flash-lite-001", attempts: 4, fallbackUsed: true,
+        triedModels: ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] }));
+    assert.equal(fallback.box.find("p", (n) => n.className === "ai-meta").textContent,
+        "主模型暂不可用，这次由备用模型 gemini-3.1-flash-lite-001 完成，共请求 4 次。");
+    const retried = await answered(200, response([], { attempts: 2, fallbackUsed: false }));
+    assert.equal(retried.box.find("p", (n) => n.className === "ai-meta").textContent,
+        "由 gemini-4-hydrogen 在重试后完成，共请求 2 次。");
+    const plain = await answered(200, response([], { attempts: 1, fallbackUsed: false }));
+    assert.equal(plain.box.find("p", (n) => n.className === "ai-meta"), undefined);
 });
 
 test("before sending, entry says 翻译画面文字, omits model switcher, discloses upload and avoids free promise", () => {

@@ -91,6 +91,30 @@
             <button class="btn" id="ai-clear" type="button" hidden>移除</button>
             <a class="link" data-external href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">获取 API Key</a>
         </div>
+        <div class="set-models" id="ai-models" hidden>
+            <p class="set-limit-title">翻译使用的模型</p>
+            <label class="set-field">
+                <span>主模型</span>
+                <select id="ai-model"></select>
+            </label>
+            <label class="set-field" id="ai-model-custom-field" hidden>
+                <span>主模型 ID（实验）</span>
+                <input id="ai-model-custom" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="例如 gemini-x-preview">
+            </label>
+            <label class="set-field">
+                <span>备用模型</span>
+                <select id="ai-fallback"></select>
+            </label>
+            <label class="set-field" id="ai-fallback-custom-field" hidden>
+                <span>备用模型 ID（实验）</span>
+                <input id="ai-fallback-custom" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="例如 gemini-x-preview">
+            </label>
+            <p class="set-error" id="ai-model-error" role="alert" hidden></p>
+            <div class="set-actions">
+                <button class="btn" id="ai-model-save" type="button">保存模型</button>
+            </div>
+            <p class="set-hint">保存后下一次翻译就生效，不用重启。主模型繁忙、额度用完或不可用时自动改用备用模型，结果里会注明；不设备用模型就不会改用。每次重试或改用备用模型都是一次新请求，可能计费。自定义模型 ID 属于实验功能，按最保守的参数请求，不保证可用。</p>
+        </div>
         <p class="set-note"><b>上传</b>：只有在看图器点“翻译画面文字”时，才会把这件作品的静态图片（最多 4 张，最长边缩到 2048 px）从本机上传到 Google Gemini。<b>费用</b>：Key 所属项目没有启用结算时使用免费额度，用完后会提示稍后再试；启用了结算的项目按 Google 价目计费，所以不能保证一定免费。<b>隐私</b>：使用免费额度时，Google 可能用这些内容改进产品，也可能由人工审核，请不要分析隐私或敏感图片。<b>地区</b>：Gemini API 仅在<a data-external href="https://ai.google.dev/gemini-api/docs/available-regions" target="_blank" rel="noreferrer">官方支持的国家或地区</a>提供，且官方条款要求年满 18 岁并面向专业或商业用途。详见 <a data-external href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noreferrer">Google 官方价格说明</a>。</p>
     </section>
 

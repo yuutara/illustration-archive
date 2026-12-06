@@ -1,4 +1,4 @@
-/* 设置：X 账号、AI 密钥、关闭窗口的方式与数据位置。密钥一旦保存就不再从服务端读回。 */
+/* 设置：X 账号、AI 密钥与模型、关闭窗口的方式与数据位置。密钥一旦保存就不再从服务端读回。 */
 (function () {
     'use strict';
 
@@ -34,7 +34,7 @@
      * 校验失败：输入框标红（aria-invalid，错误态）并轻颤一下（CMotion.shake，只是一次动画）。
      * 两者分开：同一个错误再点一次照样会颤，开始改字时只撤掉红框
      */
-    const VALIDATED = ['x-client-id', 'ai-key'];
+    const VALIDATED = ['x-client-id', 'ai-key', 'ai-model-custom', 'ai-fallback-custom'];
     function invalid(inputId, errorId, text) {
         showError(errorId, text);
         $(inputId).setAttribute('aria-invalid', 'true');
@@ -628,6 +628,88 @@
         });
     }
 
+    /*
+     * 翻译用的主模型与备用模型：选项（内置目录）由服务端给出，保存后下一次翻译生效。
+     * 自定义 ID 标“实验”，先按与服务端相同的规则校验（模型名会拼进请求路径）
+     */
+    const CUSTOM = '__custom__';
+    const MODEL_ID = /^[a-z0-9]+([.-][a-z0-9]+)*$/;
+    const MODEL_ID_RULE = '模型 ID 只能包含小写字母、数字，以及夹在中间的点或连字符，最长 64 个字符';
+    let models = null;
+    let modelBusy = false;
+
+    const tierLabel = (tier) => (tier === 'RECOMMENDED' ? '推荐' : tier === 'FALLBACK' ? '适合做备用' : '实验');
+
+    function option(value, label) {
+        const node = el('option', null, label);
+        node.value = value;
+        return node;
+    }
+
+    function renderModelChoice(kind, value, view) {
+        const none = kind === 'ai-fallback';
+        const select = $(kind);
+        const options = none ? [option('', '不使用备用模型')] : [];
+        view.catalog.forEach((entry) => options.push(option(entry.id, `${entry.displayName}（${tierLabel(entry.tier)}）`)));
+        if (view.customAllowed) options.push(option(CUSTOM, '自定义模型 ID（实验）'));
+        select.replaceChildren(...options);
+        const current = value || '';
+        const listed = (none && current === '') || view.catalog.some((entry) => entry.id === current);
+        select.value = listed ? current : CUSTOM;
+        $(`${kind}-custom`).value = listed ? '' : current;
+        $(`${kind}-custom-field`).hidden = listed;
+    }
+
+    function renderModels(view) {
+        models = view;
+        $('ai-models').hidden = !view;
+        if (!view) return;
+        renderModelChoice('ai-model', view.model, view);
+        renderModelChoice('ai-fallback', view.fallbackModel, view);
+    }
+
+    const chosenModel = (kind) => ($(kind).value === CUSTOM ? $(`${kind}-custom`).value.trim() : $(kind).value);
+
+    function saveModels() {
+        if (modelBusy || !models) return undefined;
+        const model = chosenModel('ai-model');
+        const fallbackModel = chosenModel('ai-fallback');
+        const valid = (id) => id.length <= 64 && MODEL_ID.test(id);
+        if (!valid(model)) { invalid('ai-model-custom', 'ai-model-error', MODEL_ID_RULE); return undefined; }
+        if (fallbackModel && !valid(fallbackModel)) { invalid('ai-fallback-custom', 'ai-model-error', MODEL_ID_RULE); return undefined; }
+        if (fallbackModel === model) { showError('ai-model-error', '备用模型不能和主模型相同'); return undefined; }
+        showError('ai-model-error', '');
+        modelBusy = true;
+        $('ai-model-save').disabled = true;
+        return (async () => {
+            try {
+                renderModels(await send('/api/desktop/settings/ai-models', 'PUT', { model, fallbackModel }));
+                showSaved($('ai-model-save'));
+                toast(models.fallbackModel ? `已保存：主模型 ${models.model}，备用 ${models.fallbackModel}，下一次翻译生效`
+                    : `已保存：主模型 ${models.model}，不使用备用模型`);
+            } catch (e) {
+                showError('ai-model-error', `没有保存：${e.message}`);
+            } finally {
+                modelBusy = false;
+                $('ai-model-save').disabled = false;
+            }
+        })();
+    }
+
+    async function loadModels() {
+        try {
+            renderModels(await send('/api/desktop/settings/ai-models', 'GET'));
+        } catch (e) {
+            renderModels(null);
+        }
+    }
+
+    ['ai-model', 'ai-fallback'].forEach((kind) => $(kind).addEventListener('change', () => {
+        $(`${kind}-custom-field`).hidden = $(kind).value !== CUSTOM;
+        showError('ai-model-error', '');
+    }));
+    $('ai-model-save').addEventListener('click', saveModels);
+
     const closeChoices = () => [...document.querySelectorAll('input[name="close-action"]')];
     let closeAction = 'ASK';
 
@@ -724,5 +806,6 @@
 
     loadConnection();
     loadSettings();
+    loadModels();
     loadMobile();
 })();

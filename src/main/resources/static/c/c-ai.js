@@ -14,7 +14,11 @@
         return node;
     };
 
-    // id → { status: 'loading' | 'ready' | 'error', result, error, needsKey, checkKey }
+    /*
+     * id → { status: 'loading' | 'ready' | 'error', result, failure }
+     * failure 是服务端的结构化错误（code / message / retryable / openSettings / fallbackModel 与技术字段）；
+     * 页面只按 code 与两个布尔值决定怎么引导，不再匹配中文提示
+     */
     const sessions = new Map();
     /*
      * 思考态（V2）：状态文字扫过一道单色流光（样式里的 background-clip: text），并按阶段轮换提示；
@@ -24,7 +28,9 @@
     const STAGE_MS = 1800;
     const enabled = () => !(window.UiCapabilities && window.UiCapabilities.aiAnalysis === false);
 
-    async function analyze(id, rerender) {
+    const LOCAL_FAILURE = { code: 'LOCAL_UNREACHABLE', message: '无法连接到本地图库服务', retryable: true };
+
+    async function analyze(id, rerender, useFallback = false) {
         const existing = sessions.get(id);
         if (existing && existing.status === 'loading') return;
         const session = { status: 'loading', stage: 0, line: null };
@@ -37,16 +43,19 @@
         }, STAGE_MS);
         rerender();
         try {
-            const response = await fetch(`/api/illustrations/${encodeURIComponent(id)}/ai-analysis`, {
+            const query = useFallback ? '?useFallback=true' : '';
+            const response = await fetch(`/api/illustrations/${encodeURIComponent(id)}/ai-analysis${query}`, {
                 method: 'POST', headers: { Accept: 'application/json' }, cache: 'no-store'
             });
             const body = await response.json().catch(() => ({}));
             if (!response.ok) {
                 session.status = 'error';
-                session.error = body.message || `翻译没有完成（${response.status}）`;
-                // 503 也可能是 Gemini 或模型暂时不可用，只有明确提示未启用时才引导去填 Key
-                session.needsKey = response.status === 503 && /未启用/.test(session.error);
-                session.checkKey = /到设置检查/.test(session.error);
+                session.failure = {
+                    ...body,
+                    code: typeof body.code === 'string' ? body.code : 'UPSTREAM_ERROR',
+                    message: body.message || `翻译没有完成（${response.status}）`,
+                    retryable: typeof body.retryable === 'boolean' ? body.retryable : response.status >= 500
+                };
             } else {
                 session.status = 'ready';
                 session.result = body;
@@ -54,11 +63,50 @@
             }
         } catch (e) {
             session.status = 'error';
-            session.error = '无法连接到本地图库服务';
+            session.failure = LOCAL_FAILURE;
         }
         clearInterval(session.ticker);
         session.line = null;
         rerender();
+    }
+
+    // 可复制的技术详情：只列服务端给出的已校验字段（不含 Key、图片或 Google 原文）
+    function technicalText(failure) {
+        const lines = [`code: ${failure.code}`];
+        if (failure.model) lines.push(`model: ${failure.model}`);
+        if (failure.httpStatus != null) lines.push(`googleHttp: ${failure.httpStatus}${failure.googleStatus ? ` ${failure.googleStatus}` : ''}`);
+        else if (failure.googleStatus) lines.push(`googleStatus: ${failure.googleStatus}`);
+        if (failure.googleReason) lines.push(`googleReason: ${failure.googleReason}`);
+        if (failure.retryAfterSeconds != null) lines.push(`retryAfterSeconds: ${failure.retryAfterSeconds}`);
+        if (failure.attempts) lines.push(`attempts: ${failure.attempts}`);
+        if (Array.isArray(failure.triedModels) && failure.triedModels.length) lines.push(`triedModels: ${failure.triedModels.join(' → ')}`);
+        lines.push(`message: ${failure.message}`);
+        return lines.join('\n');
+    }
+
+    function renderTechnical(section, failure) {
+        const details = section.appendChild(el('details', 'ai-tech'));
+        details.appendChild(el('summary', null, '技术详情'));
+        const text = technicalText(failure);
+        details.appendChild(el('pre', null, text));
+        const copy = details.appendChild(el('button', 'link ai-copy', '复制'));
+        copy.type = 'button';
+        copy.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                copy.textContent = '已复制';
+            } catch (e) {
+                copy.textContent = '没能复制，请手动选中';
+            }
+        });
+    }
+
+    // 结果来自重试或备用模型时注明实际模型与请求次数（每次请求都可能计费）；一次成功不加注
+    function resultMeta(result) {
+        const attempts = Number(result.attempts) || 1;
+        if (result.fallbackUsed) return `主模型暂不可用，这次由备用模型 ${result.model} 完成，共请求 ${attempts} 次。`;
+        if (attempts > 1) return `由 ${result.model} 在重试后完成，共请求 ${attempts} 次。`;
+        return null;
     }
 
     function buildGroups(result) {
@@ -131,10 +179,10 @@
         const section = el('section', 'ai-section');
         section.appendChild(el('h3', null, 'AI 翻译'));
         const session = sessions.get(work.id);
-        const start = (label) => {
+        const start = (label, useFallback = false) => {
             const button = el('button', 'btn', label);
             button.type = 'button';
-            button.addEventListener('click', () => analyze(work.id, rerender));
+            button.addEventListener('click', () => analyze(work.id, rerender, useFallback));
             return button;
         };
         const settingsLink = (label) => {
@@ -157,17 +205,25 @@
             skeleton.setAttribute('aria-hidden', 'true');
             for (let i = 0; i < 3; i++) skeleton.appendChild(el('span'));
         } else if (session.status === 'error') {
-            if (session.needsKey) {
+            const failure = session.failure;
+            if (failure.code === 'KEY_MISSING') {
                 section.appendChild(el('p', 'ai-note', '还没有填写 Gemini API Key。'));
                 section.appendChild(settingsLink('到设置中填写'));
             } else {
-                section.appendChild(el('p', 'ai-error', session.error));
-                section.appendChild(start('重试'));
-                if (session.checkKey) section.appendChild(settingsLink('打开设置'));
+                section.appendChild(el('p', 'ai-error', failure.message));
+                if (failure.code === 'AI_SAFETY_BLOCKED') {
+                    section.appendChild(el('p', 'ai-note', '这件作品的图片被 Google 判定为不适合分析，可以继续查看原图。'));
+                }
+                if (failure.retryable) section.appendChild(start('重试'));
+                if (failure.fallbackModel) section.appendChild(start('用备用模型重试', true));
+                if (failure.openSettings) section.appendChild(settingsLink('打开设置'));
+                if (failure.code !== 'LOCAL_UNREACHABLE') renderTechnical(section, failure);
             }
         } else {
             if (session.fresh) { section.className += ' is-arriving'; session.fresh = false; }
             renderResult(section, session.result);
+            const meta = resultMeta(session.result);
+            if (meta) section.appendChild(el('p', 'ai-meta', meta));
             section.appendChild(el('p', 'ai-note', 'AI 的结果可能有误，尤其是看不清的文字。关闭应用后不保留。'));
         }
         box.appendChild(section);

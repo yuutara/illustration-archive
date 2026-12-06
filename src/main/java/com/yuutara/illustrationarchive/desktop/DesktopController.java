@@ -1,6 +1,8 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import com.yuutara.illustrationarchive.service.GeminiClient;
 import com.yuutara.illustrationarchive.service.GeminiKeyStore;
+import com.yuutara.illustrationarchive.service.GeminiModels;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -41,11 +43,12 @@ public class DesktopController {
 	private final DesktopActivation activation;
 	private final DesktopEvidence evidence;
 	private final GeminiKeyStore geminiKeys;
+	private final GeminiClient gemini;
 	private final DataFolderUsage storageUsage;
 	private final Path home;
 
 	public DesktopController(XAuthorizationService authorization, DesktopSettings settings, DesktopExternal external,
-			DesktopActivation activation, DesktopEvidence evidence, GeminiKeyStore geminiKeys,
+			DesktopActivation activation, DesktopEvidence evidence, GeminiKeyStore geminiKeys, GeminiClient gemini,
 			DataFolderUsage storageUsage, @Value("${" + DesktopServer.HOME_PROPERTY + "}") String home) {
 		this.authorization = authorization;
 		this.settings = settings;
@@ -53,6 +56,7 @@ public class DesktopController {
 		this.activation = activation;
 		this.evidence = evidence;
 		this.geminiKeys = geminiKeys;
+		this.gemini = gemini;
 		this.storageUsage = storageUsage;
 		this.home = Path.of(home);
 	}
@@ -79,6 +83,21 @@ public class DesktopController {
 	}
 
 	public record KeyRequest(String apiKey) {
+	}
+
+	/**
+	 * The models analysis uses now. {@code fallbackModel} is null when there is none; {@code catalog} lists the built-in
+	 * models, and any other valid ID is allowed as an experiment while {@code customAllowed}.
+	 */
+	public record AiModelsView(String model, String fallbackModel, String defaultModel, boolean customAllowed,
+			List<CatalogModel> catalog) {
+	}
+
+	public record CatalogModel(String id, String displayName, GeminiModels.Tier tier) {
+	}
+
+	/** {@code fallbackModel} null or blank turns the fallback off. */
+	public record AiModelsRequest(String model, String fallbackModel) {
 	}
 
 	public record LinkRequest(String url) {
@@ -168,6 +187,31 @@ public class DesktopController {
 		geminiKeys.clear();
 		evidence.keyChanged();
 		return ResponseEntity.noContent().build();
+	}
+
+	@GetMapping("/api/desktop/settings/ai-models")
+	public AiModelsView aiModels() {
+		var options = gemini.modelOptions();
+		String chosen = settings.aiModel();
+		String chosenFallback = settings.aiFallbackModel();
+		String model = chosen == null || chosen.isBlank() ? options.defaultModel() : chosen.trim();
+		String fallback = chosenFallback == null ? options.defaultFallback() : chosenFallback.trim();
+		return new AiModelsView(model, fallback == null || fallback.isEmpty() ? null : fallback, options.defaultModel(),
+				options.customAllowed(), options.catalog().stream()
+						.map(entry -> new CatalogModel(entry.id(), entry.displayName(), entry.tier())).toList());
+	}
+
+	/** Takes effect from the next analysis; nothing is sent to Google here. */
+	@PutMapping("/api/desktop/settings/ai-models")
+	public AiModelsView saveAiModels(@RequestBody AiModelsRequest request) {
+		String model = gemini.allowedModel(request.model()).id();
+		String fallback = request.fallbackModel() == null || request.fallbackModel().isBlank()
+				? "" : gemini.allowedModel(request.fallbackModel()).id();
+		if (fallback.equals(model)) {
+			throw new IllegalArgumentException("备用模型不能和主模型相同。");
+		}
+		settings.saveAiModels(model, fallback);
+		return aiModels();
 	}
 
 	@GetMapping("/api/desktop/storage-usage")

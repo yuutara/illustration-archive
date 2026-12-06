@@ -559,6 +559,7 @@ Codex 只读 Review 指出两点，均只改 `DesktopServer` 的桌面启动参�
 | X 凭据 | `X_OAUTH_CLIENT_ID` + `X_OAUTH_CLIENT_SECRET`，机密客户端 | 设置页的 Client ID，存 `<home>\config\settings.properties`；固定不用 Secret |
 | X token | `./config/x-oauth-tokens.properties`（`x.oauth.credential-file` 可改），没有 `client_id` | `<home>\config\x-oauth-tokens.properties`，带 `client_id` 和 `login_id`，刷新时不用 Secret |
 | Gemini Key | `GEMINI_API_KEY`，`AI_ANALYSIS_ENABLED` 控制开关 | 设置页保存到 `<home>\config\gemini-key.txt`，环境变量和配置文件都不读，无需重启 |
+| Gemini 模型 | `GEMINI_MODEL`、`GEMINI_FALLBACK_MODEL`、`GEMINI_ALLOW_CUSTOM_MODEL` | 设置页的主模型 / 备用模型，存 `settings.properties`（`ai.model`、`ai.fallback-model`），每次请求读取、免重启；命令行只给默认值（`gemini-4-hydrogen`、无备用、允许实验 ID） |
 
 命令行参数是最高优先级的属性来源，所以环境变量进不来。`<home>` 默认是 `%LOCALAPPDATA%\IllustrationArchive`。两边互不读取，也不自动导入。`config` 里的文件没有加密。
 
@@ -906,6 +907,15 @@ Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
 
 - **空间占用（`2e2e50a`）**：设置页 `#data` 只读统计当前数据目录 7 类互斥占用与所在磁盘余量，专用单线程后台执行、30 秒防抖、不占 `MaintenanceGate` 且闸门关闭时中止丢弃结果，跳过符号链接与 Windows NTFS 联接点；A 级全量（Java 711/711、JS 561/561、5 万文件压测 `GET` 6–31 ms / 闸门关闭 0 ms / 全量统计 457 ms）与隔离验收服务 B 级（含 `unreadable` / `low-disk` / `fail`）通过；真实窗口下子目录打开与统计中创建备份待打包验收。
 - **5 套天色主题（`a9f864b` 及隔离 B 级观感定稿）**：`theme-quiet.css` 与 `theme-mode.js` 在经典 3 套之后新增 `bluehour`、`firstlight`、`haze`、`sunset`、`dusk`（各含浅/深两套令牌）；设置页 `#look` 分「经典」「天色」两组并按时刻展示四段渐变卡片；手机配对页 `m/pair.html` 保持简洁不扩名单（选天色时回退中性）。经隔离验收服务 B 级实机对比后，从顶部 620px `--wash-1` / `--wash-2` 迭代定稿为视口固定四段垂直天幕（`--sky-1..4`、`180deg`、`body::before`、`--well` 微透卡片面）并校准全色阶 WCAG 对比度；JS 565/565 与用户隔离 B 级观感（5 套浅/深配色、切换动画与含晨雾浅色在内的空间占用分段条）均已通过（定稿改动待提交）。
+
+## AI 稳定性（R5.2，2026-12-05）
+
+- **模型可选、免重启**：`GeminiModels` 是代码内置目录（ID、显示名、思考参数形式、是否结构化输出、推荐 / 备用 / 实验）。`DesktopSettings` 实现 `AiModelSettings`，`GeminiClient` 每次请求读取；`DesktopServer` 的 `gemini.model` 仍走命令行，但只作默认值，挡住给服务端用的 `GEMINI_MODEL` 环境变量。设置页走 `GET/PUT /api/desktop/settings/ai-models`（`/api/desktop/settings` 字段契约不变）；保存只写文件，不向 Google 发请求。
+- **路径注入**：模型名直接拼进 `/v1beta/models/{id}:generateContent`，后端按 `^[a-z0-9]+([.-][a-z0-9]+)*$`（≤ 64）校验，保存与每次请求都校验；页面先用同一规则提示。实验 ID 不发 `thinkingConfig`。
+- **编排**：`GeminiClient` 负责选模型、并发上限（公平 `Semaphore`，2）、90 秒共享总时限、重试 / 回退 / 熔断；单次请求、分类和脱敏日志在 `GeminiCall`；熔断在 `GeminiCircuitBreaker`。核对 Spring 7 后只用了 `ExponentialBackOff` 算过载退避：`RetryTemplate` 的退避拿不到失败原因（`RetryInfo`、按类别不同的次数）、休眠不能替换为测试时钟；`@ConcurrencyLimit` 只能无限阻塞或直接拒绝，不能计入总时限。没有新增依赖。
+- **错误契约**：`AiFailure`（`ResponseStatusException` 子类）带 `AiErrorCode` 与只含已校验值的明细，`AiErrorResponse` 序列化；看图器 `c-ai.js` 去掉 `/未启用/`、`/到设置检查/` 正则，按 `code` / `retryable` / `openSettings` / `fallbackModel` 给“重试”“用备用模型重试”“打开设置”，错误卡可复制技术详情；结果来自重试或备用模型时注明实际模型与请求次数。
+- **验收用假服务**：`FakeIntegrations` 新增 `fake-safety-key`（安全拦截）与 `fake-busy-key`（默认模型过载；在设置里选上备用模型即可看到回退标注），无效 Key 的假回应带 `API_KEY_INVALID`。
+- **A 级证据**：Windows 全量回归通过（Java 780 run / 0 fail / 22 opt-in skipped，JS 589/589），细节见 [PROJECT_STATE](PROJECT_STATE.md)。待验收：Codex C 级独立复核（Key 脱敏、跨层错误契约与编排边界）、设置页与错误卡真窗观感（B 级）、真实 Gemini（D 级，未授权）。
 
 ## 已知问题与后续候选
 

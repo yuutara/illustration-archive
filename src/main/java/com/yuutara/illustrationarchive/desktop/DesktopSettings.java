@@ -1,5 +1,6 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import com.yuutara.illustrationarchive.service.AiModelSettings;
 import com.yuutara.illustrationarchive.service.XLikeSyncReadLimit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -20,7 +21,7 @@ import java.util.Properties;
 /** Non-secret preferences from Settings, in {@code <home>\config\settings.properties}. Tokens and keys live elsewhere. */
 @Component
 @Profile(DesktopServer.PROFILE)
-public class DesktopSettings implements XLikeSyncReadLimit {
+public class DesktopSettings implements XLikeSyncReadLimit, AiModelSettings {
 
 	/** The choices Settings offers for "read at most this many Likes per sync". Every one fits the page budget. */
 	public static final List<Integer> X_READ_LIMITS = List.of(25, 50, 100, 200);
@@ -34,6 +35,8 @@ public class DesktopSettings implements XLikeSyncReadLimit {
 	private static final String X_VERIFIED_ACCOUNT = "x.verified-account";
 	private static final String AI_VERIFIED_KEY = "ai.verified-key";
 	private static final String AI_VERIFIED_AT = "ai.verified-at";
+	private static final String AI_MODEL = "ai.model";
+	private static final String AI_FALLBACK_MODEL = "ai.fallback-model";
 	private static final String MOBILE_ENABLED = "mobile.enabled";
 	private static final String MOBILE_ADDRESS = "mobile.address";
 	private static final String MOBILE_X_INBOX_ENABLED = "mobile.x-inbox.enabled";
@@ -129,6 +132,26 @@ public class DesktopSettings implements XLikeSyncReadLimit {
 		change(() -> {
 			values.remove(AI_VERIFIED_KEY);
 			values.remove(AI_VERIFIED_AT);
+		});
+	}
+
+	/** Null until the user picks one in Settings; the launcher's {@code gemini.model} applies until then. */
+	@Override
+	public synchronized String aiModel() {
+		return values.getProperty(AI_MODEL);
+	}
+
+	/** Null until the user saves a choice; blank means they chose no fallback. */
+	@Override
+	public synchronized String aiFallbackModel() {
+		return values.getProperty(AI_FALLBACK_MODEL);
+	}
+
+	/** Both at once, so a request never sees a new primary with the old fallback. Callers check the IDs first. */
+	public synchronized void saveAiModels(String model, String fallbackModel) {
+		change(() -> {
+			values.setProperty(AI_MODEL, model);
+			values.setProperty(AI_FALLBACK_MODEL, fallbackModel == null ? "" : fallbackModel);
 		});
 	}
 

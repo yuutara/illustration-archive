@@ -21,7 +21,8 @@ import java.util.stream.IntStream;
  * Loopback stand-ins for X and Gemini, so the whole configure, authorize, sync and analyze path can be reviewed in a
  * browser with no account, no spending and no way out. The outcome depends only on the made-up value typed in:
  * {@link #REJECTED_CLIENT} fails the token exchange, {@link #GOOD_KEY} analyzes, {@link #QUOTA_KEY} is rate limited,
- * and any other key is refused. The authorize page offers allow, deny and fail.
+ * {@link #SAFETY_KEY} is stopped by a safety block, {@link #BUSY_KEY} finds the default model overloaded (pick a fallback
+ * in Settings to see it used), and any other key is refused. The authorize page offers allow, deny and fail.
  */
 final class FakeIntegrations implements AutoCloseable {
 
@@ -30,6 +31,8 @@ final class FakeIntegrations implements AutoCloseable {
 	static final String QUOTA_KEY = "fake-quota-key";
 	static final String TRUNCATE_KEY = "fake-truncate-key";
 	static final String NO_HYDROGEN_KEY = "fake-no-hydrogen-key";
+	static final String SAFETY_KEY = "fake-safety-key";
+	static final String BUSY_KEY = "fake-busy-key";
 	static final String ACCOUNT = "fake_collector";
 	private static final String USER_ID = "4242";
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -97,10 +100,15 @@ final class FakeIntegrations implements AutoCloseable {
 			reply(exchange, 429, "{\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"fake quota\"}}");
 		} else if (NO_HYDROGEN_KEY.equals(key) && hydrogen) {
 			reply(exchange, 404, "{\"error\":{\"code\":404,\"status\":\"NOT_FOUND\",\"message\":\"models/gemini-4-hydrogen is not found\"}}");
+		} else if (BUSY_KEY.equals(key) && hydrogen) {
+			reply(exchange, 503, "{\"error\":{\"code\":503,\"status\":\"UNAVAILABLE\",\"message\":\"The model is overloaded.\"}}");
+		} else if (SAFETY_KEY.equals(key)) {
+			reply(exchange, 200, "{\"candidates\":[{\"finishReason\":\"IMAGE_SAFETY\"}]}");
 		} else if (TRUNCATE_KEY.equals(key)) {
 			reply(exchange, 200, "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"{\"}]}}]}");
-		} else if (!GOOD_KEY.equals(key) && !NO_HYDROGEN_KEY.equals(key)) {
-			reply(exchange, 400, "{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\",\"message\":\"fake rejection\"}}");
+		} else if (!GOOD_KEY.equals(key) && !NO_HYDROGEN_KEY.equals(key) && !BUSY_KEY.equals(key)) {
+			reply(exchange, 400, "{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\",\"message\":\"fake rejection\","
+					+ "\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_INVALID\"}]}}");
 		} else {
 			int images = (int) request.path("contents").get(0).path("parts").valueStream()
 					.filter(part -> part.has("inlineData")).count();

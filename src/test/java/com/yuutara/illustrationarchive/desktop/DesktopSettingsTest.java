@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DesktopSettingsTest {
@@ -30,5 +31,16 @@ class DesktopSettingsTest {
 		assertEquals(50, settings.reads());
 		settings.saveReads(100);
 		assertEquals(100, new DesktopSettings(home.toString()).reads());
+	}
+
+	@Test
+	void theModelChoiceIsUnsetUntilSavedAndBothModelsAreKeptTogether(@TempDir Path home) {
+		DesktopSettings settings = new DesktopSettings(home.toString());
+		assertNull(settings.aiModel(), "the launcher default applies until the user picks one");
+		assertNull(settings.aiFallbackModel());
+		settings.saveAiModels("gemini-3.1-flash-lite", null);
+		DesktopSettings reread = new DesktopSettings(home.toString());
+		assertEquals("gemini-3.1-flash-lite", reread.aiModel());
+		assertEquals("", reread.aiFallbackModel(), "blank means the user chose no fallback");
 	}
 }
