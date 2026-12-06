@@ -265,6 +265,46 @@ class GeminiResilienceTest {
 	}
 
 	@Test
+	void anAnswerAlreadyCompleteWhenTheDeadlineHasPassedIsATimeoutEvenWhenItIsGood() {
+		// The 91st second of a 90 second budget: an already completed future would still hand its answer to get(0).
+		script.add(request -> new Reply(200, success(PRIMARY), TimeUnit.SECONDS.toNanos(91)));
+		var late = fails(client(FALLBACK, 90), false);
+		assertEquals(AiErrorCode.TIMEOUT, late.code());
+		assertEquals(List.of(PRIMARY), calls);
+		assertEquals(1, late.detail().attempts());
+		assertEquals(List.of(PRIMARY), late.detail().triedModels());
+		assertEquals(FALLBACK, late.detail().fallbackModel());
+		assertTrue(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("stage=before-wait")));
+	}
+
+	@Test
+	void anAnswerThatArrivesDuringTheWaitButAfterTheDeadlineIsATimeoutEvenWhenItIsGood() {
+		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenAnswer(invocation -> {
+			calls.add(PRIMARY);
+			@SuppressWarnings("unchecked") HttpResponse<String> response = mock(HttpResponse.class);
+			when(response.statusCode()).thenReturn(200);
+			when(response.body()).thenReturn(success(PRIMARY));
+			var pending = new CompletableFuture<HttpResponse<String>>();
+			Thread.ofVirtual().start(() -> {
+				try {
+					Thread.sleep(50);
+				} catch (InterruptedException e) {
+					return;
+				}
+				now.addAndGet(TimeUnit.SECONDS.toNanos(91));
+				pending.complete(response);
+			});
+			return pending;
+		});
+		var late = fails(client(FALLBACK, 90), false);
+		assertEquals(AiErrorCode.TIMEOUT, late.code());
+		assertEquals(List.of(PRIMARY), calls);
+		assertEquals(FALLBACK, late.detail().fallbackModel());
+		assertTrue(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("stage=after-response httpStatus=200")));
+		assertTrue(logs.list.stream().noneMatch(event -> event.getFormattedMessage().contains("succeeded")));
+	}
+
+	@Test
 	void aClientThatTakesTheWholeBudgetToBuildSendsNothing() {
 		var builds = new java.util.concurrent.atomic.AtomicInteger();
 		var slowToBuild = new GeminiClient(() -> {
@@ -357,6 +397,42 @@ class GeminiResilienceTest {
 	}
 
 	@Test
+	void anAnalysisAlreadyInFlightMovesToTheFallbackOnceAnotherOneOpensTheBreaker() {
+		var client = client(FALLBACK, 90);
+		var other = new java.util.concurrent.atomic.AtomicReference<AiAnalysisResponse>();
+		// While the first analysis waits for its first answer, a second one sees three overloads and opens the breaker.
+		script.add(request -> {
+			other.set(analyze(client));
+			return new Reply(503, overloaded(), 0);
+		});
+		then(3, 503, overloaded());
+		ok(FALLBACK);
+		ok(FALLBACK);
+		var first = analyze(client);
+		assertTrue(other.get().fallbackUsed());
+		assertEquals(List.of(PRIMARY, PRIMARY, PRIMARY, PRIMARY, FALLBACK, FALLBACK), calls,
+				"after its back-off the first analysis does not retry the cooling-down primary");
+		assertTrue(first.fallbackUsed());
+		assertEquals(2, first.attempts());
+		assertEquals(List.of(PRIMARY, FALLBACK), first.triedModels());
+		assertTrue(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("is cooling down")));
+	}
+
+	@Test
+	void withoutAFallbackAnOpenBreakerDoesNotStopTheRetries() {
+		var client = client("", 90);
+		var other = new java.util.concurrent.atomic.AtomicReference<AiFailure>();
+		script.add(request -> {
+			other.set(assertThrows(AiFailure.class, () -> analyze(client)));
+			return new Reply(503, overloaded(), 0);
+		});
+		then(3, 503, overloaded());
+		ok(PRIMARY);
+		assertFalse(analyze(client).fallbackUsed(), "with nowhere else to go, the primary is retried as before");
+		assertEquals(AiErrorCode.UPSTREAM_OVERLOADED, other.get().code());
+	}
+
+	@Test
 	void theBreakerCountsOnlyAnUnbrokenRunWithinTwoMinutes() {
 		var breaker = new GeminiCircuitBreaker(now::get);
 		breaker.overloaded(PRIMARY);
@@ -438,7 +514,9 @@ class GeminiResilienceTest {
 			assertEquals(0, queued.detail().attempts());
 			assertEquals(1, calls.size());
 			release.countDown();
-			first.get(20, TimeUnit.SECONDS);
+			// The held request answered after its own 1 s budget, so even its good answer is a timeout.
+			var held = assertThrows(java.util.concurrent.ExecutionException.class, () -> first.get(20, TimeUnit.SECONDS));
+			assertEquals(AiErrorCode.TIMEOUT, assertInstanceOf(AiFailure.class, held.getCause()).code());
 		} finally {
 			release.countDown();
 			pool.shutdownNow();

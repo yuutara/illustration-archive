@@ -91,7 +91,7 @@ class GeminiClientTest {
 	}
 
 	private String envelope(String result) {
-		return mapper.writeValueAsString(java.util.Map.of("modelVersion", MODEL + "-version", "candidates", List.of(
+		return mapper.writeValueAsString(java.util.Map.of("modelVersion", MODEL + "-001", "candidates", List.of(
 				java.util.Map.of("finishReason", "STOP", "content", java.util.Map.of("parts", List.of(java.util.Map.of("text", result)))))));
 	}
 
@@ -107,7 +107,7 @@ class GeminiClientTest {
 		assertEquals(2, result.pages().size());
 		assertEquals(inputs, result.analyzedAssets());
 		assertEquals(skipped, result.skippedAssets());
-		assertEquals(MODEL + "-version", result.model());
+		assertEquals(MODEL + "-001", result.model());
 		verify(http).sendAsync(argThat(request -> {
 			assertEquals("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent", request.uri().toString());
 			assertEquals("POST", request.method());
@@ -503,7 +503,8 @@ class GeminiClientTest {
 		assertTrue(logged.contains("httpStatus=400"));
 		assertTrue(logged.contains("google.error.code=400"));
 		assertTrue(logged.contains("google.error.status=INVALID_ARGUMENT"));
-		assertTrue(logged.contains("google.error.message=Unknown name responseFormat at generation_config"));
+		assertTrue(logged.contains("google.error.messageMatch=model-parameter"), logged);
+		assertFalse(logged.contains("responseFormat"), "Google's own words are never logged");
 		assertTrue(logged.contains("model=" + MODEL + " attempt=1"));
 		assertTrue(logged.contains("latencyMs="));
 		assertFalse(failure.getReason().contains("responseFormat"));
@@ -519,30 +520,45 @@ class GeminiClientTest {
 	}
 
 	@Test
-	void malformedResponseLogsOnlySingleLineRedactedBoundedSnippet() {
-		reply(502, "Bad gateway\r\nfor test-only-key " + "timeout ".repeat(200));
+	void aMalformedBodyIsDescribedByItsShapeAndLengthOnly() {
+		String body = "Bad gateway\r\nfor test-only-key " + "timeout ".repeat(200);
+		reply(502, body);
 		status(502, this::analyze);
 		String logged = onlyLog();
-		assertTrue(logged.contains("httpStatus=502"));
-		assertTrue(logged.contains("Bad gateway"));
+		assertTrue(logged.contains("httpStatus=502 responseShape=text responseChars=" + body.length()), logged);
+		assertFalse(logged.contains("Bad gateway"));
 		assertFalse(logged.contains("test-only-key"));
 		assertFalse(logged.contains("\n"));
-		assertFalse(logged.contains("\r"));
-		String snippet = logged.substring(logged.indexOf("responseSnippet=") + "responseSnippet=".length());
-		assertTrue(snippet.length() <= 512);
-		assertTrue(snippet.endsWith("…[truncated]"));
+		for (var shape : java.util.Map.of("<html>proxy</html>", "markup", "{\"oops\":1}", "json-object", " ", "empty").entrySet()) {
+			capturedLogs.list.clear();
+			reply(502, shape.getKey());
+			status(502, this::analyze);
+			assertTrue(onlyLog().contains("responseShape=" + shape.getValue()), onlyLog());
+		}
 	}
 
 	@Test
-	void reflectedHeadersPromptAndRequestBodyNeverReachLogs() {
-		var fragments = List.of("Authorization: Bearer other-secret", "x-goog-api-key: other-secret",
-				"GEMINI_API_KEY=other-secret", "data:image/jpeg;base64,AQ==", "inlineData: other-image");
-		for (String fragment : fragments) {
-			capturedLogs.list.clear();
-			reply(400, googleError(400, "INVALID_ARGUMENT", fragment));
-			status(502, this::analyze);
-			assertTrue(onlyLog().contains("google.error.message=[request data omitted]"));
-			assertFalse(onlyLog().contains(fragment));
+	void noTextGoogleSendsBackReachesTheLogHoweverItIsSplitOrEncoded() {
+		// Redaction cannot catch these: the sent key split over two lines, in pieces, and an image fragment.
+		String key = "test-only-key";
+		var echoes = List.of("Authorization: Bearer other-secret", "x-goog-api-key: other-secret", "GEMINI_API_KEY=other-secret",
+				"data:image/jpeg;base64,AQ==", "inlineData: other-image", "Image bytes AQ== and " + "Ab9/".repeat(100),
+				"Rejected test-only-\nkey", "Rejected test-on ly-key", "part one test-o, part two nly-key",
+				"Key AIzaSyFAKE0123456789abcdefghijklmnopq denied", "/9j/4AAQSkZJRgABAQ fragment");
+		for (String echo : echoes) {
+			for (int status : List.of(400, 403, 404, 429, 503)) {
+				capturedLogs.list.clear();
+				reply(status, googleError(status, "INVALID_ARGUMENT", echo));
+				assertThrows(AiFailure.class, this::analyze);
+				for (var event : capturedLogs.list) {
+					String logged = event.getFormattedMessage();
+					for (String piece : List.of("test-o", "ly-key", "other-secret", "AQ==", "Ab9/", "AIzaSy", "/9j/4AAQ", "Rejected",
+							"Bearer", "inlineData", "fragment", key)) {
+						assertFalse(logged.contains(piece), piece + " in " + logged);
+					}
+					assertFalse(logged.contains("\n"));
+				}
+			}
 		}
 		for (boolean echoFullBody : List.of(false, true)) {
 			capturedLogs.list.clear();
@@ -555,35 +571,10 @@ class GeminiClientTest {
 				return CompletableFuture.completedFuture(response);
 			});
 			status(502, this::analyze);
-			assertTrue(onlyLog().contains("[request data omitted]"));
 			assertFalse(onlyLog().contains("按提供的图片顺序"));
 			assertFalse(onlyLog().contains("inlineData"));
 			assertFalse(onlyLog().contains("generationConfig"));
 		}
-	}
-
-	@Test
-	void bareImageDataAndLongEncodedTextAreRemovedBeforeTruncation() {
-		reply(403, googleError(403, "PERMISSION_DENIED", "Image bytes AQ== and " + "Ab9/".repeat(100)));
-		status(502, this::analyze);
-		assertFalse(onlyLog().contains("AQ=="));
-		assertFalse(onlyLog().contains("Ab9/"));
-		assertTrue(onlyLog().contains("[image omitted]"));
-		assertTrue(onlyLog().contains("[encoded data omitted]"));
-	}
-
-	@Test
-	void keyShapedTextInGooglesMessageIsOmittedWhileLongWordsAndNumbersStayReadable() {
-		// Not the key this request sent (that one is replaced exactly), but shaped like one.
-		String otherKey = "AIzaSyFAKE0123456789abcdefghijklmnopq";
-		reply(403, googleError(403, "PERMISSION_DENIED", "Key " + otherKey + " denied for metric "
-				+ "generativelanguage.googleapis.com/generate_content_free_tier_requests on project 123456789012345678901234"));
-		status(502, this::analyze);
-		String logged = onlyLog();
-		assertFalse(logged.contains(otherKey), logged);
-		assertTrue(logged.contains("Key [token omitted] denied"), logged);
-		assertTrue(logged.contains("generate_content_free_tier_requests"), logged);
-		assertTrue(logged.contains("project 123456789012345678901234"), logged);
 	}
 
 	@Test
@@ -595,11 +586,12 @@ class GeminiClientTest {
 		var failure = failure(502, AiErrorCode.NETWORK, this::analyze);
 		assertTrue(failure.getReason().contains("TLS"));
 		assertTrue(onlyLog().contains("networkKind=TLS"));
-		assertNull(failure.getCause(), "the TLS message carries the key: only class names and the redacted message are kept");
+		assertNull(failure.getCause(), "the TLS message carries the key: only class names are kept");
 		String logged = onlyLog();
 		assertTrue(logged.contains("exceptionClass=java.util.concurrent.ExecutionException"));
 		assertTrue(logged.contains("rootCauseClass=javax.net.ssl.SSLHandshakeException"));
-		assertTrue(logged.contains("rootCauseMessage=Handshake failed for [REDACTED]"));
+		assertFalse(logged.contains("rootCauseMessage"), "an exception's message is never logged");
+		assertFalse(logged.contains("Handshake failed"));
 		assertFalse(logged.contains("test-only-key"));
 		assertFalse(logged.contains("AQ=="));
 		assertFalse(logged.contains("\n"));
@@ -649,7 +641,7 @@ class GeminiClientTest {
 			assertTrue(replacedFailure.getReason().contains("到设置检查"));
 			String replacedLog = onlyLog();
 			assertFalse(replacedLog.contains(oldKey));
-			assertTrue(replacedLog.contains("Rejected credential [REDACTED]"));
+			assertFalse(replacedLog.contains("Rejected credential"), replacedLog);
 
 			// 2. Concurrent removal during HTTP 404
 			capturedLogs.list.clear();
@@ -661,7 +653,7 @@ class GeminiClientTest {
 			assertEquals("NOT_FOUND", ((AiFailure) removedFailure).detail().googleStatus());
 			String removedLog = onlyLog();
 			assertFalse(removedLog.contains(oldKey));
-			assertTrue(removedLog.contains("Unavailable for [REDACTED]"));
+			assertFalse(removedLog.contains("Unavailable for"), removedLog);
 		} finally {
 			upstream.stop(0);
 		}
@@ -681,7 +673,8 @@ class GeminiClientTest {
 			assertFalse(netFailure.getReason().contains("Handshake"));
 			String netLog = onlyLog();
 			assertFalse(netLog.contains(oldKey));
-			assertTrue(netLog.contains("rootCauseMessage=Handshake failed for [REDACTED]"));
+			assertTrue(netLog.contains("rootCauseClass=javax.net.ssl.SSLHandshakeException"), netLog);
+			assertFalse(netLog.contains("Handshake failed"), netLog);
 		}
 	}
 
@@ -692,7 +685,7 @@ class GeminiClientTest {
 		assertNull(status(502, this::analyze).getCause());
 		assertTrue(onlyLog().contains("exceptionClass=java.io.UncheckedIOException"));
 		assertTrue(onlyLog().contains("rootCauseClass=java.io.IOException"));
-		assertTrue(onlyLog().contains("rootCauseMessage=Connection refused"));
+		assertFalse(onlyLog().contains("Connection refused"), onlyLog());
 
 		// Any other exception from sending is a failed request too, never an unhandled one carrying the key to the servlet.
 		capturedLogs.list.clear();
@@ -720,7 +713,7 @@ class GeminiClientTest {
 		var model = GeminiModels.resolve(MODEL, false).orElseThrow();
 		var ran = new AtomicBoolean();
 		var refused = assertThrows(AiFailure.class, () -> call.send(model, "bad\u0001key-secret", call.body(model, List.of(IMAGE)),
-				List.of(IMAGE), media, List.of(), System.nanoTime() + 10_000_000_000L, 1, () -> ran.set(true)));
+				media, List.of(), System.nanoTime() + 10_000_000_000L, 1, () -> ran.set(true)));
 		assertEquals(AiErrorCode.KEY_REJECTED, refused.code());
 		assertNull(refused.getCause());
 		assertFalse(ran.get(), "a request that was never built is not counted as sent");
@@ -762,10 +755,18 @@ class GeminiClientTest {
 	}
 
 	@Test
-	void modelVersionNamesOnlyTheRequestedModelOrAVersionOfIt() {
+	void modelVersionNamesOnlyTheRequestedModelWithANumericOrDateVersion() {
 		var versions = new java.util.LinkedHashMap<Object, String>();
 		versions.put(MODEL + "-001", MODEL + "-001");
+		versions.put(MODEL + "-05-20", MODEL + "-05-20");
+		versions.put(MODEL + "-2026-01-01", MODEL + "-2026-01-01");
 		versions.put(MODEL, MODEL);
+		versions.put(MODEL + "-version", MODEL);
+		versions.put(MODEL + "-preview", MODEL);
+		versions.put(MODEL + "-9j4aaqskzjrgabaq", MODEL);
+		versions.put(MODEL + "-0001", MODEL);
+		versions.put(MODEL + "-001-abc", MODEL);
+		versions.put(MODEL + "-2026-01-01x", MODEL);
 		versions.put("gemini-2.5-pro", MODEL);
 		versions.put("test-only-key", MODEL);
 		versions.put(MODEL + "-test-only-key", MODEL);

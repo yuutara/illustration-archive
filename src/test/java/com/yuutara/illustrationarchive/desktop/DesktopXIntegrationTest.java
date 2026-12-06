@@ -1179,7 +1179,7 @@ class DesktopXIntegrationTest {
 			assertEquals(1, captured.list.size());
 			String swapErrLog = captured.list.get(0).getFormattedMessage();
 			assertFalse(swapErrLog.contains("fake-key-2"));
-			assertTrue(swapErrLog.contains("Rejected [REDACTED]"));
+			assertFalse(swapErrLog.contains("Rejected"), "Google's message is not logged at all");
 			assertTrue(json(send(running, cookie, "GET", "/api/desktop/settings", null)).path("geminiVerifiedAt").isNull());
 
 			// 3. In-flight key removal during a 404 error echoing the sent key must redact the sent key and keep 503 hint.
@@ -1208,7 +1208,7 @@ class DesktopXIntegrationTest {
 			assertEquals(1, captured.list.size());
 			String removeErrLog = captured.list.get(0).getFormattedMessage();
 			assertFalse(removeErrLog.contains("fake-key-3"));
-			assertTrue(removeErrLog.contains("Missing model for [REDACTED]"));
+			assertFalse(removeErrLog.contains("Missing model"), "Google's message is not logged at all");
 			JsonNode afterRemove = json(send(running, cookie, "GET", "/api/desktop/settings", null));
 			assertFalse(afterRemove.path("geminiKeySaved").asBoolean());
 			assertTrue(afterRemove.path("geminiVerifiedAt").isNull());
@@ -1371,6 +1371,27 @@ class DesktopXIntegrationTest {
 			assertFalse(analysis.body().contains(secret), secret);
 			assertFalse(log.contains(secret), secret);
 		}
+	}
+
+	@Test
+	void aKeyGoogleEchoesSplitOverTwoLinesOrAnImageFragmentNeverReachesTheDesktopLog() throws Exception {
+		DesktopServer.Running running = start();
+		String cookie = sessionCookie(running);
+		long id = importImage(running, cookie);
+		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/gemini-key", "{\"apiKey\":\"fake-split-key-0123\"}").statusCode());
+		for (int status : List.of(400, 403, 503)) {
+			geminiStatus = status;
+			geminiErrorBody = "{\"error\":{\"code\":" + status + ",\"status\":\"INVALID_ARGUMENT\",\"message\":"
+					+ "\"Rejected fake-split-\\nkey-0123 for /9j/4AAQSkZJRgABAQ\"}}";
+			HttpResponse<String> failed = send(running, cookie, "POST", "/api/illustrations/" + id + "/ai-analysis", "");
+			assertTrue(failed.statusCode() >= 400, failed.body());
+		}
+		geminiStatus = 502;
+		geminiErrorBody = "<html>fake-split-key-0123 /9j/4AAQSkZJRgABAQ</html>";
+		send(running, cookie, "POST", "/api/illustrations/" + id + "/ai-analysis", "");
+		String log = Files.readString(home.resolve("logs").resolve("desktop.log"));
+		assertTrue(log.contains("Gemini upstream failure"), "the failures were logged");
+		for (String piece : List.of("fake-split", "key-0123", "/9j/4AAQ", "Rejected")) assertFalse(log.contains(piece), piece);
 	}
 
 	@Test

@@ -42,20 +42,17 @@ import java.util.regex.Pattern;
 
 /**
  * One request to one Gemini model: build it, send it, read the answer and say exactly what went wrong. Retries,
- * fallback and limits belong to {@link GeminiClient}. Every failure is logged once, as one redacted line.
+ * fallback and limits belong to {@link GeminiClient}. Every failure is logged once, as one line of fixed fields.
  *
  * <p>Nothing Google sends is shown or logged as it came. Its status and reasons pass only when they are one of the
- * known values below ({@link #UNRECOGNIZED} otherwise), {@code modelVersion} only when it names the requested model,
- * and its free-text message is logged only after {@link #safeDiagnostic} removes the key, images and encoded data.
+ * known values below ({@link #UNRECOGNIZED} otherwise) and {@code modelVersion} only as the requested model with a
+ * numeric or date version. Free text is never logged: not Google's message, not a malformed body, not an exception's
+ * message. Redacting text cannot be made safe, because the key or an image can come back split, encoded or in pieces.
  */
 final class GeminiCall {
 	private static final Logger log = LoggerFactory.getLogger(GeminiClient.class);
-	private static final int DIAGNOSTIC_LIMIT = 512;
-	private static final Pattern REQUEST_DATA = Pattern.compile(
-			"(?i)(authorization|x-goog-api-key|GEMINI_API_KEY|inline_?data|system_?instruction|data:image/|\"(?:contents|generationConfig)\"\\s*:)");
-	private static final Pattern LONG_BASE64 = Pattern.compile("[A-Za-z0-9+/]{80,}={0,2}");
-	/** Letter-and-digit runs as long as a key or encoded bytes; ordinary words, names and numbers stay readable. */
-	private static final Pattern TOKEN_LIKE = Pattern.compile("[A-Za-z0-9_+/=-]{24,}");
+	/** The only version suffixes kept after the requested model ID: {@code -001}, {@code -05-20}, {@code -2026-01-01}. */
+	private static final Pattern VERSION_SUFFIX = Pattern.compile("-(?:\\d{3}|\\d{2}-\\d{2}|\\d{4}-\\d{2}-\\d{2})");
 	/** Shape only, to decide on; what is shown comes from the lists below. */
 	private static final Pattern REASON_SHAPE = Pattern.compile("[A-Z0-9_]{1,64}");
 	private static final Pattern QUOTA_ID_SHAPE = Pattern.compile("[A-Za-z0-9_.-]{1,100}");
@@ -167,9 +164,9 @@ final class GeminiCall {
 	 * take time too, so what is left is read again right before sending. {@code sending} runs only when the request
 	 * really goes out: an attempt that never left is not counted, and its model can still be offered.
 	 */
-	AiAnalysisResponse send(Model model, String apiKey, byte[] body, List<String> images, List<Media> analyzed,
-			List<Media> skipped, long deadline, int attempt, Runnable sending) {
-		var context = new Context(model, attempt, apiKey, images, System.nanoTime());
+	AiAnalysisResponse send(Model model, String apiKey, byte[] body, List<Media> analyzed, List<Media> skipped,
+			long deadline, int attempt, Runnable sending) {
+		var context = new Context(model, attempt, System.nanoTime());
 		var uri = URI.create(baseUrl + "/v1beta/models/" + model.id() + ":generateContent");
 		HttpClient client;
 		try {
@@ -199,24 +196,37 @@ final class GeminiCall {
 		HttpResponse<String> response;
 		try {
 			pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-			response = pending.get(Math.max(0, deadline - nanoClock.getAsLong()), TimeUnit.NANOSECONDS);
+			// An already finished future would hand back its answer even when waiting zero time: check first.
+			long left = deadline - nanoClock.getAsLong();
+			if (left <= 0) throw pastDeadline(context, "before-wait", null);
+			response = pending.get(left, TimeUnit.NANOSECONDS);
 		} catch (TimeoutException exception) {
 			throw network(exception, context, "TIMEOUT");
 		} catch (InterruptedException exception) {
 			Thread.currentThread().interrupt();
 			throw network(exception, context, "INTERRUPTED");
+		} catch (AiFailure past) {
+			throw past;
 		} catch (ExecutionException | RuntimeException exception) {
 			throw network(exception, context, networkKind(exception));
 		} finally {
 			if (pending != null && !pending.isDone()) pending.cancel(true);
 		}
+		// An answer that only arrived after the shared deadline is not used, not even a good one.
+		if (deadline - nanoClock.getAsLong() <= 0) throw pastDeadline(context, "after-response", response.statusCode());
 		var result = read(response, context, analyzed, skipped);
 		log.info("Gemini attempt succeeded: model={} attempt={} httpStatus=200 finishReason=STOP latencyMs={}",
 				model.id(), attempt, context.latencyMs());
 		return result;
 	}
 
-	private record Context(Model model, int attempt, String apiKey, List<String> images, long startNanos) {
+	private AiFailure pastDeadline(Context context, String stage, Integer httpStatus) {
+		log.warn("Gemini response past deadline: code={} model={} attempt={} latencyMs={} stage={} httpStatus={}",
+				AiErrorCode.TIMEOUT, context.model().id(), context.attempt(), context.latencyMs(), stage, dash(httpStatus));
+		return failure(AiErrorCode.TIMEOUT, context.model(), null, null, null, null, "AI 分析超时，请稍后再试。");
+	}
+
+	private record Context(Model model, int attempt, long startNanos) {
 		long latencyMs() {
 			return Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
 		}
@@ -292,16 +302,14 @@ final class GeminiCall {
 	}
 
 	/**
-	 * The model Google says answered, shown and logged only when it is the requested one or a version of it (such as
-	 * {@code gemini-3.1-flash-lite-001}); anything else, including text that could carry the key, names the requested model.
+	 * The model Google says answered: the requested ID, or that ID with a numeric or date version such as
+	 * {@code gemini-3.1-flash-lite-001}. Anything else names the requested model, so no other text reaches the page or logs.
 	 */
 	private static String usedModel(JsonNode version, Context context) {
 		String requested = context.model().id();
 		String value = version.isString() ? version.asText() : "";
-		boolean versionOfRequested = value.equals(requested)
-				|| value.startsWith(requested + "-") && value.length() - requested.length() <= 33;
-		boolean carriesKey = context.apiKey() != null && !context.apiKey().isEmpty() && value.contains(context.apiKey());
-		return versionOfRequested && GeminiModels.validId(value) && !carriesKey ? value : requested;
+		boolean versioned = value.startsWith(requested) && VERSION_SUFFIX.matcher(value.substring(requested.length())).matches();
+		return versioned ? value : requested;
 	}
 
 	private String text(JsonNode node, int length, Context context, String rule) {
@@ -334,14 +342,16 @@ final class GeminiCall {
 	private AiFailure upstream(int httpStatus, int status, String body, Context context) {
 		var error = parseError(body);
 		AiErrorCode code = classify(status, error);
+		// Google's message decided nothing but the class of a 4xx; the log says which phrase matched, never the text.
 		if (error.wellFormed()) {
-			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} google.error.code={} google.error.status={} google.error.reason={} google.error.quotaId={} google.retryDelayMs={} google.error.message={}",
+			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} google.error.code={} google.error.status={} google.error.reason={} google.error.quotaId={} google.retryDelayMs={} google.error.messageMatch={}",
 					code, context.model().id(), context.attempt(), context.latencyMs(), httpStatus, error.code(),
 					dash(error.status()), dash(error.reason()), dash(error.quotaId()),
-					error.retryDelay() == null ? "-" : error.retryDelay().toMillis(), safeDiagnostic(error.message(), context));
+					error.retryDelay() == null ? "-" : error.retryDelay().toMillis(), messageMatch(error.message()));
 		} else {
-			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} responseSnippet={}",
-					code, context.model().id(), context.attempt(), context.latencyMs(), httpStatus, safeDiagnostic(body, context));
+			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} responseShape={} responseChars={}",
+					code, context.model().id(), context.attempt(), context.latencyMs(), httpStatus, shape(body),
+					body == null ? 0 : body.length());
 		}
 		String id = context.model().id();
 		String message = switch (code) {
@@ -357,6 +367,25 @@ final class GeminiCall {
 		};
 		return failure(code, context.model(), httpStatus, error.status(), error.reason() != null ? error.reason() : error.quotaId(),
 				error.retryDelay(), message);
+	}
+
+	/** Which of the phrases {@link #classify} and {@link #parseError} look for appear in Google's message. */
+	private static String messageMatch(String message) {
+		if (message == null) return "-";
+		var matched = new ArrayList<String>();
+		if (message.contains("API key")) matched.add("api-key");
+		if (message.toLowerCase(Locale.ROOT).contains("location is not supported")) matched.add("location");
+		if (MODEL_PARAMETER.matcher(message).find()) matched.add("model-parameter");
+		if (ZERO_LIMIT.matcher(message).find()) matched.add("limit-zero");
+		return matched.isEmpty() ? "none" : String.join(",", matched);
+	}
+
+	/** What a body that is not Google's error format looked like, without any of it. */
+	private static String shape(String body) {
+		if (body == null || body.isBlank()) return "empty";
+		if (body.length() > MAX_RESPONSE_CHARS) return "too-large";
+		String start = body.stripLeading();
+		return start.startsWith("{") ? "json-object" : start.startsWith("<") ? "markup" : "text";
 	}
 
 	private static AiErrorCode classify(int status, GoogleError error) {
@@ -423,11 +452,10 @@ final class GeminiCall {
 
 	private AiFailure network(Throwable exception, Context context, String kind) {
 		Throwable root = rootCause(exception);
-		// No Throwable argument: automatic stack traces would bypass message redaction.
-		log.warn("Gemini network failure: code={} model={} attempt={} latencyMs={} networkKind={} exceptionClass={} rootCauseClass={} rootCauseMessage={}",
+		// Class names only: no Throwable argument and no message, which can quote the key, a header or the request.
+		log.warn("Gemini network failure: code={} model={} attempt={} latencyMs={} networkKind={} exceptionClass={} rootCauseClass={}",
 				timeout(kind) ? AiErrorCode.TIMEOUT : AiErrorCode.NETWORK, context.model().id(), context.attempt(),
-				context.latencyMs(), kind, exception.getClass().getName(), root.getClass().getName(),
-				safeDiagnostic(root.getMessage(), context));
+				context.latencyMs(), kind, exception.getClass().getName(), root.getClass().getName());
 		if (timeout(kind)) {
 			return failure(AiErrorCode.TIMEOUT, context.model(), null, null, null, null, "AI 分析超时，请稍后再试。");
 		}
@@ -471,29 +499,6 @@ final class GeminiCall {
 			Duration retryAfter, String message) {
 		var detail = new Detail(code, model.id(), httpStatus, googleStatus, googleReason, retryAfter, 0, List.of(), null);
 		return new AiFailure(detail, message);
-	}
-
-	private String safeDiagnostic(String value, Context context) {
-		if (value == null) return "(empty)";
-		String sentApiKey = context.apiKey();
-		String safe = sentApiKey == null || sentApiKey.isEmpty() ? value : value.replace(sentApiKey, "[REDACTED]");
-		if (REQUEST_DATA.matcher(safe).find() || safe.contains(PROMPT.substring(0, PROMPT.indexOf('\n')))) {
-			return "[request data omitted]";
-		}
-		for (String image : context.images()) {
-			safe = safe.replace(image, "[image omitted]");
-			if (image.length() > IMAGE_PREFIX.length()) safe = safe.replace(image.substring(IMAGE_PREFIX.length()), "[image omitted]");
-		}
-		safe = LONG_BASE64.matcher(safe).replaceAll("[encoded data omitted]");
-		safe = TOKEN_LIKE.matcher(safe).replaceAll(match -> tokenLike(match.group()) ? "[token omitted]" : match.group());
-		safe = safe.replaceAll("[\\p{Cntrl}\\u2028\\u2029]+", " ");
-		String suffix = "…[truncated]";
-		return safe.length() <= DIAGNOSTIC_LIMIT ? safe : safe.substring(0, DIAGNOSTIC_LIMIT - suffix.length()) + suffix;
-	}
-
-	/** A key or encoded bytes mix letters and digits; a long word such as a quota metric name has no digit. */
-	private static boolean tokenLike(String run) {
-		return run.chars().anyMatch(Character::isDigit) && run.chars().anyMatch(Character::isLetter);
 	}
 
 	/** Null when Google sent nothing; the value when it is a known one; {@link #UNRECOGNIZED} for anything else. */

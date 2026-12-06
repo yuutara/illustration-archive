@@ -183,14 +183,22 @@ public class GeminiClient {
 			BackOffExecution overloadDelays = overloadBackOff().start();
 			int rateLimitRetries = 0;
 			int resultRetries = 0;
+			boolean coolingDown = false;
 			while (true) {
 				if (deadline - nanoClock.getAsLong() <= 0) {
 					throw new AiFailure(AiErrorCode.TIMEOUT, "AI 分析超时，请稍后再试。")
 							.withContext(sent.attempts, sent.models, offeredFallback(fallback, sent.models));
 				}
+				// Another analysis may have opened the breaker while this one was waiting or retrying.
+				if (current == primary && fallback != null && breaker.isOpen(primary.id())) {
+					log.info("Gemini model {} is cooling down after repeated overloads; this analysis moves to fallback model {}.",
+							primary.id(), fallback.id());
+					coolingDown = true;
+					break;
+				}
 				int attempt = sent.attempts + 1;
 				try {
-					var result = call.send(current, selection.apiKey(), body, images, analyzed, skipped, deadline, attempt,
+					var result = call.send(current, selection.apiKey(), body, analyzed, skipped, deadline, attempt,
 							() -> sent.request(current));
 					if (current == primary) breaker.answered(primary.id());
 					return result.withAttempts(sent.attempts, sent.models, current != primary);
@@ -215,7 +223,7 @@ public class GeminiClient {
 					pause(wait, sent, fallback);
 				}
 			}
-			if (!FALLBACK_ON.contains(last.code())) break;
+			if (!coolingDown && !FALLBACK_ON.contains(last.code())) break;
 		}
 		throw last.withContext(sent.attempts, sent.models, offeredFallback(fallback, sent.models, last));
 	}
