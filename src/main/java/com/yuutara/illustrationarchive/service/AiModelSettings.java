@@ -6,21 +6,16 @@ package com.yuutara.illustrationarchive.service;
  */
 public interface AiModelSettings {
 
-	AiModelSettings NONE = new AiModelSettings() {
-		@Override
-		public String aiModel() {
-			return null;
-		}
+	AiModelSettings NONE = () -> new Choice(null, null);
 
-		@Override
-		public String aiFallbackModel() {
-			return null;
-		}
-	};
+	/**
+	 * One saved pair, read at once: reading the two models separately could pair a new primary with an old fallback.
+	 *
+	 * @param model null or blank keeps the configured primary model
+	 * @param fallbackModel null keeps the configured fallback; blank means the user chose no fallback
+	 */
+	record Choice(String model, String fallbackModel) {
+	}
 
-	/** Null or blank keeps the configured primary model. */
-	String aiModel();
-
-	/** Null keeps the configured fallback; blank means the user chose no fallback. */
-	String aiFallbackModel();
+	Choice aiModels();
 }

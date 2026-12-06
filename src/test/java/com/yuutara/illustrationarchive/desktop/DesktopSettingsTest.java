@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -36,11 +37,36 @@ class DesktopSettingsTest {
 	@Test
 	void theModelChoiceIsUnsetUntilSavedAndBothModelsAreKeptTogether(@TempDir Path home) {
 		DesktopSettings settings = new DesktopSettings(home.toString());
-		assertNull(settings.aiModel(), "the launcher default applies until the user picks one");
-		assertNull(settings.aiFallbackModel());
+		assertNull(settings.aiModels().model(), "the launcher default applies until the user picks one");
+		assertNull(settings.aiModels().fallbackModel());
 		settings.saveAiModels("gemini-3.1-flash-lite", null);
 		DesktopSettings reread = new DesktopSettings(home.toString());
-		assertEquals("gemini-3.1-flash-lite", reread.aiModel());
-		assertEquals("", reread.aiFallbackModel(), "blank means the user chose no fallback");
+		assertEquals("gemini-3.1-flash-lite", reread.aiModels().model());
+		assertEquals("", reread.aiModels().fallbackModel(), "blank means the user chose no fallback");
+	}
+
+	@Test
+	void aPairSwappedWhileItIsBeingReadIsNeverSeenHalfOldHalfNew(@TempDir Path home) throws Exception {
+		DesktopSettings settings = new DesktopSettings(home.toString());
+		String a = "gemini-4-hydrogen";
+		String b = "gemini-3.1-flash-lite";
+		settings.saveAiModels(a, b);
+		var stop = new java.util.concurrent.atomic.AtomicBoolean();
+		Thread swapper = new Thread(() -> {
+			for (int i = 0; !stop.get(); i++) {
+				if (i % 2 == 0) settings.saveAiModels(b, a);
+				else settings.saveAiModels(a, b);
+			}
+		});
+		swapper.start();
+		try {
+			for (int i = 0; i < 20_000; i++) {
+				var choice = settings.aiModels();
+				assertNotEquals(choice.model(), choice.fallbackModel(), "read " + i + " mixed two saved pairs");
+			}
+		} finally {
+			stop.set(true);
+			swapper.join();
+		}
 	}
 }

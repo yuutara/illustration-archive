@@ -408,9 +408,17 @@ class GeminiClientTest {
 	@Test
 	void safetyBlocksAreTheirOwnFailureAndAreNeitherRetriedNorSentToTheFallback() {
 		var withFallback = client(true, () -> "test-only-key", MODEL, LITE_MODEL, false, 90);
-		for (String reason : List.of("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "RECITATION")) {
-			for (String response : List.of(envelope(RESULT).replace("\"STOP\"", "\"" + reason + "\""),
-					"{\"promptFeedback\":{\"blockReason\":\"" + reason + "\"}}")) {
+		var cases = new java.util.ArrayList<java.util.Map.Entry<String, String>>();
+		for (String reason : List.of("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST", "SPII",
+				"IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "ESCALATION", "PUP_LIMITED_DISABLED")) {
+			cases.add(java.util.Map.entry(reason, envelope(RESULT).replace("\"STOP\"", "\"" + reason + "\"")));
+		}
+		for (String reason : List.of("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "OTHER")) {
+			cases.add(java.util.Map.entry(reason, "{\"promptFeedback\":{\"blockReason\":\"" + reason + "\"}}"));
+		}
+		for (var safetyCase : cases) {
+			String reason = safetyCase.getKey();
+			for (String response : List.of(safetyCase.getValue())) {
 				clearInvocations(http);
 				capturedLogs.list.clear();
 				reply(200, response);
@@ -473,8 +481,7 @@ class GeminiClientTest {
 			when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
 					.thenReturn(CompletableFuture.failedFuture(error));
 			var failure = status(error instanceof HttpTimeoutException ? 504 : 502, this::analyze);
-			assertInstanceOf(java.util.concurrent.ExecutionException.class, failure.getCause());
-			assertSame(error, failure.getCause().getCause());
+			assertNull(failure.getCause(), "the raw exception can carry the key or request data");
 		}
 	}
 
@@ -483,8 +490,7 @@ class GeminiClientTest {
 		var pending = new CompletableFuture<HttpResponse<String>>();
 		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(pending);
 		var shortClient = client(true, "key", MODEL, 1);
-		assertInstanceOf(java.util.concurrent.TimeoutException.class,
-				status(504, () -> shortClient.analyze(List.of(IMAGE), media, List.of())).getCause());
+		assertNull(failure(504, AiErrorCode.TIMEOUT, () -> shortClient.analyze(List.of(IMAGE), media, List.of())).getCause());
 		assertTrue(pending.isCancelled());
 	}
 
@@ -567,7 +573,21 @@ class GeminiClientTest {
 	}
 
 	@Test
-	void nestedNetworkRootCauseIsLoggedSafelyAndOriginalChainIsRetained() {
+	void keyShapedTextInGooglesMessageIsOmittedWhileLongWordsAndNumbersStayReadable() {
+		// Not the key this request sent (that one is replaced exactly), but shaped like one.
+		String otherKey = "AIzaSyFAKE0123456789abcdefghijklmnopq";
+		reply(403, googleError(403, "PERMISSION_DENIED", "Key " + otherKey + " denied for metric "
+				+ "generativelanguage.googleapis.com/generate_content_free_tier_requests on project 123456789012345678901234"));
+		status(502, this::analyze);
+		String logged = onlyLog();
+		assertFalse(logged.contains(otherKey), logged);
+		assertTrue(logged.contains("Key [token omitted] denied"), logged);
+		assertTrue(logged.contains("generate_content_free_tier_requests"), logged);
+		assertTrue(logged.contains("project 123456789012345678901234"), logged);
+	}
+
+	@Test
+	void nestedNetworkRootCauseIsLoggedSafelyAndNoRawChainIsKept() {
 		var root = new javax.net.ssl.SSLHandshakeException("Handshake failed for test-only-key\nAQ==");
 		var io = new java.io.IOException("transport failure", root);
 		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
@@ -575,8 +595,7 @@ class GeminiClientTest {
 		var failure = failure(502, AiErrorCode.NETWORK, this::analyze);
 		assertTrue(failure.getReason().contains("TLS"));
 		assertTrue(onlyLog().contains("networkKind=TLS"));
-		assertSame(io, failure.getCause().getCause());
-		assertSame(root, failure.getCause().getCause().getCause());
+		assertNull(failure.getCause(), "the TLS message carries the key: only class names and the redacted message are kept");
 		String logged = onlyLog();
 		assertTrue(logged.contains("exceptionClass=java.util.concurrent.ExecutionException"));
 		assertTrue(logged.contains("rootCauseClass=javax.net.ssl.SSLHandshakeException"));
@@ -667,13 +686,97 @@ class GeminiClientTest {
 	}
 
 	@Test
-	void synchronousIoFailureIsLoggedAndRetainsCause() {
+	void synchronousFailuresAreLoggedSafelyAndKeepNoCause() {
 		var failure = new java.io.UncheckedIOException(new java.io.IOException("Connection refused"));
 		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenThrow(failure);
-		assertSame(failure, status(502, this::analyze).getCause());
+		assertNull(status(502, this::analyze).getCause());
 		assertTrue(onlyLog().contains("exceptionClass=java.io.UncheckedIOException"));
 		assertTrue(onlyLog().contains("rootCauseClass=java.io.IOException"));
 		assertTrue(onlyLog().contains("rootCauseMessage=Connection refused"));
+
+		// Any other exception from sending is a failed request too, never an unhandled one carrying the key to the servlet.
+		capturedLogs.list.clear();
+		when(http.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+				.thenThrow(new IllegalStateException("closed while sending test-only-key"));
+		assertNull(failure(502, AiErrorCode.NETWORK, this::analyze).getCause());
+		assertFalse(onlyLog().contains("test-only-key"), onlyLog());
+	}
+
+	@Test
+	void aKeyNoRequestHeaderCanCarryIsRefusedBeforeAnythingIsBuilt() {
+		for (String unsendable : List.of("bad\u0001key-secret", "bad-\u043a\u043b\u044e\u0447-secret", "bad key-secret")) {
+			capturedLogs.list.clear();
+			var refused = failure(502, AiErrorCode.KEY_REJECTED, () -> client(true, unsendable, MODEL, 90).analyze(List.of(IMAGE), media, List.of()));
+			assertTrue(refused.getReason().contains("重新填写"));
+			assertTrue(refused.code().openSettings());
+			assertEquals(0, refused.detail().attempts());
+			assertNull(refused.getCause());
+			assertTrue(capturedLogs.list.stream().noneMatch(event -> event.getFormattedMessage().contains("secret")));
+		}
+		verifyNoInteractions(http);
+
+		// The request builder is still guarded: the JDK's message quotes the header value.
+		var call = new GeminiCall(() -> http, mapper, BASE, System::nanoTime);
+		var model = GeminiModels.resolve(MODEL, false).orElseThrow();
+		var ran = new AtomicBoolean();
+		var refused = assertThrows(AiFailure.class, () -> call.send(model, "bad\u0001key-secret", call.body(model, List.of(IMAGE)),
+				List.of(IMAGE), media, List.of(), System.nanoTime() + 10_000_000_000L, 1, () -> ran.set(true)));
+		assertEquals(AiErrorCode.KEY_REJECTED, refused.code());
+		assertNull(refused.getCause());
+		assertFalse(ran.get(), "a request that was never built is not counted as sent");
+		assertTrue(onlyLog().contains("reason=unsendable-key"));
+		assertFalse(onlyLog().contains("secret"));
+		verifyNoInteractions(http);
+	}
+
+	@Test
+	void anErrorInsideA200KeepsTheRealHttpStatusForDiagnosis() {
+		reply(200, googleError(404, "NOT_FOUND", "models/gemini-4-hydrogen is not found"));
+		var notFound = failure(503, AiErrorCode.MODEL_NOT_FOUND, this::analyze);
+		assertEquals(200, notFound.detail().httpStatus(), "the embedded code decides, the HTTP status is reported as sent");
+		assertEquals(200, com.yuutara.illustrationarchive.dto.AiErrorResponse.of(notFound).httpStatus());
+		assertEquals("NOT_FOUND", notFound.detail().googleStatus());
+		assertTrue(onlyLog().contains("httpStatus=200 google.error.code=404"), onlyLog());
+	}
+
+	@Test
+	void googleStatusesReasonsAndQuotaIdsAreShownOnlyWhenTheyAreKnownValues() {
+		var unknown = failureFor(403, googleError(403, "NOT_A_GOOGLE_CODE_0123", "Denied",
+				"{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"SOMETHING_ELSE_0123456789\"}"));
+		assertEquals(GeminiCall.UNRECOGNIZED, unknown.detail().googleStatus());
+		assertEquals(GeminiCall.UNRECOGNIZED, unknown.detail().googleReason());
+
+		var newKeyReason = failureFor(400, googleError(400, "INVALID_ARGUMENT", "Rejected",
+				"{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"API_KEY_SOMETHING_NEW\"}"));
+		assertEquals(AiErrorCode.KEY_REJECTED, newKeyReason.code(), "an unknown reason still decides; it is only not shown");
+		assertEquals(GeminiCall.UNRECOGNIZED, newKeyReason.detail().googleReason());
+
+		for (String quotaId : List.of("test-only-key", "GenerateRequestsPerDay_test_only_key", "Generate.Requests", "Per Day")) {
+			var quota = failureFor(429, googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded",
+					"{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"" + quotaId + "\"}]}"));
+			assertNull(quota.detail().googleReason(), quotaId);
+		}
+		assertEquals("GenerateContentInputTokensPerModelPerMinute-FreeTier", failureFor(429, googleError(429, "RESOURCE_EXHAUSTED", "Quota exceeded",
+				"{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"GenerateContentInputTokensPerModelPerMinute-FreeTier\"}]}"))
+				.detail().googleReason());
+	}
+
+	@Test
+	void modelVersionNamesOnlyTheRequestedModelOrAVersionOfIt() {
+		var versions = new java.util.LinkedHashMap<Object, String>();
+		versions.put(MODEL + "-001", MODEL + "-001");
+		versions.put(MODEL, MODEL);
+		versions.put("gemini-2.5-pro", MODEL);
+		versions.put("test-only-key", MODEL);
+		versions.put(MODEL + "-test-only-key", MODEL);
+		versions.put(MODEL + "-ok\nforged log line", MODEL);
+		versions.put(MODEL + "-" + "a".repeat(40), MODEL);
+		versions.put(42, MODEL);
+		for (var entry : versions.entrySet()) {
+			reply(200, mapper.writeValueAsString(java.util.Map.of("modelVersion", entry.getKey(), "candidates", List.of(
+					java.util.Map.of("finishReason", "STOP", "content", java.util.Map.of("parts", List.of(java.util.Map.of("text", RESULT))))))));
+			assertEquals(entry.getValue(), client.analyze(List.of(IMAGE), media, List.of()).model(), String.valueOf(entry.getKey()));
+		}
 	}
 
 	@Test

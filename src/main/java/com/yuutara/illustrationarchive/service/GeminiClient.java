@@ -59,6 +59,17 @@ public class GeminiClient {
 	private record Selection(Model primary, Model fallback, String apiKey) {
 	}
 
+	/** What this analysis really sent: a model counts as tried only once a request to it left. */
+	private static final class Sent {
+		private int attempts;
+		private final List<String> models = new ArrayList<>();
+
+		void request(Model model) {
+			attempts++;
+			if (!models.contains(model.id())) models.add(model.id());
+		}
+	}
+
 	private final GeminiCall call;
 	private final boolean enabled;
 	private final Supplier<String> apiKey;
@@ -89,7 +100,7 @@ public class GeminiClient {
 	GeminiClient(Supplier<HttpClient> http, ObjectMapper mapper, boolean enabled, Supplier<String> apiKey, String model,
 			String fallbackModel, boolean allowCustom, int timeoutSeconds, int maxConcurrent, String baseUrl,
 			LongSupplier nanoClock, Sleeper sleeper) {
-		this.call = new GeminiCall(http, mapper, baseUrl);
+		this.call = new GeminiCall(http, mapper, baseUrl, nanoClock);
 		this.enabled = enabled;
 		this.apiKey = apiKey;
 		this.model = model == null ? "" : model.trim();
@@ -164,31 +175,29 @@ public class GeminiClient {
 			plan.add(primary);
 			if (fallback != null) plan.add(fallback);
 		}
-		var tried = new ArrayList<String>();
+		var sent = new Sent();
 		var bodies = new HashMap<String, byte[]>();
-		int attempts = 0;
 		AiFailure last = null;
 		for (Model current : plan) {
-			tried.add(current.id());
 			byte[] body = bodies.computeIfAbsent(current.id(), ignored -> call.body(current, images));
 			BackOffExecution overloadDelays = overloadBackOff().start();
 			int rateLimitRetries = 0;
 			int resultRetries = 0;
 			while (true) {
-				long remaining = deadline - nanoClock.getAsLong();
-				if (remaining <= 0) {
+				if (deadline - nanoClock.getAsLong() <= 0) {
 					throw new AiFailure(AiErrorCode.TIMEOUT, "AI 分析超时，请稍后再试。")
-							.withContext(attempts, tried, offeredFallback(fallback, tried));
+							.withContext(sent.attempts, sent.models, offeredFallback(fallback, sent.models));
 				}
-				attempts++;
+				int attempt = sent.attempts + 1;
 				try {
-					var result = call.send(current, selection.apiKey(), body, images, analyzed, skipped,
-							Duration.ofNanos(Math.max(TimeUnit.MILLISECONDS.toNanos(1), remaining)), attempts);
+					var result = call.send(current, selection.apiKey(), body, images, analyzed, skipped, deadline, attempt,
+							() -> sent.request(current));
 					if (current == primary) breaker.answered(primary.id());
-					return result.withAttempts(attempts, tried, current != primary);
+					return result.withAttempts(sent.attempts, sent.models, current != primary);
 				} catch (AiFailure failure) {
 					last = failure;
-					if (current == primary) {
+					// Only Google's answers count for the breaker: a request that never left says nothing about the model.
+					if (current == primary && sent.attempts == attempt) {
 						if (failure.code() == AiErrorCode.UPSTREAM_OVERLOADED) breaker.overloaded(primary.id());
 						else breaker.answered(primary.id());
 					}
@@ -203,12 +212,12 @@ public class GeminiClient {
 						default -> null;
 					};
 					if (wait == null || nanoClock.getAsLong() + wait.toNanos() >= deadline) break;
-					pause(wait, attempts, tried, fallback);
+					pause(wait, sent, fallback);
 				}
 			}
 			if (!FALLBACK_ON.contains(last.code())) break;
 		}
-		throw last.withContext(attempts, tried, offeredFallback(fallback, tried, last));
+		throw last.withContext(sent.attempts, sent.models, offeredFallback(fallback, sent.models, last));
 	}
 
 	private static ExponentialBackOff overloadBackOff() {
@@ -222,13 +231,13 @@ public class GeminiClient {
 		return millis == BackOffExecution.STOP ? null : Duration.ofMillis(millis);
 	}
 
-	private void pause(Duration wait, int attempts, List<String> tried, Model fallback) {
+	private void pause(Duration wait, Sent sent, Model fallback) {
 		if (wait.isZero()) return;
 		try {
 			sleeper.sleep(wait);
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
-			throw new AiFailure(AiErrorCode.NETWORK, "AI 分析请求已中断。").withContext(attempts, tried, null);
+			throw new AiFailure(AiErrorCode.NETWORK, "AI 分析请求已中断。").withContext(sent.attempts, sent.models, null);
 		}
 	}
 
@@ -244,9 +253,10 @@ public class GeminiClient {
 	/** Configuration is checked before the key file is read, so a disabled client never touches it. */
 	private Selection select(boolean useFallback) {
 		if (!enabled || timeoutSeconds < 1) throw new AiFailure(AiErrorCode.AI_DISABLED, "AI 分析未启用。");
-		String chosen = modelSettings.aiModel();
+		var choice = modelSettings.aiModels();
+		String chosen = choice.model();
 		Model primary = allowed(chosen == null || chosen.isBlank() ? model : chosen.trim());
-		String chosenFallback = modelSettings.aiFallbackModel();
+		String chosenFallback = choice.fallbackModel();
 		String fallbackId = chosenFallback == null ? fallbackModel : chosenFallback.trim();
 		Model fallback = fallbackId.isEmpty() || fallbackId.equals(primary.id()) ? null : allowed(fallbackId);
 		if (useFallback && fallback == null) {
@@ -254,6 +264,8 @@ public class GeminiClient {
 		}
 		String key = apiKey.get();
 		if (key == null || key.isBlank()) throw new AiFailure(AiErrorCode.KEY_MISSING, "还没有填写 Gemini API Key。");
+		// Checked before any request is built: the JDK's own rejection would quote the key in its message.
+		if (!GeminiKeyStore.sendable(key)) throw new AiFailure(AiErrorCode.KEY_REJECTED, GeminiCall.KEY_UNSENDABLE);
 		return new Selection(primary, fallback, key);
 	}
 

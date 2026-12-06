@@ -11,7 +11,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.net.ssl.SSLException;
-import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
@@ -37,12 +36,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
  * One request to one Gemini model: build it, send it, read the answer and say exactly what went wrong. Retries,
  * fallback and limits belong to {@link GeminiClient}. Every failure is logged once, as one redacted line.
+ *
+ * <p>Nothing Google sends is shown or logged as it came. Its status and reasons pass only when they are one of the
+ * known values below ({@link #UNRECOGNIZED} otherwise), {@code modelVersion} only when it names the requested model,
+ * and its free-text message is logged only after {@link #safeDiagnostic} removes the key, images and encoded data.
  */
 final class GeminiCall {
 	private static final Logger log = LoggerFactory.getLogger(GeminiClient.class);
@@ -50,16 +54,46 @@ final class GeminiCall {
 	private static final Pattern REQUEST_DATA = Pattern.compile(
 			"(?i)(authorization|x-goog-api-key|GEMINI_API_KEY|inline_?data|system_?instruction|data:image/|\"(?:contents|generationConfig)\"\\s*:)");
 	private static final Pattern LONG_BASE64 = Pattern.compile("[A-Za-z0-9+/]{80,}={0,2}");
-	private static final Pattern SAFE_GOOGLE_STATUS = Pattern.compile("[A-Z0-9_]{1,40}");
-	private static final Pattern SAFE_REASON = Pattern.compile("[A-Z0-9_]{1,64}");
-	private static final Pattern SAFE_QUOTA_ID = Pattern.compile("[A-Za-z0-9_.-]{1,100}");
+	/** Letter-and-digit runs as long as a key or encoded bytes; ordinary words, names and numbers stay readable. */
+	private static final Pattern TOKEN_LIKE = Pattern.compile("[A-Za-z0-9_+/=-]{24,}");
+	/** Shape only, to decide on; what is shown comes from the lists below. */
+	private static final Pattern REASON_SHAPE = Pattern.compile("[A-Z0-9_]{1,64}");
+	private static final Pattern QUOTA_ID_SHAPE = Pattern.compile("[A-Za-z0-9_.-]{1,100}");
+	/** Gemini's quota IDs, such as {@code GenerateRequestsPerDayPerProjectPerModel-FreeTier}, built from these words only. */
+	private static final Pattern KNOWN_QUOTA_ID = Pattern.compile(
+			"(?:Generate|Content|Requests?|Input|Output|Tokens?|Count|Per|Day|Minute|Hour|Project|Model|User|Region|Location)+"
+					+ "(?:-(?:FreeTier|PaidTier|Tier[1-9]))?");
+	static final String UNRECOGNIZED = "UNRECOGNIZED";
+	/** {@code google.rpc.Code} names: the only {@code error.status} values shown. */
+	private static final Set<String> GOOGLE_STATUSES = Set.of("CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED",
+			"NOT_FOUND", "ALREADY_EXISTS", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED",
+			"OUT_OF_RANGE", "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS", "UNAUTHENTICATED");
+	/** {@code google.api.ErrorReason} values: the only {@code ErrorInfo.reason} values shown. */
+	private static final Set<String> ERROR_REASONS = Set.of("SERVICE_DISABLED", "BILLING_DISABLED", "API_KEY_INVALID",
+			"API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+			"API_KEY_ANDROID_APP_BLOCKED", "API_KEY_IOS_APP_BLOCKED", "RATE_LIMIT_EXCEEDED", "RESOURCE_QUOTA_EXCEEDED",
+			"LOCATION_TAX_POLICY_VIOLATED", "LOCATION_POLICY_VIOLATED", "USER_PROJECT_DENIED", "CONSUMER_SUSPENDED",
+			"CONSUMER_INVALID", "SECURITY_POLICY_VIOLATED", "ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+			"ACCOUNT_STATE_INVALID", "ACCESS_TOKEN_TYPE_UNSUPPORTED", "CREDENTIALS_MISSING", "RESOURCE_PROJECT_INVALID",
+			"SESSION_COOKIE_INVALID", "USER_BLOCKED_BY_ADMIN", "RESOURCE_USAGE_RESTRICTION_VIOLATED",
+			"SYSTEM_PARAMETER_UNSUPPORTED", "ORG_RESTRICTION_VIOLATION", "ORG_RESTRICTION_HEADER_INVALID",
+			"SERVICE_NOT_VISIBLE", "GCP_SUSPENDED", "MISSING_ORIGIN", "OVERLOADED_CREDENTIALS");
+	/** {@code Candidate.FinishReason} values. */
+	private static final Set<String> FINISH_REASONS = Set.of("FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY",
+			"RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL",
+			"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_OTHER", "NO_IMAGE", "IMAGE_RECITATION", "UNEXPECTED_TOOL_CALL",
+			"TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE", "ESCALATION", "PUP_LIMITED_DISABLED");
+	/** {@code PromptFeedback.BlockReason} values. */
+	private static final Set<String> BLOCK_REASONS = Set.of("BLOCK_REASON_UNSPECIFIED", "SAFETY", "OTHER", "BLOCKLIST",
+			"PROHIBITED_CONTENT", "IMAGE_SAFETY");
 	private static final Pattern RETRY_DELAY = Pattern.compile("(\\d{1,6}(?:\\.\\d{1,9})?)s");
 	private static final Pattern ZERO_LIMIT = Pattern.compile("(?i)\\blimit:\\s*0\\b");
 	private static final Pattern MODEL_PARAMETER = Pattern.compile(
 			"(?i)(model|not supported|unsupported|unknown name|thinking|schema|response_?mime)");
 	/** Finish and block reasons that mean Google's safety rules stopped the answer: retrying cannot change that. */
 	private static final Set<String> SAFETY_REASONS = Set.of("SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "RECITATION",
-			"BLOCKLIST", "SPII");
+			"BLOCKLIST", "SPII", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "ESCALATION", "PUP_LIMITED_DISABLED");
+	static final String KEY_UNSENDABLE = "保存的 API Key 含有无法放进请求的字符（只能是英文字母、数字和常见符号，不能有空格），请到设置重新填写。";
 	private static final String IMAGE_PREFIX = "data:image/jpeg;base64,";
 	private static final int MAX_INLINE_REQUEST_BYTES = 20_000_000;
 	private static final int MAX_RESPONSE_CHARS = 512 * 1024;
@@ -80,16 +114,21 @@ final class GeminiCall {
 	private final Supplier<HttpClient> http;
 	private final ObjectMapper mapper;
 	private final String baseUrl;
+	private final LongSupplier nanoClock;
 
-	GeminiCall(Supplier<HttpClient> http, ObjectMapper mapper, String baseUrl) {
+	GeminiCall(Supplier<HttpClient> http, ObjectMapper mapper, String baseUrl, LongSupplier nanoClock) {
 		this.http = http;
 		this.mapper = mapper;
 		this.baseUrl = baseUrl.replaceAll("/+$", "");
+		this.nanoClock = nanoClock;
 	}
 
-	/** Google's error, reduced to what may be shown or decided on; {@code message} is only matched and logged redacted. */
-	private record GoogleError(Integer code, String status, String reason, Duration retryDelay, String quotaId,
-			boolean noQuotaLeft, String message, boolean wellFormed) {
+	/**
+	 * Google's error, reduced to what may be shown or decided on. {@code status}, {@code reason} and {@code quotaId}
+	 * come from the known lists; {@code rawReason} and {@code message} are only matched, and the message logged redacted.
+	 */
+	private record GoogleError(Integer code, String status, String rawReason, String reason, Duration retryDelay,
+			String quotaId, boolean noQuotaLeft, String message, boolean wellFormed) {
 	}
 
 	/** The JSON request for one model. Built before any network, so an oversized one never leaves the machine. */
@@ -123,32 +162,58 @@ final class GeminiCall {
 		return body;
 	}
 
+	/**
+	 * Sends the request unless {@code deadline} has passed, then waits only until it. Building the HTTP client can
+	 * take time too, so what is left is read again right before sending. {@code sending} runs only when the request
+	 * really goes out: an attempt that never left is not counted, and its model can still be offered.
+	 */
 	AiAnalysisResponse send(Model model, String apiKey, byte[] body, List<String> images, List<Media> analyzed,
-			List<Media> skipped, Duration timeout, int attempt) {
-		var request = HttpRequest.newBuilder(URI.create(baseUrl + "/v1beta/models/" + model.id() + ":generateContent"))
-				.timeout(timeout).header("x-goog-api-key", apiKey)
-				.header("Content-Type", "application/json").header("Accept", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+			List<Media> skipped, long deadline, int attempt, Runnable sending) {
 		var context = new Context(model, attempt, apiKey, images, System.nanoTime());
+		var uri = URI.create(baseUrl + "/v1beta/models/" + model.id() + ":generateContent");
+		HttpClient client;
+		try {
+			client = http.get();
+		} catch (RuntimeException exception) {
+			throw network(exception, context, networkKind(exception));
+		}
+		long remaining = deadline - nanoClock.getAsLong();
+		if (remaining <= 0) {
+			log.warn("Gemini request not sent: code={} model={} attempt={} reason=deadline", AiErrorCode.TIMEOUT, model.id(), attempt);
+			throw failure(AiErrorCode.TIMEOUT, model, null, null, null, null, "AI 分析超时，请稍后再试。");
+		}
+		HttpRequest request;
+		try {
+			request = HttpRequest.newBuilder(uri).timeout(Duration.ofNanos(remaining)).header("x-goog-api-key", apiKey)
+					.header("Content-Type", "application/json").header("Accept", "application/json")
+					.POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+		} catch (IllegalArgumentException exception) {
+			// The JDK's message quotes the rejected header value, which is the key: keep only the class.
+			log.warn("Gemini request not sent: code={} model={} attempt={} reason=unsendable-key exceptionClass={}",
+					AiErrorCode.KEY_REJECTED, model.id(), attempt, exception.getClass().getName());
+			throw failure(AiErrorCode.KEY_REJECTED, model, null, null, null, null, KEY_UNSENDABLE);
+		}
+		sending.run();
 		// Keep the complete-body deadline, including all non-streaming response text.
 		CompletableFuture<HttpResponse<String>> pending = null;
+		HttpResponse<String> response;
 		try {
-			pending = http.get().sendAsync(request, HttpResponse.BodyHandlers.ofString());
-			var response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-			var result = read(response, context, analyzed, skipped);
-			log.info("Gemini attempt succeeded: model={} attempt={} httpStatus=200 finishReason=STOP latencyMs={}",
-					model.id(), attempt, context.latencyMs());
-			return result;
+			pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+			response = pending.get(Math.max(0, deadline - nanoClock.getAsLong()), TimeUnit.NANOSECONDS);
 		} catch (TimeoutException exception) {
 			throw network(exception, context, "TIMEOUT");
 		} catch (InterruptedException exception) {
 			Thread.currentThread().interrupt();
 			throw network(exception, context, "INTERRUPTED");
-		} catch (ExecutionException | UncheckedIOException exception) {
+		} catch (ExecutionException | RuntimeException exception) {
 			throw network(exception, context, networkKind(exception));
 		} finally {
 			if (pending != null && !pending.isDone()) pending.cancel(true);
 		}
+		var result = read(response, context, analyzed, skipped);
+		log.info("Gemini attempt succeeded: model={} attempt={} httpStatus=200 finishReason=STOP latencyMs={}",
+				model.id(), attempt, context.latencyMs());
+		return result;
 	}
 
 	private record Context(Model model, int attempt, String apiKey, List<String> images, long startNanos) {
@@ -165,11 +230,12 @@ final class GeminiCall {
 		if (envelope.hasNonNull("error")) {
 			throw upstream(200, envelope.path("error").path("code").asInt(502), body, context);
 		}
-		String blockReason = safe(envelope.path("promptFeedback").path("blockReason").asText(""), SAFE_GOOGLE_STATUS);
+		// Any block reason blocks; only a known one is named.
+		String blockReason = known(envelope.path("promptFeedback").path("blockReason"), BLOCK_REASONS);
 		if (blockReason != null) throw rejected(AiErrorCode.AI_SAFETY_BLOCKED, context, null, blockReason, null);
 		var candidate = envelope.path("candidates").path(0);
 		if (!candidate.isObject()) throw rejected(AiErrorCode.INVALID_RESULT, context, null, null, "no-candidate");
-		String finishReason = safe(candidate.path("finishReason").asText(""), SAFE_GOOGLE_STATUS);
+		String finishReason = known(candidate.path("finishReason"), FINISH_REASONS);
 		if ("MAX_TOKENS".equals(finishReason)) throw rejected(AiErrorCode.TRUNCATED, context, finishReason, null, null);
 		if (finishReason != null && SAFETY_REASONS.contains(finishReason)) throw rejected(AiErrorCode.AI_SAFETY_BLOCKED, context, finishReason, null, null);
 		if (!"STOP".equals(finishReason)) throw rejected(AiErrorCode.INVALID_RESULT, context, finishReason, null, "finish-reason");
@@ -182,9 +248,7 @@ final class GeminiCall {
 			if (answer.length() > 30_000) throw rejected(AiErrorCode.INVALID_RESULT, context, finishReason, null, "answer-length");
 		}
 		var result = readJson(answer.toString(), context, "result-json");
-		String usedModel = envelope.hasNonNull("modelVersion")
-				? text(envelope.path("modelVersion"), 200, context, "model-version") : context.model().id();
-		return validate(result, usedModel, analyzed, skipped, context);
+		return validate(result, usedModel(envelope.path("modelVersion"), context), analyzed, skipped, context);
 	}
 
 	private JsonNode readJson(String json, Context context, String rule) {
@@ -227,6 +291,19 @@ final class GeminiCall {
 		return new AiAnalysisResponse(List.copyOf(pages), usedModel, List.copyOf(analyzed), List.copyOf(skipped));
 	}
 
+	/**
+	 * The model Google says answered, shown and logged only when it is the requested one or a version of it (such as
+	 * {@code gemini-3.1-flash-lite-001}); anything else, including text that could carry the key, names the requested model.
+	 */
+	private static String usedModel(JsonNode version, Context context) {
+		String requested = context.model().id();
+		String value = version.isString() ? version.asText() : "";
+		boolean versionOfRequested = value.equals(requested)
+				|| value.startsWith(requested + "-") && value.length() - requested.length() <= 33;
+		boolean carriesKey = context.apiKey() != null && !context.apiKey().isEmpty() && value.contains(context.apiKey());
+		return versionOfRequested && GeminiModels.validId(value) && !carriesKey ? value : requested;
+	}
+
 	private String text(JsonNode node, int length, Context context, String rule) {
 		if (!node.isString() || node.asText().length() > length) throw invalid(context, rule);
 		return node.asText();
@@ -243,15 +320,15 @@ final class GeminiCall {
 		String message = switch (code) {
 			case TRUNCATED -> "AI 返回内容超出长度限制被截断（MAX_TOKENS），请重试。";
 			case AI_SAFETY_BLOCKED -> "Google 的安全策略拦截了这次分析（" + (blockReason != null ? blockReason : finishReason)
-					+ "），重试也不会改变结果。这与 API Key 和网络无关。";
+					+ "），重试也不会改变结果。这与 API Key 和网络无关。"; // both come from the known lists
 			default -> "AI 返回结果无效，请稍后重试。";
 		};
 		String reason = blockReason != null ? blockReason : finishReason;
-		return failure(code, context.model(), 200, null, reason, null, message, null);
+		return failure(code, context.model(), 200, null, reason, null, message);
 	}
 
 	/**
-	 * @param httpStatus the status Google's server sent
+	 * @param httpStatus the status Google's server sent: what the error detail and the log report
 	 * @param status the one that decides: {@code httpStatus}, or {@code error.code} when the error came inside a 200
 	 */
 	private AiFailure upstream(int httpStatus, int status, String body, Context context) {
@@ -260,7 +337,7 @@ final class GeminiCall {
 		if (error.wellFormed()) {
 			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} google.error.code={} google.error.status={} google.error.reason={} google.error.quotaId={} google.retryDelayMs={} google.error.message={}",
 					code, context.model().id(), context.attempt(), context.latencyMs(), httpStatus, error.code(),
-					safeDiagnostic(error.status(), context), dash(error.reason()), dash(error.quotaId()),
+					dash(error.status()), dash(error.reason()), dash(error.quotaId()),
 					error.retryDelay() == null ? "-" : error.retryDelay().toMillis(), safeDiagnostic(error.message(), context));
 		} else {
 			log.warn("Gemini upstream failure: code={} model={} attempt={} latencyMs={} httpStatus={} responseSnippet={}",
@@ -278,13 +355,13 @@ final class GeminiCall {
 			case LOCATION_UNSUPPORTED -> "Gemini API 不支持当前所在的国家或地区（按网络出口判断），请求没有完成。";
 			default -> "Gemini 请求失败，请稍后再试。";
 		};
-		return failure(code, context.model(), status, error.status(), error.reason() != null ? error.reason() : error.quotaId(),
-				error.retryDelay(), message, null);
+		return failure(code, context.model(), httpStatus, error.status(), error.reason() != null ? error.reason() : error.quotaId(),
+				error.retryDelay(), message);
 	}
 
 	private static AiErrorCode classify(int status, GoogleError error) {
 		String googleStatus = error == null ? null : error.status();
-		String reason = error == null || error.reason() == null ? "" : error.reason();
+		String reason = error == null || error.rawReason() == null ? "" : error.rawReason();
 		String message = error == null || error.message() == null ? "" : error.message();
 		if (status == 429 || "RESOURCE_EXHAUSTED".equals(googleStatus) && status / 100 != 2) {
 			return error != null && error.noQuotaLeft() ? AiErrorCode.QUOTA_DAILY : AiErrorCode.RATE_LIMITED;
@@ -314,10 +391,10 @@ final class GeminiCall {
 		} catch (RuntimeException ignored) {
 			// Do not log parser exceptions: their messages can contain the raw response.
 		}
-		if (error == null || !error.isObject()) return new GoogleError(null, null, null, null, null, false, null, false);
+		if (error == null || !error.isObject()) return new GoogleError(null, null, null, null, null, null, false, null, false);
 		boolean wellFormed = error.path("code").isIntegralNumber() && error.path("code").canConvertToInt()
 				&& error.path("status").isString() && error.path("message").isString();
-		String status = safe(error.path("status").asText(""), SAFE_GOOGLE_STATUS);
+		String status = known(error.path("status"), GOOGLE_STATUSES);
 		String message = error.path("message").isString() ? error.path("message").asText() : null;
 		String reason = null;
 		Duration retryDelay = null;
@@ -326,21 +403,22 @@ final class GeminiCall {
 		for (var detail : error.path("details")) {
 			String type = detail.path("@type").asText("");
 			if (type.endsWith("google.rpc.ErrorInfo") && reason == null) {
-				reason = safe(detail.path("reason").asText(""), SAFE_REASON);
+				reason = safe(detail.path("reason").asText(""), REASON_SHAPE);
 			} else if (type.endsWith("google.rpc.RetryInfo") && retryDelay == null) {
 				var delay = RETRY_DELAY.matcher(detail.path("retryDelay").asText(""));
 				if (delay.matches()) retryDelay = Duration.ofMillis(new BigDecimal(delay.group(1)).movePointRight(3).longValue());
 			} else if (type.endsWith("google.rpc.QuotaFailure")) {
 				for (var violation : detail.path("violations")) {
-					String id = safe(violation.path("quotaId").asText(""), SAFE_QUOTA_ID);
-					if (id != null && quotaId == null) quotaId = id;
+					String id = safe(violation.path("quotaId").asText(""), QUOTA_ID_SHAPE);
+					if (id != null && quotaId == null && KNOWN_QUOTA_ID.matcher(id).matches()) quotaId = id;
 					if (id != null && id.toLowerCase(Locale.ROOT).contains("perday")) noQuotaLeft = true;
 					if ("0".equals(violation.path("quotaValue").asText(""))) noQuotaLeft = true;
 				}
 			}
 		}
 		Integer code = error.path("code").canConvertToInt() ? error.path("code").asInt() : null;
-		return new GoogleError(code, status, reason, retryDelay, quotaId, noQuotaLeft, message, wellFormed);
+		String shownReason = reason == null ? null : ERROR_REASONS.contains(reason) ? reason : UNRECOGNIZED;
+		return new GoogleError(code, status, reason, shownReason, retryDelay, quotaId, noQuotaLeft, message, wellFormed);
 	}
 
 	private AiFailure network(Throwable exception, Context context, String kind) {
@@ -351,7 +429,7 @@ final class GeminiCall {
 				context.latencyMs(), kind, exception.getClass().getName(), root.getClass().getName(),
 				safeDiagnostic(root.getMessage(), context));
 		if (timeout(kind)) {
-			return failure(AiErrorCode.TIMEOUT, context.model(), null, null, null, null, "AI 分析超时，请稍后再试。", exception);
+			return failure(AiErrorCode.TIMEOUT, context.model(), null, null, null, null, "AI 分析超时，请稍后再试。");
 		}
 		String message = switch (kind) {
 			case "DNS" -> "无法解析 Gemini 的地址（DNS），请检查网络或系统代理设置后再试。";
@@ -360,7 +438,7 @@ final class GeminiCall {
 			case "INTERRUPTED" -> "AI 分析请求已中断。";
 			default -> "Gemini 请求失败，请稍后再试。";
 		};
-		return failure(AiErrorCode.NETWORK, context.model(), null, null, null, null, message, exception);
+		return failure(AiErrorCode.NETWORK, context.model(), null, null, null, null, message);
 	}
 
 	private static boolean timeout(String kind) {
@@ -388,10 +466,11 @@ final class GeminiCall {
 		return root;
 	}
 
+	/** No cause is kept: the exception's message can carry the key or request data (see {@link AiFailure}). */
 	private static AiFailure failure(AiErrorCode code, Model model, Integer httpStatus, String googleStatus, String googleReason,
-			Duration retryAfter, String message, Throwable cause) {
+			Duration retryAfter, String message) {
 		var detail = new Detail(code, model.id(), httpStatus, googleStatus, googleReason, retryAfter, 0, List.of(), null);
-		return new AiFailure(detail, message, cause);
+		return new AiFailure(detail, message);
 	}
 
 	private String safeDiagnostic(String value, Context context) {
@@ -406,9 +485,21 @@ final class GeminiCall {
 			if (image.length() > IMAGE_PREFIX.length()) safe = safe.replace(image.substring(IMAGE_PREFIX.length()), "[image omitted]");
 		}
 		safe = LONG_BASE64.matcher(safe).replaceAll("[encoded data omitted]");
+		safe = TOKEN_LIKE.matcher(safe).replaceAll(match -> tokenLike(match.group()) ? "[token omitted]" : match.group());
 		safe = safe.replaceAll("[\\p{Cntrl}\\u2028\\u2029]+", " ");
 		String suffix = "…[truncated]";
 		return safe.length() <= DIAGNOSTIC_LIMIT ? safe : safe.substring(0, DIAGNOSTIC_LIMIT - suffix.length()) + suffix;
+	}
+
+	/** A key or encoded bytes mix letters and digits; a long word such as a quota metric name has no digit. */
+	private static boolean tokenLike(String run) {
+		return run.chars().anyMatch(Character::isDigit) && run.chars().anyMatch(Character::isLetter);
+	}
+
+	/** Null when Google sent nothing; the value when it is a known one; {@link #UNRECOGNIZED} for anything else. */
+	private static String known(JsonNode node, Set<String> values) {
+		if (node.isMissingNode() || node.isNull() || node.isString() && node.asText().isEmpty()) return null;
+		return node.isString() && values.contains(node.asText()) ? node.asText() : UNRECOGNIZED;
 	}
 
 	private static String safe(String value, Pattern pattern) {

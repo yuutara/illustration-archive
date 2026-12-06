@@ -174,7 +174,8 @@ public class DesktopController {
 	@PutMapping("/api/desktop/settings/gemini-key")
 	public ResponseEntity<Void> saveGeminiKey(@RequestBody KeyRequest request) {
 		String key = request.apiKey() == null ? "" : request.apiKey().trim();
-		if (key.isEmpty() || key.length() > 512 || key.chars().anyMatch(Character::isWhitespace)) {
+		// Only what an HTTP header can carry: anything else would fail later, inside the request, with the key in the error.
+		if (!GeminiKeyStore.sendable(key)) {
 			throw new IllegalArgumentException("API key format is not valid.");
 		}
 		geminiKeys.save(key);
@@ -192,8 +193,9 @@ public class DesktopController {
 	@GetMapping("/api/desktop/settings/ai-models")
 	public AiModelsView aiModels() {
 		var options = gemini.modelOptions();
-		String chosen = settings.aiModel();
-		String chosenFallback = settings.aiFallbackModel();
+		var choice = settings.aiModels();
+		String chosen = choice.model();
+		String chosenFallback = choice.fallbackModel();
 		String model = chosen == null || chosen.isBlank() ? options.defaultModel() : chosen.trim();
 		String fallback = chosenFallback == null ? options.defaultFallback() : chosenFallback.trim();
 		return new AiModelsView(model, fallback == null || fallback.isEmpty() ? null : fallback, options.defaultModel(),

@@ -1041,8 +1041,8 @@ class DesktopXIntegrationTest {
 		assertEquals(List.of("gemini-9-exp", "gemini-4-hydrogen"), geminiModels);
 		assertTrue(fellBack.path("fallbackUsed").asBoolean());
 		assertEquals(2, fellBack.path("attempts").asInt());
-		assertEquals("gemini-9-exp", new DesktopSettings(home.toString()).aiModel(), "a restart keeps the choice");
-		assertEquals("gemini-4-hydrogen", new DesktopSettings(home.toString()).aiFallbackModel());
+		assertEquals("gemini-9-exp", new DesktopSettings(home.toString()).aiModels().model(), "a restart keeps the choice");
+		assertEquals("gemini-4-hydrogen", new DesktopSettings(home.toString()).aiModels().fallbackModel());
 	}
 
 	@Test
@@ -1337,6 +1337,38 @@ class DesktopXIntegrationTest {
 		for (String secret : List.of("secret-key-value", "secret bad value", "secret-access-value", "refresh-1")) {
 			assertFalse(answers.contains(secret), secret);
 			assertFalse(settingsFile.contains(secret), secret);
+			assertFalse(log.contains(secret), secret);
+		}
+	}
+
+	@Test
+	void aKeyNoRequestHeaderCanCarryIsRefusedOnSaveAndAHandEditedOneFailsTheAnalysisSafely() throws Exception {
+		DesktopServer.Running running = start();
+		String cookie = sessionCookie(running);
+		long id = importImage(running, cookie);
+		assertEquals(204, send(running, cookie, "PUT", "/api/desktop/settings/gemini-key", "{\"apiKey\":\"test-key-1\"}").statusCode());
+		var keys = running.context().getBean(com.yuutara.illustrationarchive.service.GeminiKeyStore.class);
+		// A control character, Cyrillic letters (no HTTP header can carry them) and DEL.
+		for (String unsendable : List.of("secret\\u0001ctl-value", "secret-\\u043a\\u043b\\u044e\\u0447-value", "secret\\u007fdel-value")) {
+			HttpResponse<String> refused = send(running, cookie, "PUT", "/api/desktop/settings/gemini-key",
+					"{\"apiKey\":\"" + unsendable + "\"}");
+			assertEquals(400, refused.statusCode(), unsendable);
+			assertFalse(refused.body().contains("secret"), refused.body());
+			assertEquals("test-key-1", keys.apiKey(), "a refused key replaces nothing");
+		}
+
+		Files.writeString(home.resolve("config").resolve("gemini-key.txt"), "secret\u0001handedit-value", StandardCharsets.UTF_8);
+		geminiModels.clear();
+		HttpResponse<String> analysis = send(running, cookie, "POST", "/api/illustrations/" + id + "/ai-analysis", "");
+		assertEquals(502, analysis.statusCode(), analysis.body());
+		JsonNode failure = json(analysis);
+		assertEquals("KEY_REJECTED", failure.path("code").asText());
+		assertTrue(failure.path("openSettings").asBoolean());
+		assertEquals(0, failure.path("attempts").asInt());
+		assertTrue(geminiModels.isEmpty(), "nothing is sent with a key the header cannot carry");
+		String log = Files.readString(home.resolve("logs").resolve("desktop.log"));
+		for (String secret : List.of("handedit", "ctl-value", "del-value", "\u043a\u043b\u044e\u0447")) {
+			assertFalse(analysis.body().contains(secret), secret);
 			assertFalse(log.contains(secret), secret);
 		}
 	}

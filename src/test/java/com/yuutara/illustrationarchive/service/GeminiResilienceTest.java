@@ -259,7 +259,57 @@ class GeminiResilienceTest {
 		assertEquals(AiErrorCode.TIMEOUT, spent.code(), "nothing is left for the fallback");
 		assertEquals(List.of(PRIMARY, PRIMARY), calls);
 		assertEquals(2, spent.detail().attempts());
-		assertEquals(List.of(PRIMARY, FALLBACK), spent.detail().triedModels());
+		assertEquals(List.of(PRIMARY), spent.detail().triedModels(), "the fallback was never sent, so it was not tried");
+		assertEquals(FALLBACK, spent.detail().fallbackModel(), "and the page can still offer it by hand");
+		assertEquals(FALLBACK, AiErrorResponse.of(spent).fallbackModel());
+	}
+
+	@Test
+	void aClientThatTakesTheWholeBudgetToBuildSendsNothing() {
+		var builds = new java.util.concurrent.atomic.AtomicInteger();
+		var slowToBuild = new GeminiClient(() -> {
+			if (builds.getAndIncrement() == 0) now.addAndGet(TimeUnit.SECONDS.toNanos(11));
+			return http;
+		}, mapper, true, () -> KEY, PRIMARY, FALLBACK, false, 10, 2, "https://generativelanguage.googleapis.com", now::get,
+				sleeps::add);
+		ok(PRIMARY);
+		var spent = assertThrows(AiFailure.class, () -> analyze(slowToBuild));
+		assertEquals(AiErrorCode.TIMEOUT, spent.code());
+		assertTrue(calls.isEmpty(), "no request leaves after the deadline, even one that would have succeeded");
+		assertEquals(0, spent.detail().attempts());
+		assertTrue(spent.detail().triedModels().isEmpty());
+		assertEquals(FALLBACK, spent.detail().fallbackModel());
+		assertTrue(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("Gemini request not sent")));
+	}
+
+	@Test
+	void whatIsLeftIsReadAgainAfterTheClientIsBuilt() {
+		var slowToBuild = new GeminiClient(() -> {
+			now.addAndGet(TimeUnit.SECONDS.toNanos(4));
+			return http;
+		}, mapper, true, () -> KEY, PRIMARY, "", false, 10, 2, "https://generativelanguage.googleapis.com", now::get,
+				sleeps::add);
+		ok(PRIMARY);
+		analyze(slowToBuild);
+		assertEquals(Duration.ofSeconds(6), timeouts.get(0), "the request gets only what building the client left");
+	}
+
+	@Test
+	void onARealClockASlowClientBuildCannotStretchTheDeadline() {
+		var slowToBuild = new GeminiClient(() -> {
+			try {
+				Thread.sleep(1_100);
+			} catch (InterruptedException e) {
+				throw new AssertionError(e);
+			}
+			return http;
+		}, mapper, true, () -> KEY, PRIMARY, FALLBACK, false, 1, 2, "https://generativelanguage.googleapis.com",
+				System::nanoTime, sleeps::add);
+		ok(PRIMARY);
+		var spent = assertThrows(AiFailure.class, () -> analyze(slowToBuild));
+		assertEquals(AiErrorCode.TIMEOUT, spent.code());
+		assertTrue(calls.isEmpty());
+		assertEquals(FALLBACK, spent.detail().fallbackModel());
 	}
 
 	@Test
@@ -285,6 +335,28 @@ class GeminiResilienceTest {
 	}
 
 	@Test
+	void aRequestSentBeforeTheBreakerOpenedCannotEndItsCoolDown() {
+		var client = client(FALLBACK, 90);
+		var during = new java.util.concurrent.atomic.AtomicReference<AiAnalysisResponse>();
+		// The first request is in flight while a second one sees three overloads in a row and opens the breaker.
+		script.add(request -> {
+			during.set(analyze(client));
+			return new Reply(200, success(PRIMARY), 0);
+		});
+		then(3, 503, overloaded());
+		ok(FALLBACK);
+		var stale = analyze(client);
+		assertFalse(stale.fallbackUsed());
+		assertTrue(during.get().fallbackUsed());
+
+		calls.clear();
+		ok(FALLBACK);
+		var next = analyze(client);
+		assertEquals(List.of(FALLBACK), calls, "the late success did not reopen the primary during the minute");
+		assertTrue(next.fallbackUsed());
+	}
+
+	@Test
 	void theBreakerCountsOnlyAnUnbrokenRunWithinTwoMinutes() {
 		var breaker = new GeminiCircuitBreaker(now::get);
 		breaker.overloaded(PRIMARY);
@@ -302,6 +374,8 @@ class GeminiResilienceTest {
 		breaker.overloaded(PRIMARY);
 		breaker.overloaded(PRIMARY);
 		assertTrue(breaker.isOpen(PRIMARY));
+		breaker.answered(PRIMARY);
+		assertTrue(breaker.isOpen(PRIMARY), "an answer during the cool-down is from a request sent before it");
 		assertFalse(breaker.isOpen(FALLBACK));
 		now.addAndGet(TimeUnit.SECONDS.toNanos(60));
 		assertFalse(breaker.isOpen(PRIMARY));
@@ -409,10 +483,61 @@ class GeminiResilienceTest {
 			}
 			assertFalse(logs.list.isEmpty());
 			assertTrue(logs.list.stream().allMatch(event -> event.getThrowableProxy() == null));
+			assertNull(failure.getCause());
 		}
 		assertTrue(seen.containsAll(List.of(AiErrorCode.KEY_REJECTED, AiErrorCode.LOCATION_UNSUPPORTED, AiErrorCode.MODEL_NOT_FOUND,
 				AiErrorCode.QUOTA_DAILY, AiErrorCode.RATE_LIMITED, AiErrorCode.UPSTREAM_OVERLOADED, AiErrorCode.UPSTREAM_ERROR,
 				AiErrorCode.TIMEOUT, AiErrorCode.AI_SAFETY_BLOCKED, AiErrorCode.TRUNCATED, AiErrorCode.INVALID_RESULT)), seen.toString());
+	}
+
+	@Test
+	void googlesStatusReasonsQuotaIdsAndModelVersionCannotCarryTheKeyTheImageOrALineBreak() {
+		// Shaped to pass the old character checks: upper case, digits and underscores only.
+		String key = "FAKE_UPPER_KEY_0123456789";
+		String imageData = "QUFBQUFBQUFBQUFBQUFBQUFB";
+		String image = "data:image/jpeg;base64," + imageData;
+		var client = new GeminiClient(() -> http, mapper, true, () -> key, PRIMARY, "", false, 90, 2,
+				"https://generativelanguage.googleapis.com", now::get, sleeps::add);
+		String errorInfo = "{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"%s\"}";
+		String quotaFailure = "{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"quotaId\":\"%s\"}]}";
+		List<Reply> replies = List.of(
+				new Reply(429, error(429, key, "Quota exceeded", quotaFailure.formatted(key)), 0),
+				new Reply(429, error(429, "RESOURCE_EXHAUSTED", "Quota exceeded", quotaFailure.formatted("GenerateRequestsPerDay" + key)), 0),
+				new Reply(403, error(403, "PERMISSION_DENIED", "Denied", errorInfo.formatted(key)), 0),
+				new Reply(403, error(403, imageData, "Denied", errorInfo.formatted(imageData)), 0),
+				new Reply(200, "{\"promptFeedback\":{\"blockReason\":\"" + imageData + "\"}}", 0),
+				new Reply(200, "{\"promptFeedback\":{\"blockReason\":\"SAFETY\\n" + key + "\"}}", 0),
+				new Reply(200, success(PRIMARY).replace("\"STOP\"", "\"" + key + "\""), 0),
+				new Reply(200, success(PRIMARY).replace("\"STOP\"", "\"" + imageData + "\""), 0));
+		for (Reply reply : replies) {
+			script.clear();
+			logs.list.clear();
+			for (int i = 0; i < 4; i++) script.add(request -> reply);
+			var failure = assertThrows(AiFailure.class, () -> client.analyze(List.of(image), media, List.of()));
+			var body = AiErrorResponse.of(failure);
+			String json = mapper.writeValueAsString(body);
+			for (String secret : List.of(key, imageData)) {
+				assertFalse(json.contains(secret), json);
+				assertFalse(failure.getReason().contains(secret), failure.getReason());
+				for (var event : logs.list) assertFalse(event.getFormattedMessage().contains(secret), event.getFormattedMessage());
+			}
+			for (String field : java.util.Arrays.asList(body.googleStatus(), body.googleReason(), body.model())) {
+				assertTrue(field == null || field.matches("[A-Za-z0-9_.-]+"), json);
+			}
+			for (var event : logs.list) assertFalse(event.getFormattedMessage().matches("(?s).*[\\r\\n].*"), event.getFormattedMessage());
+		}
+
+		for (String version : List.of(key, imageData, PRIMARY + "\n" + key, PRIMARY + "-" + imageData)) {
+			script.clear();
+			logs.list.clear();
+			script.add(request -> new Reply(200, success(version), 0));
+			var result = client.analyze(List.of(image), media, List.of());
+			assertEquals(PRIMARY, result.model(), version);
+			for (var event : logs.list) {
+				assertFalse(event.getFormattedMessage().contains(key));
+				assertFalse(event.getFormattedMessage().contains(imageData));
+			}
+		}
 	}
 
 	private static List<String> names(tools.jackson.databind.JsonNode node) {

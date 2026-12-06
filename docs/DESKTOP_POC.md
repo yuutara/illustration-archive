@@ -915,7 +915,16 @@ Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
 - **编排**：`GeminiClient` 负责选模型、并发上限（公平 `Semaphore`，2）、90 秒共享总时限、重试 / 回退 / 熔断；单次请求、分类和脱敏日志在 `GeminiCall`；熔断在 `GeminiCircuitBreaker`。核对 Spring 7 后只用了 `ExponentialBackOff` 算过载退避：`RetryTemplate` 的退避拿不到失败原因（`RetryInfo`、按类别不同的次数）、休眠不能替换为测试时钟；`@ConcurrencyLimit` 只能无限阻塞或直接拒绝，不能计入总时限。没有新增依赖。
 - **错误契约**：`AiFailure`（`ResponseStatusException` 子类）带 `AiErrorCode` 与只含已校验值的明细，`AiErrorResponse` 序列化；看图器 `c-ai.js` 去掉 `/未启用/`、`/到设置检查/` 正则，按 `code` / `retryable` / `openSettings` / `fallbackModel` 给“重试”“用备用模型重试”“打开设置”，错误卡可复制技术详情；结果来自重试或备用模型时注明实际模型与请求次数。
 - **验收用假服务**：`FakeIntegrations` 新增 `fake-safety-key`（安全拦截）与 `fake-busy-key`（默认模型过载；在设置里选上备用模型即可看到回退标注），无效 Key 的假回应带 `API_KEY_INVALID`。
-- **A 级证据**：Windows 全量回归通过（Java 780 run / 0 fail / 22 opt-in skipped，JS 589/589），细节见 [PROJECT_STATE](PROJECT_STATE.md)。待验收：Codex C 级独立复核（Key 脱敏、跨层错误契约与编排边界）、设置页与错误卡真窗观感（B 级）、真实 Gemini（D 级，未授权）。
+- **A 级证据**：Windows 全量回归通过（Java 780 run / 0 fail / 22 opt-in skipped，JS 589/589），细节见 [PROJECT_STATE](PROJECT_STATE.md)。
+- **C 级复核修复（`f4d1917` 暂缓签收，2026-12-06）**：Codex 确认 2 P1 + 4 P2 + 1 P3，均已修复：
+  1. 上游结构化字段只认官方枚举（`google.rpc.Code`、`google.api.ErrorReason`、`FinishReason`、`BlockReason`，其他显示 `UNRECOGNIZED`），配额 ID 只认 Gemini 配额命名，`modelVersion` 只在是所请求模型或其版本且不含 Key 时采用；Google 原文日志另把形似 Key 的字母数字串换成 `[token omitted]`。
+  2. `AiFailure` 不再保留原始异常链；Key 只能是可见 ASCII（`GeminiKeyStore.sendable`），设置页保存与每次请求前都校验，请求构造与发送中的任何异常都转成结构化失败，只记类名。
+  3. `GeminiCall.send` 按绝对截止时间工作：HTTP 客户端初始化后、构造请求前重读剩余时间，用完就不发；`attempts` / `triedModels` 只在请求真正发出时计入，所以耗尽时限后仍提供“用备用模型重试”。
+  4. 熔断冷却期内收到的回答（来自冷却前发出的旧请求）不再解除熔断；没真正发出的请求不计入熔断。
+  5. `IMAGE_PROHIBITED_CONTENT`、`IMAGE_RECITATION`、`ESCALATION`、`PUP_LIMITED_DISABLED` 归入 `AI_SAFETY_BLOCKED`，任何 `blockReason` 都按拦截处理。
+  6. `AiModelSettings` 改为一次读出整对 `Choice`，`DesktopSettings.aiModels()` 在同一把锁下读取；分析与设置 GET 都用它。
+  7. 错误包在 HTTP 200 里时，`httpStatus` 报实际的 200，分类仍按内嵌 `error.code`。
+- **复核修复证据（Windows 全量回归）**：Java 全量 792 run / 0 fail / 0 error / 22 opt-in skipped（`BUILD SUCCESS`），JS 589/589；13 项变异（逐项退回上述修复）均被测试捕获。待验收：Codex C 级复验、B 级观感、D 级真实 Gemini（未授权）。
 
 ## 已知问题与后续候选
 

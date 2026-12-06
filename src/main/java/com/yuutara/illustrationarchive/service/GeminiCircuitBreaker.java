@@ -8,7 +8,8 @@ import java.util.function.LongSupplier;
 
 /**
  * Three overloads in a row from one model within two minutes send the next minute straight to the fallback model,
- * instead of making every click wait through the same retries. Any other answer from that model ends the run.
+ * instead of making every click wait through the same retries. Any other answer from that model ends the run, but not
+ * the cool-down: an answer arriving then is from a request sent before it began, and says nothing about the model now.
  */
 final class GeminiCircuitBreaker {
 
@@ -48,6 +49,6 @@ final class GeminiCircuitBreaker {
 	}
 
 	synchronized void answered(String model) {
-		states.remove(model);
+		if (!isOpen(model)) states.remove(model);
 	}
 }

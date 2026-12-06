@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.regex.Pattern;
 
 /**
  * Where the Gemini key comes from. Server deployments configure it; the desktop app sets
@@ -19,6 +20,8 @@ import java.util.HexFormat;
  */
 @Component
 public class GeminiKeyStore {
+	/** Visible ASCII only: what the {@code x-goog-api-key} header can carry, with no spaces or control characters. */
+	private static final Pattern SENDABLE = Pattern.compile("[\\x21-\\x7E]{1,512}");
 	private final String configuredKey;
 	private final Path file;
 
@@ -26,6 +29,11 @@ public class GeminiKeyStore {
 			@Value("${gemini.credential-file:}") String file) {
 		this.configuredKey = configuredKey;
 		this.file = file.isBlank() ? null : Path.of(file).toAbsolutePath().normalize();
+	}
+
+	/** Whether {@code key} can be sent as the request header at all. Settings and every request check it. */
+	public static boolean sendable(String key) {
+		return key != null && SENDABLE.matcher(key).matches();
 	}
 
 	public String apiKey() {

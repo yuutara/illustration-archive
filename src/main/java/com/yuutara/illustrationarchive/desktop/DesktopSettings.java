@@ -135,16 +135,13 @@ public class DesktopSettings implements XLikeSyncReadLimit, AiModelSettings {
 		});
 	}
 
-	/** Null until the user picks one in Settings; the launcher's {@code gemini.model} applies until then. */
+	/**
+	 * Both models under one lock, so an analysis or Settings never sees half of a pair saved in between. Each is null
+	 * until the user saves a choice (the launcher's {@code gemini.model} applies); a blank fallback means none.
+	 */
 	@Override
-	public synchronized String aiModel() {
-		return values.getProperty(AI_MODEL);
-	}
-
-	/** Null until the user saves a choice; blank means they chose no fallback. */
-	@Override
-	public synchronized String aiFallbackModel() {
-		return values.getProperty(AI_FALLBACK_MODEL);
+	public synchronized Choice aiModels() {
+		return new Choice(values.getProperty(AI_MODEL), values.getProperty(AI_FALLBACK_MODEL));
 	}
 
 	/** Both at once, so a request never sees a new primary with the old fallback. Callers check the IDs first. */
