@@ -15,7 +15,7 @@
 | 代号 | 内容 | 数据变更 | 验收 | 阶段 |
 | --- | --- | --- | --- | --- |
 | R5.1 | X 同步头部优先 + 双模式按钮（`LATEST_FIRST` 追平即停 / `CONTINUE_BACKFILL` 跳过探测专扫旧赞） | 无 DDL（`x_like_sync_state` 新增 id=3 行） | A + B + C + D | 1.1 |
-| R5.2 | AI 稳定性：错误分类（含安全拦截）透传、模型可选、重试/熔断与备用模型 | 无 | A + B + D | 1.1 |
+| R5.2 | AI 稳定性：错误分类（含安全拦截）透传、模型可选、重试/熔断与备用模型 | 无 | A + B + C + D | 1.1 |
 | R5.3 | 图库「X 收藏顺序」排序 + 同批归档保序 | 无（实测变慢才加索引） | A + B | 1.1 |
 | R5.4 | 星标作者：桌面三段选择器/作品数/不跳行/看图器星标 + 手机只读星标胶囊条 | 新迁移：`author.starred_at` | A + B + C | 1.1 |
 | R5.5a | like.js 离线流式导入、浏览与缺口检查（免费、本地） | 新迁移：两张归档清单表 | A + B + C + D | 1.2 |
@@ -120,7 +120,7 @@ probe 页内衔接上 W              → 新增不足一页：探测页即补齐
 
 ## R5.2 AI 稳定性
 
-> **2026-12-05 已实施，待验收**（A 级见 [PROJECT_STATE](PROJECT_STATE.md)；实现说明见 [DESKTOP_POC](DESKTOP_POC.md#ai-稳定性r522026-12-05)）。「检查模型名」用户决定本轮不做。实施时的补充：本地错误另有 `NOT_FOUND`、`NO_STATIC_IMAGE`；错误体加 `fallbackModel`（仅超时后提供“用备用模型重试”时出现），结果加 `attempts`、`triedModels`、`fallbackUsed`；排队计入 90 秒总时限；核对 Spring 7 API 后只复用 `ExponentialBackOff`（理由见实现说明）；桌面默认不配备用模型。
+> **2026-12-06 已获 Codex C 级签收（`24bfc92`），待 B / D 级**（A / C 级见 [PROJECT_STATE](PROJECT_STATE.md)；实现与复核说明见 [DESKTOP_POC](DESKTOP_POC.md#ai-稳定性r522026-12-05)）。「检查模型名」用户决定本轮不做。实施时的补充：本地错误另有 `NOT_FOUND`、`NO_STATIC_IMAGE`；错误体加 `fallbackModel`（仅超时后提供“用备用模型重试”时出现），结果加 `attempts`、`triedModels`、`fallbackUsed`；排队计入 90 秒总时限；核对 Spring 7 API 后只复用 `ExponentialBackOff`（理由见实现说明）；桌面默认不配备用模型；诊断日志仅输出受控结构化字段。
 
 **诊断**：「AI 分析暂不可用」只来自 `GeminiClient.upstreamFailure` 的 5xx 分支：Google 返回 503，或 502 / 504 以外的 5xx，常见是模型过载。它与白名单、Key 配置无关。对应的 Google 状态写在 `logs\desktop.log` 的 `Gemini upstream failure` 一行（这次的日志未核对）。其他缺口：
 

@@ -1,0 +1,122 @@
+/*
+ * 三个方向只换玻璃令牌的值（与 theme-quiet.css 同名），组件不动。
+ * proto.js 按滑块把 --pg-a1/2/3（三档底色）、--pg-blur-s/l/p（三档模糊）、--pg-sat、--pg-bri、--pg-noise 写到 <html> 行内。
+ * 选择器都带 data-glass，特异性高于主题里的同名令牌；深色再加 data-mode，盖过各配色的深色块。
+ */
+
+/* ===================== 共用：A / B / C 的磨砂配方骨架 ===================== */
+html[data-look="quiet"]:is([data-glass="a"], [data-glass="b"], [data-glass="c"]) {
+    --gl-blur-s: blur(var(--pg-blur-s)) saturate(var(--pg-sat)) brightness(var(--pg-bri));
+    --gl-blur-l: blur(var(--pg-blur-l)) saturate(var(--pg-sat)) brightness(var(--pg-bri));
+    --gl-blur-panel: blur(var(--pg-blur-p)) saturate(var(--pg-sat)) brightness(var(--pg-bri));
+    /* 只留一道很淡的顶光 + 一层颗粒，去掉四层光泽 */
+    --gl-sheen: var(--pg-noise), linear-gradient(180deg, rgb(255 255 255 / var(--pg-top, .12)), rgb(255 255 255 / 0) 42%);
+    --gl-bg: var(--gl-sheen), rgb(var(--pg-tint, var(--tint)) / var(--pg-a1));
+    --gl-bg-hover: var(--gl-sheen), rgb(var(--pg-tint, var(--tint)) / min(1, calc(var(--pg-a1) + .12)));
+    --gl-bg-bar: var(--gl-sheen), rgb(var(--pg-tint, var(--tint)) / var(--pg-a2));
+    --gl-bg-panel: var(--gl-sheen), rgb(var(--pg-tint, var(--tint)) / var(--pg-a3));
+    --masthead-glass: var(--pg-noise), rgb(var(--pg-tint, var(--tint)) / var(--pg-a2));
+    --panel-bg: var(--gl-sheen), rgb(var(--pg-tint, var(--panel-rgb)) / var(--pg-a3));
+    --sheet-bg: var(--gl-sheen), rgb(var(--pg-tint, var(--panel-rgb)) / min(1, calc(var(--pg-a3) + .08)));
+    /* 边缘：一圈均匀的 1px 细边，只在左上角稍亮（光从左上来），不再是两头 .96 的镜面倒角 */
+    --gl-rim: linear-gradient(160deg, rgb(255 255 255 / .85) 0%, rgb(255 255 255 / .38) 16%, rgb(255 255 255 / .22) 60%, rgb(255 255 255 / .3) 100%);
+    --gl-inset: inset 0 1px 0 rgb(255 255 255 / .5);
+    --gl-edge: inset 0 0 0 1px rgb(255 255 255 / .32), inset 0 1px 0 rgb(255 255 255 / .55);
+    --gl-line: 0 0 0 .5px rgb(0 0 0 / .08);
+    /* 阴影：更远、更淡、更散，像浮着而不是压着 */
+    --gl-drop: 0 1px 2px rgb(0 0 0 / .05), 0 6px 18px -8px rgb(0 0 0 / .14);
+    --gl-drop-hover: 0 1px 2px rgb(0 0 0 / .06), 0 10px 26px -10px rgb(0 0 0 / .18);
+    --gl-drop-panel: 0 1px 2px rgb(0 0 0 / .04), 0 16px 40px -14px rgb(0 0 0 / .18);
+    --drop-l: 0 1px 2px rgb(0 0 0 / .04), 0 28px 70px -24px rgb(0 0 0 / .24);
+    --sheet-shadow: var(--gl-edge), var(--gl-line), var(--drop-l);
+    --gl-text-shadow: none;
+}
+html[data-look="quiet"][data-mode="dark"]:is([data-glass="a"], [data-glass="b"], [data-glass="c"]) {
+    --pg-top: .035;
+    --gl-rim: linear-gradient(160deg, rgb(255 255 255 / .3) 0%, rgb(255 255 255 / .1) 16%, rgb(255 255 255 / .06) 60%, rgb(255 255 255 / .1) 100%);
+    --gl-inset: inset 0 1px 0 rgb(255 255 255 / .08);
+    --gl-edge: inset 0 0 0 1px rgb(255 255 255 / .06), inset 0 1px 0 rgb(255 255 255 / .09);
+    --gl-line: 0 0 0 .5px rgb(0 0 0 / .5);
+    --gl-drop: 0 1px 2px rgb(0 0 0 / .3), 0 8px 22px -8px rgb(0 0 0 / .5);
+    --gl-drop-hover: 0 1px 2px rgb(0 0 0 / .3), 0 12px 30px -10px rgb(0 0 0 / .55);
+    --gl-drop-panel: 0 1px 2px rgb(0 0 0 / .3), 0 18px 44px -14px rgb(0 0 0 / .6);
+    --drop-l: 0 1px 2px rgb(0 0 0 / .3), 0 30px 80px -24px rgb(0 0 0 / .7);
+    --gl-text-shadow: 0 1px 1px rgb(0 0 0 / .22);
+}
+
+/* ===================== B 大气层：画布换成一片柔和的色雾，玻璃更透、更亮 ===================== */
+html[data-look="quiet"][data-glass="b"] {
+    /* 经典配色没有天色令牌，用低彩度的灰蓝 / 杏 / 雾紫兜底；天色五套直接用自己的四段天色 */
+    --b1: var(--sky-1, #cfdaf0);
+    --b2: var(--sky-2, #f0dfd6);
+    --b3: var(--sky-3, #e2dcf0);
+    --b4: var(--sky-4, #dfece6);
+    --gl-rim: linear-gradient(160deg, rgb(255 255 255 / .95) 0%, rgb(255 255 255 / .5) 16%, rgb(255 255 255 / .4) 60%, rgb(255 255 255 / .5) 100%);
+    --gl-drop-panel: 0 8px 32px 0 rgb(0 0 0 / .1);
+    --gl-drop: 0 4px 16px 0 rgb(0 0 0 / .08);
+    --well: rgb(255 255 255 / .38);
+    --well-edge: inset 0 0 0 1px rgb(255 255 255 / .5);
+}
+html[data-look="quiet"][data-mode="dark"][data-glass="b"] {
+    /* 深色：atmospheric-glass 的招牌是“白色薄玻璃浮在深色色雾上”，而不是熏黑玻璃 */
+    --b1: var(--sky-2, #1e3a8a);
+    --b2: var(--sky-3, #6b21a8);
+    --b3: var(--sky-4, #9d2a6a);
+    --b4: var(--sky-1, #0f2a4a);
+    --pg-tint: 255 255 255;
+    --pg-top: .06;
+    --gl-rim: linear-gradient(160deg, rgb(255 255 255 / .42) 0%, rgb(255 255 255 / .2) 16%, rgb(255 255 255 / .16) 60%, rgb(255 255 255 / .2) 100%);
+    --gl-edge: inset 0 0 0 1px rgb(255 255 255 / .16), inset 0 1px 0 rgb(255 255 255 / .2);
+    --gl-inset: inset 0 1px 0 rgb(255 255 255 / .18);
+    --gl-line: 0 0 0 .5px rgb(0 0 0 / .3);
+    --gl-fill-hover: rgb(255 255 255 / .12);
+    --gl-field-bg: rgb(255 255 255 / .1);
+    /* 文字面板（信息栏、对话框）不用白色薄玻璃：小字在上面会发灰。改回熏黑底并加厚，规范里“高层级更实”也是这个意思 */
+    --panel-bg: var(--gl-sheen), rgb(var(--panel-rgb) / min(1, calc(var(--pg-a3) * 2 + .26)));
+    --sheet-bg: var(--gl-sheen), rgb(var(--panel-rgb) / min(1, calc(var(--pg-a3) * 2 + .34)));
+    --well: rgb(255 255 255 / .08);
+    --well-edge: inset 0 0 0 1px rgb(255 255 255 / .12);
+}
+html[data-glass="b"] #atmo {
+    display: block;
+    background:
+        var(--pg-noise),
+        radial-gradient(42% 46% at 12% 8%, color-mix(in oklab, var(--b1) 92%, transparent), transparent 72%),
+        radial-gradient(38% 44% at 88% 18%, color-mix(in oklab, var(--b2) 88%, transparent), transparent 72%),
+        radial-gradient(50% 52% at 70% 92%, color-mix(in oklab, var(--b3) 90%, transparent), transparent 74%),
+        radial-gradient(46% 50% at 18% 80%, color-mix(in oklab, var(--b4) 86%, transparent), transparent 72%),
+        var(--paper);
+    background-size: 180px 180px, auto, auto, auto, auto, auto;
+    animation: pg-drift 90s ease-in-out infinite alternate;
+}
+html[data-mode="dark"][data-glass="b"] #atmo {
+    background:
+        var(--pg-noise),
+        radial-gradient(42% 46% at 12% 8%, color-mix(in oklab, var(--b1) 70%, transparent), transparent 72%),
+        radial-gradient(38% 44% at 88% 18%, color-mix(in oklab, var(--b2) 55%, transparent), transparent 72%),
+        radial-gradient(50% 52% at 70% 92%, color-mix(in oklab, var(--b3) 50%, transparent), transparent 74%),
+        radial-gradient(46% 50% at 18% 80%, color-mix(in oklab, var(--b4) 70%, transparent), transparent 72%),
+        var(--paper);
+    background-size: 180px 180px, auto, auto, auto, auto, auto;
+}
+@keyframes pg-drift { to { transform: translate3d(-3%, 2%, 0) scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { html[data-glass="b"] #atmo { animation: none; } }
+html[data-glass="b"] body::before { display: none; }
+html[data-glass="b"] .piece img { box-shadow: var(--art-shadow), 0 10px 30px -18px rgb(0 0 0 / .35); }
+
+/* ===================== C 作品取光：磨砂同 A；看图器的“房间”由当前作品自己照亮 ===================== */
+html[data-glass="c"] .v-art-atmo {
+    display: block;
+    inset: -12%;
+    background: var(--art-url) center / cover no-repeat;
+    filter: blur(72px) saturate(1.45);
+}
+html[data-glass="c"] #viewer::after {
+    /* 纱不再模糊作品墙，只是一层带颗粒的同色薄纱，盖在放大模糊的作品上 */
+    background: var(--pg-noise), rgb(var(--veil-rgb) / calc(var(--veil-a, .7) * var(--pg-c-veil, .78)));
+    background-size: 180px 180px, auto;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+html[data-mode="dark"][data-glass="c"] { --pg-c-veil: .82; }
+html[data-glass="c"] .v-glow { display: none; }

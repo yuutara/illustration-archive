@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN" data-look="quiet" data-glass="now" data-scene="gallery">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>玻璃方向原型 · 现状 / A 清透磨砂 / B 大气层 / C 作品取光</title>
+    <!-- “现状”直接用正式样式与滑块模型：正式文件改了，这里的现状跟着变；三个方向只覆盖同名玻璃令牌 -->
+    <link rel="stylesheet" href="../../src/main/resources/static/c/theme-quiet.css">
+    <script src="../../src/main/resources/static/c/theme-mode.js"></script>
+    <link rel="stylesheet" href="proto.css">
+    <link rel="stylesheet" href="directions.css">
+    <script src="proto.js" defer></script>
+</head>
+<body>
+<div id="frame">
+    <div id="atmo" aria-hidden="true"></div>
+    <div id="stage">
+        <header class="mast glass-mast">
+            <span class="wordmark">Amairo</span>
+            <nav class="mast-nav">
+                <a class="is-active">图库</a><a>X 收藏<sup>12</sup></a><a>回收站</a>
+            </nav>
+            <label class="omni"><span class="omni-icon">⌕</span><input value="" placeholder="搜索作者、标签、备注"></label>
+            <button class="text-btn" id="sort-btn" aria-expanded="true">最近导入 ▾</button>
+        </header>
+        <div class="filters">
+            <span class="chip is-on">全部 1,284</span><span class="chip">未打标签</span><span class="chip">多图</span><span class="chip">作者：三月</span>
+        </div>
+        <main id="wall" class="wall"></main>
+        <div class="m-bottom-pad"></div>
+    </div>
+
+    <!-- 中档：批量条、提示条 -->
+    <div class="batchbar glass-bar rim" id="batchbar">
+        <span class="bb-count">已选 3 件</span>
+        <button class="gbtn">加标签</button>
+        <button class="gbtn">移入回收站</button>
+        <button class="gbtn gbtn-ink">完成</button>
+    </div>
+    <div class="toast glass-bar rim" id="toast">已归档 12 件，跳过本页其余 8 件 <button class="gbtn gbtn-link">撤销</button></div>
+
+    <!-- 厚档浮层：排序菜单 -->
+    <div class="menu glass-panel rim" id="sort-menu">
+        <button class="mi is-on">最近导入 <span>✓</span></button>
+        <button class="mi">X 收藏顺序</button>
+        <button class="mi">作者</button>
+        <div class="msep"></div>
+        <button class="mi">只看未打标签</button>
+    </div>
+
+    <!-- 看图器 -->
+    <section id="viewer" aria-label="看图器">
+        <div class="v-art-atmo" aria-hidden="true"></div>
+        <div class="v-glow" aria-hidden="true"></div>
+        <button class="v-back glass-bar rim">← 图库</button>
+        <div class="v-tools glass-bar rim">
+            <button class="gbtn">翻译</button><button class="gbtn is-on">信息</button><button class="gbtn">编辑</button><button class="gbtn">⋯</button>
+        </div>
+        <button class="v-edge v-prev glass-bar rim" aria-label="上一件">‹</button>
+        <button class="v-edge v-next glass-bar rim" aria-label="下一件">›</button>
+        <div class="v-canvas"><img id="v-img" alt="演示作品"></div>
+        <div class="v-pages glass-bar rim"><span>2</span> / 4</div>
+        <aside class="v-info glass-sheet">
+            <p class="info-kicker">作品</p>
+            <h2 class="info-author">三月 · 夏の終わり</h2>
+            <p class="info-muted">2026-11-28 归档自 X 收藏 · 4 页 · 2480 × 3508</p>
+            <div class="info-tags"><span>风景</span><span>夏天</span><span>逆光</span><span>+ 标签</span></div>
+            <p class="info-body">夏天最后一场烟火之前的傍晚。原帖文字保留在备注里，链接仍可点开：<a>x.com/…/status/…</a></p>
+            <dl class="info-files"><dt>文件</dt><dd>natsu_02.png · 6.1 MB</dd><dt>SHA-256</dt><dd>9f2c…41ab</dd></dl>
+            <div class="info-actions"><button class="gbtn">复制图片</button><button class="gbtn">另存为…</button></div>
+        </aside>
+        <div class="sheet-backdrop" id="sheet-backdrop">
+            <div class="sheet glass-sheet" role="dialog" aria-label="移入回收站">
+                <h2>移入回收站？</h2>
+                <p class="info-muted">这件作品和它的 4 页原图会在回收站保留 30 天，期间可以恢复。</p>
+                <div class="well">夏の終わり · 三月 · 4 页 · 18.4 MB</div>
+                <label class="field"><span>备注（可选）</span><input value="重复导入"></label>
+                <div class="sheet-actions"><button class="gbtn">取消</button><button class="gbtn gbtn-danger">移入回收站</button></div>
+            </div>
+        </div>
+    </section>
+</div>
+
+<aside id="panel" aria-label="原型控制">
+    <h1>玻璃方向原型</h1>
+    <p class="hint">只在这里对比，不改正式样式。键盘 1–4 切方向、D 切深浅、S 切场景。</p>
+
+    <fieldset>
+        <legend>方向</legend>
+        <div class="seg" id="dir">
+            <button data-v="now">现状</button><button data-v="a">A 清透磨砂</button><button data-v="b">B 大气层</button><button data-v="c">C 作品取光</button>
+        </div>
+        <p class="dir-note" id="dir-note"></p>
+    </fieldset>
+
+    <fieldset>
+        <legend>场景</legend>
+        <div class="seg" id="scene">
+            <button data-v="gallery">图库</button><button data-v="viewer">看图器</button><button data-v="dialog">对话框</button><button data-v="mobile">手机</button>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>深浅与配色</legend>
+        <div class="seg" id="mode"><button data-v="light">浅色</button><button data-v="dark">深色</button></div>
+        <select id="palette">
+            <optgroup label="经典"><option value="neutral">美术馆中性</option><option value="paper">温润画纸</option><option value="sage">冷岩鼠尾草</option></optgroup>
+            <optgroup label="天色"><option value="bluehour">蓝调时刻</option><option value="firstlight">晨曦</option><option value="haze">晨雾</option><option value="sunset">夕焰</option><option value="dusk">暮紫</option></optgroup>
+        </select>
+    </fieldset>
+
+    <fieldset>
+        <legend>玻璃透明度 <output id="glass-out">50</output></legend>
+        <input type="range" id="glass" min="0" max="100" step="1" value="50">
+        <div class="range-ends"><span>更实</span><span>更透</span></div>
+        <p class="hint" id="glass-note"></p>
+    </fieldset>
+
+    <fieldset>
+        <legend>细看</legend>
+        <label class="check"><input type="checkbox" id="zoom"> 放大 2 倍看边缘与颗粒</label>
+        <label class="check"><input type="checkbox" id="hot"> 白底作品压在玻璃下（最难的情况）</label>
+    </fieldset>
+
+    <details>
+        <summary>当前方向的配方</summary>
+        <pre id="recipe"></pre>
+    </details>
+    <p class="hint"><a href="README.md">方案说明（README.md）</a></p>
+</aside>
+</body>
+</html>

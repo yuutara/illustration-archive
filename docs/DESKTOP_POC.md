@@ -929,7 +929,7 @@ Codex 在工作区预审中复现五项，第一批提交 `76bbad0` 后修复：
   1. 诊断日志不再记录任何上游自由文本：`google.error.message` 换成受控的 `google.error.messageMatch`（`api-key` / `location` / `model-parameter` / `limit-zero` / `none`），`responseSnippet` 换成 `responseShape` + `responseChars`，网络失败去掉 `rootCauseMessage` 只留类名；删除 `safeDiagnostic` 及其正则（脱敏拦不住分行、分段或编码后的 Key 与图片）。`modelVersion` 只接受所请求 ID 本身或 `-NNN` / `-MM-DD` / `-YYYY-MM-DD` 后缀。
   2. 等待前若已过截止时间就取消并报超时（`stage=before-wait`），收到回应后、解析前再复核（`stage=after-response`），过时的回应即使完整也不返回成功。
   3. 已配置备用模型时，每次向主模型发请求前（含退避等待之后）复查熔断，冷却中就直接切备用模型；没配备用模型时照常重试主模型。
-- **二轮修复证据（Windows 全量回归）**：Java 全量 795 run / 0 fail / 0 error / 22 opt-in skipped（`BUILD SUCCESS`），JS 589/589；8 项变异（逐项退回上述修复）均被测试捕获。待验收：Codex C 级复验、B 级观感、D 级真实 Gemini（未授权）。
+- **C 级签收（`24bfc92`，2026-12-06）**：Windows 全量回归通过（Java 795 run / 0 fail / 0 error / 22 opt-in skipped，JS 589/589；8 项变异全部被捕获）；Codex 隔离复验通过 Java 专项 145/145、补充复验 5/5、JS 全量 589/589，关闭全部 P1/P2/P3 并完成最终 C 级签收。待验收：隔离验收服务 B 级观感、D 级真实 Gemini（未授权）。
 
 ## 已知问题与后续候选
 
