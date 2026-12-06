@@ -8,6 +8,7 @@ import com.yuutara.illustrationarchive.desktop.DataFolderUsage.Snapshot;
 import com.yuutara.illustrationarchive.desktop.DataFolderUsage.State;
 import com.yuutara.illustrationarchive.repository.TrashRepository.TrashedStorage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -102,13 +103,17 @@ class DataFolderUsageTest {
 		writeBytes(home, "config/secret.txt", 999);
 		writeBytes(outside, "external.bin", 50_000);
 
-		Path junction = home.resolve("media").resolve("linked-outside");
-		Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
-				.redirectErrorStream(true).start();
-		assertTrue(process.waitFor(10, TimeUnit.SECONDS));
-		assertEquals(0, process.exitValue(), "Windows mklink /J should create a junction without elevation");
+		Path linkedDir = home.resolve("media").resolve("linked-outside");
+		if (OS.WINDOWS.isCurrentOs()) {
+			Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedDir.toString(), outside.toString())
+					.redirectErrorStream(true).start();
+			assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+			assertEquals(0, process.exitValue(), "Windows mklink /J should create a junction without elevation");
+		} else {
+			Files.createSymbolicLink(linkedDir, outside);
+		}
 
-		// Attempt symlink as well if environment permits; junction check already proves reparse-point skipping.
+		// Attempt file symlink as well if environment permits; linkedDir already proves directory link skipping.
 		try {
 			Files.createSymbolicLink(home.resolve("media").resolve("sym-outside.bin"), outside.resolve("external.bin"));
 		} catch (IOException | UnsupportedOperationException ignored) {
@@ -137,6 +142,7 @@ class DataFolderUsageTest {
 			assertEquals(1144L, done.result().totalBytes());
 		} finally {
 			usage.destroy();
+			Files.deleteIfExists(linkedDir);
 		}
 	}
 
