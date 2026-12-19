@@ -94,6 +94,7 @@ class Element {
     getAttribute(name) { return this.attributes.get(name) ?? null; }
     removeAttribute(name) { this.attributes.delete(name); }
     addEventListener(type, fn) { this.listeners.set(type, [...(this.listeners.get(type) || []), fn]); }
+    removeEventListener(type, fn) { this.listeners.set(type, (this.listeners.get(type)||[]).filter(f=>f!==fn)); }
     dispatch(type, init = {}) {
         const e = { target: this, key: "", preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...init };
         (this.listeners.get(type) || []).forEach((fn) => fn(e));
@@ -119,6 +120,7 @@ const STATIC_IDS = ["masthead", "wall", "wall-status", "wall-status-text", "wall
     "sv-more", "sv-menu", "sv-original", "sv-source", "sv-fit", "sv-actual", "sv-delete", "sv-title", "sv-by", "sv-pages",
     "sv-num", "sv-pos", "sv-info",
     "select-toggle", "batchbar", "bb-count", "bb-all", "bb-edit", "bb-done",
+    "clear-tags-dialog", "clear-tags-detail", "clear-tags-cancel", "clear-tags-ok",
     "delete-confirm", "del-dialog", "del-title", "del-cover", "del-thumb", "del-name", "del-meta", "del-text", "del-draft",
     "del-status", "del-ok", "del-cancel"];
 
@@ -536,19 +538,56 @@ test("LG3 work commands distinguish desktop soft-delete, server single permanent
     assert.ok(!env.requests.some(x=>x.startsWith('DELETE')),'command opens confirmation; no write on entry');
 });
 
-test("LG3 removing all tags reloads facts, respects in-progress edits and cancellation, and patches only tagIds",async()=>{
+test("LG3 removing all tags requires in-app confirmation, keeps implicit Enter safe and writes exactly the tag patch",async()=>{
     const env=setup(library([1]));await settle();
-    const A=env.Archive,C=env.window.CCommands,work=A.get(1),ctx={scene:'gallery',work};
-    const calls=[],writes=[];let allowed=false;
+    const A=env.Archive,C=env.window.CCommands,work=A.get(1),anchor=cardButton(env,1);
+    const ctx={scene:'gallery',work,anchor};
+    const ids=env.ids, dialog=ids['clear-tags-dialog'];
+    const cancel=ids['clear-tags-cancel'], ok=ids['clear-tags-ok'];
+    dialog.showModal=()=>{dialog.open=true;};dialog.close=()=>{dialog.open=false;};
+    const calls=[],writes=[];
+    let finish;
     A.loadDetail=async()=>{calls.push('detail');return {tags:[{id:9}],title:'Work 1'};};
-    env.window.confirm=text=>{calls.push(text);return allowed;};
-    A.saveWork=async(id,patch)=>{writes.push([id,JSON.stringify(patch)]);return {};};
+    A.saveWork=(id,patch)=>{writes.push([id,JSON.stringify(patch)]);return new Promise(r=>{finish=r;});};
     env.window.CEditor.isSaving=()=>true;assert.equal(C.execute('work.clearTags',ctx),false);
     env.window.CEditor.isSaving=()=>false;env.window.CEditor.requestLeave=async()=>false;
     C.execute('work.clearTags',ctx);await settle();assert.deepEqual(calls,[]);
     env.window.CEditor.requestLeave=async()=>true;
-    C.execute('work.clearTags',ctx);await settle();assert.equal(calls[0],'detail');
-    assert.match(calls[1],/Work 1.*1 个标签/);assert.deepEqual(writes,[]);
-    allowed=true;C.execute('work.clearTags',ctx);await settle();assert.deepEqual(writes,[[1,'{"tagIds":[]}']]);
+    const open=async()=>{C.execute('work.clearTags',ctx);await settle();assert.equal(dialog.open,true);};
+    await open();assert.equal(calls[0],'detail');
+    assert.match(ids['clear-tags-detail'].textContent,/Work 1.*1 个标签.*作品本身不会删除/);
+    assert.equal(env.doc.activeElement,cancel);
+    env.key(cancel,'Enter');await settle();assert.deepEqual(writes,[]);
+    assert.equal(dialog.dispatch('cancel').defaultPrevented,true);await settle();
+    assert.equal(dialog.open,false);assert.equal(env.doc.activeElement,anchor);assert.deepEqual(writes,[]);
+    await open();cancel.click();await settle();assert.equal(dialog.open,false);assert.deepEqual(writes,[]);
+    await open();ok.click();ok.click();await settle();assert.deepEqual(writes,[[1,'{"tagIds":[]}']]);
+    dialog.dispatch('cancel');assert.equal(dialog.open,true,'pending save is not dismissible');
+    finish({});await settle();assert.equal(dialog.open,false);assert.equal(env.doc.activeElement,anchor);
     A.loadDetail=async()=>({tags:[]});C.execute('work.clearTags',ctx);await settle();assert.equal(writes.length,1);
+});
+
+test("LG3 E/Delete without focused work hint only on desktop, not in inputs, IME, selection text, or an existing modal", async()=>{
+    const env=setup(library([1]));await settle();
+    const msg=()=>env.ids['toast'].textContent;
+    env.key(env.doc.body,'e');assert.equal(msg(),'');
+    env.window.UiCapabilities={desktop:true};
+    cardButton(env,1).focus();env.doc.body.focus();
+    env.key(env.doc.body,'e');assert.match(msg(),/按 E 编辑/);assert.equal(env.Gallery.state.viewer,null);
+    env.key(env.doc.body,'Delete');assert.match(msg(),/按 Delete 移入回收站/);assert.ok(env.ids['delete-confirm'].hidden);
+    env.ids['toast'].textContent='';env.key(env.doc.createElement('input'),'Delete');env.key(env.doc.body,'e',{isComposing:true});
+    env.window.getSelection=()=>'文字';env.key(env.doc.body,'Delete');assert.equal(msg(),'');
+    env.window.getSelection=()=>'';env.ids['clear-tags-dialog'].open=true;env.key(env.doc.body,'Delete');assert.equal(msg(),'');
+});
+
+test("LG3 reveal command calls only the active asset id endpoint and ignores missing or invalid ids",async()=>{
+    const responses=library([1]);responses['POST /api/desktop/assets/10/reveal']={opened:true};
+    const env=setup(responses);await settle();
+    const C=env.window.CCommands,work=env.Archive.get(1),ctx={scene:'gallery',work,page:work.pages[0]};
+    assert.equal(C.execute('media.reveal',ctx),false,'plain server lacks Explorer');
+    env.window.UiCapabilities={desktop:true};
+    assert.equal(C.execute('media.reveal',{...ctx,page:null}),false);
+    assert.equal(C.execute('media.reveal',{...ctx,page:{assetId:0}}),false);
+    assert.equal(C.execute('media.reveal',ctx),true);await settle();
+    assert.deepEqual(env.requests.filter(r=>r.includes('/reveal')),['POST /api/desktop/assets/10/reveal']);
 });

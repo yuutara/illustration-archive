@@ -114,6 +114,12 @@
                 if (opt.id) b.dataset.command = opt.id;
                 if (opt.danger) b.className = 'danger';
                 b.textContent = text;
+                if (opt.radio) {
+                    const mark = document.createElement('span');
+                    mark.className = 'command-check'; mark.setAttribute('aria-hidden','true');
+                    mark.textContent = opt.checked ? '✓' : '';
+                    b.prepend(mark);
+                }
                 if (opt.hint) { const k = document.createElement('kbd'); k.textContent = opt.hint; b.appendChild(k); }
                 b.addEventListener('click', run);
                 b.addEventListener('focus', () => { m.ix = m.buttons.indexOf(b); });

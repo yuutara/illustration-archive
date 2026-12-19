@@ -4,10 +4,10 @@
  * 弹簧曲线和三个页面共用的进出场在 motion.css。
  */
 /* ============ 按压反馈：按下 0.96，松开按弹簧回到原位（Emil Kowalski） ============ */
-.fx-press :is(.btn, .text-btn, .icon-btn, .sv-btn, .bb-btn, .sg-chip, .sg-item, .density button, .scopes button, .piece-edit, .ed-tag-add, .ed-picker, .fchip button, .info-tags button, .sv-pages button) {
+.fx-press :is(.btn, .text-btn, .icon-btn, .sv-btn, .bb-btn, .sg-chip, .sg-item, .scopes button, .piece-edit, .ed-tag-add, .ed-picker, .fchip button, .info-tags button, .sv-pages button) {
     transition: transform .39s var(--fx-snappy), opacity .15s, background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, box-shadow .16s ease-out;
 }
-.fx-press :is(.btn, .text-btn, .icon-btn, .sv-btn, .bb-btn, .sg-chip, .sg-item, .density button, .scopes button, .piece-edit, .ed-tag-add, .ed-picker, .fchip button, .info-tags button, .sv-pages button):active:not(:disabled) {
+.fx-press :is(.btn, .text-btn, .icon-btn, .sv-btn, .bb-btn, .sg-chip, .sg-item, .scopes button, .piece-edit, .ed-tag-add, .ed-picker, .fchip button, .info-tags button, .sv-pages button):active:not(:disabled) {
     transform: scale(.97);
     transition-duration: .08s;
     transition-timing-function: ease-out;
@@ -78,15 +78,11 @@
 .fx-wall .piece:hover .piece-title { color: var(--accent); }
 
 /* 范围标签的下划线、密度切换的滑块：在选项之间滑动 */
-.fx-scope-ink, .fx-density-thumb { display: none; position: absolute; left: 0; pointer-events: none; }
+.fx-scope-ink { display: none; position: absolute; left: 0; pointer-events: none; }
 .fx-wall .scopes { position: relative; }
 .fx-wall .scopes button[aria-current="true"]::after { opacity: 0; }
 .fx-wall .fx-scope-ink { display: block; bottom: 2px; height: 2px; border-radius: 2px; background: var(--ink); transition: transform .45s var(--fx-snappy), width .45s var(--fx-snappy); }
-.fx-wall .density { position: relative; }
-.fx-wall .density button { position: relative; z-index: 1; }
-.fx-wall .density button[aria-pressed="true"] { background: none; box-shadow: none; }
-.fx-wall .fx-density-thumb { display: block; top: 2px; height: 28px; border-radius: 6px; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 2px 6px -2px rgba(0, 0, 0, .08); transition: transform .45s var(--fx-snappy), width .45s var(--fx-snappy); }
-.fx-scope-ink.no-anim, .fx-density-thumb.no-anim { transition: none; }
+.fx-scope-ink.no-anim.no-anim { transition: none; }
 
 /*
  * 悬停光泽与微倾（V2，零闪烁）：光泽是画作按钮里的一个圆形柔光点（.fx-gloss），由 fx.js 只改它自己的 transform 跟着鼠标走；

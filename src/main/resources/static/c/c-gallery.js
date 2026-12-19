@@ -935,8 +935,9 @@
         return { scene: v ? 'viewer' : state.selecting ? 'selection' : 'gallery', work, page, card, anchor: active };
     }
     const hasWork = c => !!c.work;
-    const hasPage = c => !!c.page?.assetId;
-    const mediaKey = c => nativeApp() && !!(c.card || c.scene === 'viewer') && !C.selectedText();
+    const hasPage = c => Number.isSafeInteger(c.page?.assetId) && c.page.assetId > 0;
+    const workKey = c => (c.scene === 'viewer' || !!c.card) && !C.selectedText();
+    const mediaKey = c => nativeApp() && workKey(c);
     const key = (...keys) => ({ keys });
     const workOpt = (keys = []) => ({ keys, enabled: hasWork });
     const danger = { danger: true, confirmRequired: true };
@@ -952,6 +953,40 @@
         if (!(await leaveEditor()) || !A.get(c.work.id) || batch('isOpen') || deleter('isOpen')) return;
         batch('open', [c.work.id], { focus, returnFocus: c.anchor });
     }
+    async function confirmClearTags(c, count, save) {
+        const dlg = $('clear-tags-dialog'), cancel = $('clear-tags-cancel'), apply = $('clear-tags-ok');
+        $('clear-tags-detail').textContent = '从「' + A.displayTitle(c.work) + '」移除全部 ' + count + ' 个标签。作品本身不会删除。';
+        let choice;
+        const stop = e => { e.preventDefault(); choice?.(false); };
+        const stopClick = () => choice?.(false);
+        const accept = () => choice?.(true);
+        cancel.addEventListener('click',stopClick);
+        apply.addEventListener('click',accept);
+        dlg.addEventListener('cancel',stop);
+        try {
+            const accepted = await new Promise(resolve => {
+                choice = value => {
+                    choice = null;
+                    if (value) {
+                        dlg.setAttribute('aria-busy','true');
+                        cancel.disabled = apply.disabled = true;
+                    }
+                    resolve(value);
+                };
+                dlg.showModal(); cancel.focus();
+            });
+            if (accepted) await save();
+        } finally {
+            dlg.removeEventListener('cancel',stop);
+            cancel.removeEventListener('click',stopClick);
+            apply.removeEventListener('click',accept);
+            dlg.removeAttribute('aria-busy');
+            cancel.disabled = apply.disabled = false;
+            if (dlg.open) dlg.close();
+            const target = c.anchor?.isConnected ? c.anchor : state.viewer ? $('sv-more') : $('sort-toggle');
+            target?.focus({ preventScroll:true });
+        }
+    }
     let clearing = false;
     async function clearTags(c) {
         if (clearing || editor('isSaving')) return;
@@ -962,9 +997,10 @@
             if (!detail) { toast('未能核实标签，未作修改'); return; }
             if (!detail.tags.length) { toast('这件作品没有标签'); return; }
             if (editor('isOpen') || batch('isOpen') || importer('isOpen') || deleter('isOpen') || !A.get(c.work.id) || (c.scene === 'viewer' && state.viewer?.id !== c.work.id)) return;
-            if (!window.confirm('从「' + A.displayTitle(c.work) + '」移除全部 ' + detail.tags.length + ' 个标签？作品本身不会删除。')) return;
-            const result = await A.saveWork(c.work.id, { tagIds: [] });
-            toast(result.refreshError || result.detailError ? '标签已移除；显示未刷新，请重新打开作品' : '已移除全部标签');
+            await confirmClearTags(c, detail.tags.length, async () => {
+                const result = await A.saveWork(c.work.id, { tagIds: [] });
+                toast(result.refreshError || result.detailError ? '标签已移除；显示未刷新，请重新打开作品' : '已移除全部标签');
+            });
         } catch (err) { toast(err.message || '未能移除标签'); } finally { clearing = false; }
     }
     async function reveal(c) {
@@ -974,7 +1010,7 @@
         } catch (_) { toast('未能连接本机图库'); }
     }
     reg('work.open', '打开作品', 'gallery', c => openViewer(c.work.id), { ...workOpt(['Enter']), keyAllowed: c => !c.anchor || c.anchor === document.body || c.anchor.classList.contains('piece-open'), kw: 'dk' });
-    reg('work.edit', '编辑信息…', workScenes, c => c.scene === 'viewer' ? editor('open', c.work.id) : openViewer(c.work.id, { edit: true }), { ...workOpt(['E']), keyAllowed:c => c.scene === 'viewer' || !!c.card, kw: 'bj' });
+    reg('work.edit', '编辑信息…', workScenes, c => c.scene === 'viewer' ? editor('open', c.work.id) : openViewer(c.work.id, { edit: true }), { ...workOpt(['E']), keyAllowed:workKey, kw: 'bj' });
     reg('work.organize', '整理', workScenes, null, { ...workOpt(), sub: 'organize', kw: 'zl' });
     reg('work.author', '改作者…', workScenes, c => organize(c, 'author'), workOpt());
     reg('work.tags', '加标签…', workScenes, c => organize(c, 'tag'), workOpt());
@@ -993,8 +1029,8 @@
         if (url) openLink(url); else toast(detail ? '这件作品没有可打开的来源链接' : '未能读取作品来源');
     }, { enabled: c => hasWork(c) && !!safeExternal(c.work.detail?.sourceUrl) });
     reg('media.reveal', '在资源管理器中显示', workScenes, reveal, { visible: desktopMode, enabled: hasPage, kw: 'zyglq' });
-    reg('work.trash', '移入回收站…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: desktopMode, keyAllowed: c => c.scene === 'viewer' || !!c.card });
-    reg('work.permanent', '永久删除…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: () => !desktopMode(), keyAllowed: c => c.scene === 'viewer' || !!c.card });
+    reg('work.trash', '移入回收站…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: desktopMode, keyAllowed:workKey });
+    reg('work.permanent', '永久删除…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: () => !desktopMode(), keyAllowed:workKey });
     reg('viewer.fit','适应窗口','viewer',fitImage,key('0'));
     reg('viewer.actual','原始大小','viewer',() => zoomTo(1),key('1'));
     reg('viewer.prev','上一件','viewer',() => step(-1),key('ArrowLeft'));
@@ -1013,9 +1049,9 @@
         if (state.selected.size === state.results.length) { state.selected.clear(); paintSelection(); } else selectAll();
     });
     reg('selection.end','完成','selection',() => setSelecting(false),key('Escape'));
-    reg('selection.edit','整理…','selection',openBatch,key('E'));
-    reg('selection.trash','移入回收站…','selection',requestBatchDelete,{ ...danger, visible: desktopMode, ...key('Delete') });
-    reg('selection.noDelete','仅支持单件删除','selection',() => toast('批量整理不包含删除；打开作品后可以单件删除'),{ visible:() => !desktopMode(), ...key('Delete') });
+    reg('selection.edit','整理…','selection',openBatch,{ ...key('E'), keyAllowed:() => !C.selectedText() });
+    reg('selection.trash','移入回收站…','selection',requestBatchDelete,{ ...danger, visible: desktopMode, ...key('Delete'), keyAllowed:() => !C.selectedText() });
+    reg('selection.noDelete','仅支持单件删除','selection',() => toast('批量整理不包含删除；打开作品后可以单件删除'),{ visible:() => !desktopMode(), ...key('Delete'), keyAllowed:() => !C.selectedText() });
     reg('selection.toggle','选择作品','selection', c => toggleSelect(c.work.id),{ ...workOpt(['Enter']), keyAllowed: c => c.anchor?.classList.contains('piece-open') });
     for (const [k,z] of [['ArrowLeft','左'],['ArrowRight','右'],['ArrowUp','上'],['ArrowDown','下']]) {
         reg('focus.' + k,'向' + z + '移动焦点','gallery selection',c => moveFocus(k, c.event.shiftKey),key(k,'Shift+' + k));
@@ -1048,7 +1084,7 @@
 
     document.addEventListener('keydown', (e) => {
         // 删除确认框开着：按键都归它（焦点意外落到页面上时也不触发快捷键）
-        if (deleter('isOpen') || e.isComposing || e.keyCode === 229 || C.isOpen()) return;
+        if (deleter('isOpen') || $('clear-tags-dialog')?.open || e.isComposing || e.keyCode === 229 || C.isOpen()) return;
         if (!$('shortcuts').hidden) {
             if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeShortcuts(); }
             else if (e.key === 'Tab') e.preventDefault(); // 里面只有“关闭”一个按钮，焦点不跑到背后的页面
@@ -1076,7 +1112,17 @@
             if (e.key === 'Escape') { e.preventDefault(); editor('requestLeave'); }
             return;
         }
-        if (C.dispatch(e, context()) && state.viewer) showChrome();
+        const c = context();
+        if (C.dispatch(e, c)) {
+            if (state.viewer) showChrome();
+            return;
+        }
+        // A hint is not a command: no action or event cancellation without an explicitly focused work.
+        if (!desktopMode() || c.scene !== 'gallery' || (c.card && c.work) ||
+            e.defaultPrevented || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
+            C.typing(e.target) || C.selectedText()) return;
+        if (e.key.toLowerCase() === 'e') toast('先用方向键或鼠标聚焦一件作品，再按 E 编辑');
+        if (e.key === 'Delete') toast('先用方向键或鼠标聚焦一件作品，再按 Delete 移入回收站');
     });
 
     let shortcutsReturnFocus = null;

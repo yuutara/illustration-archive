@@ -111,7 +111,7 @@
     Object.assign(window.CImageMenu, { copyImage, saveImage });
     if (!window.iaDesktop) return;
     document.addEventListener('contextmenu', e => {
-        if (window.CCommands.typing(e.target) || window.CCommands.selectedText()) return;
+        if (!(e.target instanceof Element) || window.CCommands.typing(e.target) || window.CCommands.selectedText()) return;
         const media = mediaAt(e.target);
         const id = media && assetIdFrom(media.currentSrc || media.getAttribute('src'), location.href);
         const card = e.target.closest('.piece');

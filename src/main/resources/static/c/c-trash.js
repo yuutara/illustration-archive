@@ -351,8 +351,7 @@
 
     /*
      * 对话框里最后那颗“永久删除 / 清空回收站”是非对称长按确认（CMotion.hold）：按住约 1.2 秒匀速蓄满才执行，
-     * 中途松开 200ms 快速退回；键盘按住空格或回车同样。读屏软件和脚本发出的 click（没有鼠标按下，detail 为 0）
-     * 直接执行——这时对话框本身已经是一次明确的确认
+     * 中途松开 200ms 快速退回；键盘按住空格或回车同样。普通点击不会绕过长按。
      */
     let purgeHold = null;
     function resetPurgeHold() { if (purgeHold) purgeHold.reset(); }

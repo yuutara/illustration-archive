@@ -26,6 +26,7 @@ function shell({ host = true, selection = "", wall = null, stored = {}, reduced 
         UiCapabilities: { desktop: true },
         CTheme: { get: () => "dark" },
         CMotion: { reduced: () => reduced, roll: (node, text) => { node.textContent = text; } },
+        CCommands: { typing: (target) => !!target?.closest("input, textarea") },
         getSelection: () => selection
     };
     if (host) window.iaDesktop = (action, value) => calls.push([action, value]);
@@ -79,10 +80,22 @@ test("browser shortcuts do nothing in the app window, and the ones the page uses
     const { fire } = shell();
     const key = (key, modifiers = {}) => fire("keydown", { key, ctrlKey: false, shiftKey: false, altKey: false, ...modifiers });
     for (const pressed of ["F5", "F12"]) assert.equal(key(pressed), true, pressed);
-    for (const letter of ["f", "p", "r", "u", "F"]) assert.equal(key(letter, { ctrlKey: true }), true, letter);
+    for (const letter of ["f", "p", "r", "s", "u", "F"]) assert.equal(key(letter, { ctrlKey: true }), true, letter);
     assert.equal(key("I", { ctrlKey: true, shiftKey: true }), true);
     for (const letter of ["a", "c", "v", "x", "z"]) assert.equal(key(letter, { ctrlKey: true }), false, letter);
     for (const plain of ["a", "s", "e", "Delete", "Escape", "ArrowRight"]) assert.equal(key(plain), false, plain);
+});
+
+test("reserved browser defaults stay suppressed over inputs and selected text; editing chords are untouched", () => {
+    const input = new Element({"input, textarea": {}});
+    for (const [env, target] of [[shell(), input], [shell({selection:"原文"}), new Element()]]) {
+        const key = (key, opts = {}) => env.fire("keydown", {key, target, ctrlKey:true, ...opts});
+        for (const k of ["s","r","f","p","u"]) assert.equal(key(k), true, k);
+        assert.equal(key("I", {shiftKey:true}), true);
+        for (const k of ["a","c","v","x","z"]) assert.equal(key(k), false, k);
+        assert.equal(key("s", {isComposing:true}), false);
+        assert.equal(key("s", {altKey:true}), false);
+    }
 });
 
 test("the right-click menu stays where copying and pasting need it", () => {

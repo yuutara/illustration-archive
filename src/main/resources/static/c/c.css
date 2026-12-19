@@ -320,7 +320,8 @@ html[data-motion="reduced"] .ai-line > span { color: var(--muted); background: n
 .sv-menu.command-menu { position: fixed; inset: auto; z-index: 120; width: min(248px, calc(100vw - 8px));
     max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 6px; border-radius: 14px; }
 .command-menu button { width: 100%; min-height: 32px; border-radius: 8px; color: var(--ink); }
-.command-menu button[aria-checked="true"]::before { content: "✓"; color: var(--glass-accent, var(--ink)); margin-inline-end: 5px; }
+.command-menu button[role="menuitemradio"] { justify-content: flex-start; gap: 6px; }
+.command-check { flex: 0 0 14px; text-align: center; color: var(--glass-accent, var(--ink)); }
 .command-menu button:focus-visible { outline: 2px solid var(--glass-accent, var(--ink)); outline-offset: -2px; }
 .command-menu hr { width: calc(100% - 16px); margin: 4px auto; border: 0; border-top: 1px solid var(--gl-sep-strong); }
 .command-menu > button { animation: lg3-row-in .14s var(--fx-snappy) both; }
@@ -328,5 +329,9 @@ html[data-motion="reduced"] .ai-line > span { color: var(--muted); background: n
 [data-motion="reduced"] .command-menu > button { animation: none; }
 html[data-look="quiet"] .piece-edit { color: #fff; background: #28232d; }
 html[data-look="quiet"] .command-menu .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--btn-hover-bg); }
-@media (prefers-reduced-motion: reduce) { .command-menu > button { animation: none; } }
 dialog.command-help[open] { margin: auto; max-height: 78vh; overflow: auto; color: var(--ink); background: var(--card); }
+
+dialog.clear-tags-dialog[open] { margin: auto; max-width: min(440px, calc(100vw - 32px));
+    color: var(--ink); background: var(--card); border: 1px solid var(--gl-sep-strong, var(--line)); }
+.clear-tags-dialog::backdrop { background: rgb(14 13 16 / .48); }
+#clear-tags-detail { overflow-wrap: anywhere; }

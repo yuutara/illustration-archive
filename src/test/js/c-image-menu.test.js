@@ -85,4 +85,5 @@ test("WebView2 uses the same work menu for the displayed card and viewer; normal
     const v=new Element();v.id='sv-img';v.currentSrc=BASE+'../../api/assets/203/content';
     v.found['img, video']=v;a.state.viewer={id:7};assert.ok(a.click(v));assert.equal(a.calls[1][1],a.viewerAnchor);
     assert.equal(a.click(new Element()),false);
+    assert.equal(a.click({nodeType:3}),false);
 });

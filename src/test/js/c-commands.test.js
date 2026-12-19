@@ -20,6 +20,7 @@ function setup(native = false) {
         closest() {return this.typing ? this : null;}
         focus() {doc.activeElement=this;this.emit('focus');}
         appendChild(n) {n.parent=this;this.children.push(n);return n;}
+        prepend(n) {n.parent=this;this.children.unshift(n);}
         remove() {const a=this.parent.children;a.splice(a.indexOf(this),1);}
         contains(node) {return this===node || this.children.some(n=>n.contains(node));}
         getBoundingClientRect(){return {left:700,bottom:550};}

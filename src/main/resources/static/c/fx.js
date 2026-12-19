@@ -236,16 +236,12 @@
     });
     $('wall').addEventListener('pointerleave', untilt);
 
-    /* ---------------- 滑动指示：范围下划线、密度滑块、按钮间滑动的悬停底 ---------------- */
+    /* ---------------- 滑动指示：范围下划线、按钮间滑动的悬停底 ---------------- */
 
     const scopes = document.querySelector('.scopes');
     const scopeInk = document.createElement('span');
     scopeInk.className = 'fx-scope-ink';
     scopes.appendChild(scopeInk);
-    const density = document.querySelector('.density');
-    const densityThumb = document.createElement('span');
-    densityThumb.className = 'fx-density-thumb';
-    density.prepend(densityThumb);
 
     function slideTo(node, target, jump) {
         if (!target) return;
@@ -257,10 +253,8 @@
 
     function placeIndicators(jump) {
         slideTo(scopeInk, scopes.querySelector('button[aria-current="true"]'), jump);
-        slideTo(densityThumb, density.querySelector('button[aria-pressed="true"]'), jump);
     }
     new MutationObserver(() => placeIndicators(false)).observe(scopes, { subtree: true, attributes: true, attributeFilter: ['aria-current'], childList: true, characterData: true });
-    new MutationObserver(() => placeIndicators(false)).observe(density, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
     addEventListener('resize', () => placeIndicators(true));
 
     function glider(container, selector) {

@@ -38,6 +38,7 @@ class Node {
     }
     set innerHTML(html) { this.children = []; this.html = html; }
     appendChild(child) { child.parent = this; this.children.push(child); return child; }
+    prepend(child) { child.parent = this; this.children.unshift(child); }
     remove() { this.removed = true; }
     setAttribute(name, value) { this.attributes.set(name, String(value)); }
     removeAttribute(name) { this.attributes.delete(name); }
@@ -363,6 +364,8 @@ test("the sort menu marks the current order, moves with the keyboard and changes
     assert.equal(env.ids["sort-toggle"].getAttribute("aria-expanded"), "true");
     assert.deepEqual(items.slice(0,4).map((i) => i.getAttribute("aria-checked")), ["true", "false", "false", "false"]);
     assert.ok(items[0].focused > 0, "focus starts on the current order");
+    assert.ok(items.every(i => i.children[0].getAttribute("aria-hidden") === "true"));
+    assert.deepEqual(items.slice(0, 4).map(i => i.children[0].textContent), ["✓", "", "", ""], "all radio labels reserve the same check slot");
 
     const menu = env.document.body.children.at(-1);
     let e = menu.dispatch("keydown", { key: "ArrowUp" });

@@ -73,8 +73,8 @@
     function isBrowserShortcut(e) {
         if (e.key === 'F5' || e.key === 'F7' || e.key === 'F12') return true;
         if (!e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return false;
-        if (window.CCommands?.typing(e.target) || String(window.getSelection?.() || '')) return false;
-        return (e.shiftKey ? 'cijnprt' : 'fghjlnoprtu').includes(e.key.toLowerCase());
+        // Suppress only the browser default; the page still receives the event (e.g. scoped Ctrl+S).
+        return (e.shiftKey ? 'cijnprt' : 'fghjlnoprstu').includes(e.key.toLowerCase());
     }
 
     function isExternal(link) {
