@@ -221,7 +221,70 @@ html[data-look="quiet"][data-type="editorial"] {
 
 /* ===================== 骨架 ===================== */
 html[data-look="quiet"] body { background: var(--paper); }
-/* 天色天幕：视口固定的四段垂直天空渐变（天顶 → 中空 → 云霞 → 地平线余晖），经典三套保持纯色；卡片与输入框提透浮在天幕上 */
+/* 经典画布和设置卡共享节点。天色不继承中性节点。 */
+html[data-look="quiet"]:is(:not([data-palette]), [data-palette="neutral"]),
+html[data-look="quiet"] [data-swatch="neutral"] {
+    --mesh-1: #d4eafa; --mesh-2: #ebe4fa; --mesh-3: #d9f1ed; --mesh-4: #f6edde;
+    --fog:
+        radial-gradient(48% 52% at 10% 6%, var(--mesh-1), transparent 72%),
+        radial-gradient(40% 46% at 92% 14%, var(--mesh-2), transparent 72%),
+        radial-gradient(52% 50% at 78% 96%, var(--mesh-3), transparent 72%),
+        radial-gradient(44% 48% at 14% 86%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-mode="dark"]:is(:not([data-palette]), [data-palette="neutral"]),
+html[data-look="quiet"][data-mode="dark"] [data-swatch="neutral"] {
+    --mesh-1: #132741; --mesh-2: #281d3a; --mesh-3: #082c2e; --mesh-4: #261e11;
+    --fog:
+        radial-gradient(50% 54% at 10% 6%, var(--mesh-1), transparent 72%),
+        radial-gradient(42% 48% at 92% 14%, var(--mesh-2), transparent 72%),
+        radial-gradient(54% 52% at 78% 96%, var(--mesh-3), transparent 72%),
+        radial-gradient(46% 50% at 14% 86%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-palette="paper"],
+html[data-look="quiet"] [data-swatch="paper"] {
+    --mesh-1: #ffe0c7; --mesh-2: #ffdad9; --mesh-3: #fbebcb; --mesh-4: #ece1f5;
+    --fog:
+        radial-gradient(46% 50% at 8% 10%, var(--mesh-1), transparent 72%),
+        radial-gradient(42% 48% at 94% 8%, var(--mesh-2), transparent 72%),
+        radial-gradient(50% 52% at 80% 94%, var(--mesh-3), transparent 72%),
+        radial-gradient(44% 46% at 12% 90%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-mode="dark"][data-palette="paper"],
+html[data-look="quiet"][data-mode="dark"] [data-swatch="paper"] {
+    --mesh-1: #411f03; --mesh-2: #3f191b; --mesh-3: #32240a; --mesh-4: #281b32;
+    --fog:
+        radial-gradient(48% 52% at 8% 10%, var(--mesh-1), transparent 72%),
+        radial-gradient(44% 50% at 94% 8%, var(--mesh-2), transparent 72%),
+        radial-gradient(52% 54% at 80% 94%, var(--mesh-3), transparent 72%),
+        radial-gradient(46% 48% at 12% 90%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-palette="sage"],
+html[data-look="quiet"] [data-swatch="sage"] {
+    --mesh-1: #cfefe0; --mesh-2: #cceef0; --mesh-3: #f6edcc; --mesh-4: #dbedf6;
+    --fog:
+        radial-gradient(46% 50% at 10% 8%, var(--mesh-1), transparent 72%),
+        radial-gradient(42% 48% at 92% 12%, var(--mesh-2), transparent 72%),
+        radial-gradient(50% 52% at 80% 94%, var(--mesh-3), transparent 72%),
+        radial-gradient(44% 48% at 12% 88%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-mode="dark"][data-palette="sage"],
+html[data-look="quiet"][data-mode="dark"] [data-swatch="sage"] {
+    --mesh-1: #042e23; --mesh-2: #002a2e; --mesh-3: #28240c; --mesh-4: #112431;
+    --fog:
+        radial-gradient(48% 52% at 10% 8%, var(--mesh-1), transparent 72%),
+        radial-gradient(44% 50% at 92% 12%, var(--mesh-2), transparent 72%),
+        radial-gradient(52% 54% at 80% 94%, var(--mesh-3), transparent 72%),
+        radial-gradient(46% 50% at 12% 88%, var(--mesh-4), transparent 72%);
+}
+html[data-look="quiet"][data-mesh="static"]:is(:not([data-palette]), [data-palette="neutral"], [data-palette="paper"], [data-palette="sage"]) body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--fog);
+}
+/* 天色天幕：视口固定的四段垂直天空渐变，卡片与输入框提透浮在天幕上 */
 html[data-look="quiet"]:is([data-palette="bluehour"], [data-palette="firstlight"], [data-palette="haze"], [data-palette="sunset"], [data-palette="dusk"]) {
     --well: rgb(var(--tint) / .48);
     --well-hover: rgb(var(--tint) / .64);

@@ -775,7 +775,9 @@
         types.forEach(([name, input]) => { input.checked = name === window.CTheme.type(); });
     }
     palettes.forEach(([name, input]) => input.addEventListener('change', () => {
-        if (input.checked) window.CTheme.setPalette(name, input.parentElement);
+        if (!input.checked) return;
+        window.CTheme.setPalette(name, input.parentElement);
+        syncMesh(window.CTheme.preferences());
     }));
     types.forEach(([name, input]) => input.addEventListener('change', () => {
         if (input.checked) window.CTheme.setType(name);
@@ -798,7 +800,19 @@
         if (radio.checked) window.CTheme.setMaterial(radio.value);
     });
     motionSwitch.addEventListener('change', () => window.CTheme.setReducedMotion(motionSwitch.checked));
-    function syncAppearance({ material, locked, reduced, motionLocked }) {
+    const meshSwitch = $('mesh');
+    meshSwitch.addEventListener('change', () => window.CTheme.setMesh(meshSwitch.checked ? 'static' : 'flat'));
+    function syncMesh({ mesh, meshLocked }) {
+        // 视图过渡前 dataset 仍是旧值，直接读取刚选中的配色。
+        const classic = ['neutral', 'paper', 'sage'].includes(window.CTheme.palette());
+        meshSwitch.checked = mesh === 'static';
+        meshSwitch.disabled = meshLocked || !classic;
+        $('mesh-note').textContent = meshLocked ? '系统高对比度下，经典配色的画布固定为纯色。'
+            : classic ? '关闭后，经典配色使用纯色背景。' : '当前使用天色主题，固定显示天空渐变；切回经典配色后生效。';
+    }
+    function syncAppearance(prefs) {
+        syncMesh(prefs);
+        const { material, locked, reduced, motionLocked } = prefs;
         for (const radio of materials) {
             radio.checked = radio.value === material;
             radio.disabled = locked;

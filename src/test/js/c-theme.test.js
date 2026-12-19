@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(path.resolve(__dirname, "../../main/resources/static/c/theme-mode.js"), "utf8");
 
-function theme({ transitions = false, reduced = false, saved = null, glass = null, palette = null, type = null, pathname = "/c/", material, motion, noTransparency = false } = {}) {
+function theme({ transitions = false, reduced = false, saved = null, glass = null, palette = null, type = null, pathname = "/c/", material, motion, mesh, noTransparency = false } = {}) {
     const style = {};
     const classes = new Set();
     const root = { dataset: {}, classes, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) }, style: { setProperty: (name, value) => { style[name] = value; } } };
@@ -25,7 +25,7 @@ function theme({ transitions = false, reduced = false, saved = null, glass = nul
         return { finished };
     };
     const window = { location: { pathname }, iaDesktop: (action, value) => calls.push([action, value]), innerWidth: 1200, innerHeight: 800 };
-    const saves = { "ia-c-material": material, "ia-c-reduced-motion": motion, "ia-c-theme-mode": saved, "ia-c-glass": glass, "ia-c-palette": palette, "ia-c-type": type };
+    const saves = { "ia-c-mesh": mesh, "ia-c-material": material, "ia-c-reduced-motion": motion, "ia-c-theme-mode": saved, "ia-c-glass": glass, "ia-c-palette": palette, "ia-c-type": type };
     const media = {};
     vm.runInNewContext(source, {
         window, document,
@@ -106,6 +106,51 @@ test("each tier starts at its own maximum and is applied before paint", () => {
         assert.equal(root.dataset.mesh, "static");
         assert.deepEqual(["chrome", "popover", "panel"].map(k => +style["--" + k + "-a"]),
             saved === "light" ? [.86, .90, .94] : [.84, .88, .92]);
+    }
+});
+
+test("mesh is applied before paint, persists valid choices and is independent of solid glass", () => {
+    for (const pathname of ["/c/", "/m/"]) {
+        for (const mesh of [undefined, "static", "flat", "drifting", ""]) {
+            const { root, stored } = theme({ mesh, pathname });
+            assert.equal(root.dataset.mesh, mesh === "flat" ? "flat" : "static");
+            assert.deepEqual(stored, {});
+        }
+    }
+    const { root, stored, CTheme, media } = theme();
+    CTheme.setMesh("flat");
+    CTheme.setMesh("invalid");
+    assert.equal(root.dataset.mesh, "flat");
+    assert.equal(stored["ia-c-mesh"], "flat");
+    CTheme.setMesh("static");
+    assert.equal(stored["ia-c-mesh"], "static");
+    media["(prefers-reduced-transparency: reduce)"].change(true);
+    assert.equal(root.dataset.glass, "solid");
+    assert.equal(root.dataset.mesh, "static");
+    assert.equal(CTheme.preferences().meshLocked, false);
+    media["(prefers-reduced-transparency: reduce)"].change(false);
+    CTheme.setMaterial("solid");
+    assert.equal(root.dataset.glass, "solid");
+    assert.equal(root.dataset.mesh, "static");
+});
+
+test("both contrast constraints must clear before restoring the saved mesh", () => {
+    for (const mesh of ["static", "flat"]) {
+        const { root, stored, CTheme, media } = theme({ mesh });
+        const contrast = media["(prefers-contrast: more)"], forced = media["(forced-colors: active)"];
+        for (const [query, active] of [[contrast, true], [forced, true], [contrast, false]]) {
+            query.change(active);
+            CTheme.setMesh(mesh === "static" ? "flat" : "static");
+            assert.equal(root.dataset.mesh, "flat");
+            assert.equal(root.dataset.glass, "solid");
+            assert.equal(CTheme.preferences().meshLocked, true);
+            assert.equal(CTheme.preferences().meshSaved, mesh);
+        }
+        forced.change(false);
+        assert.equal(root.dataset.mesh, mesh);
+        assert.equal(root.dataset.glass, "liquid");
+        assert.equal(CTheme.preferences().meshLocked, false);
+        assert.deepEqual(stored, {});
     }
 });
 
@@ -315,7 +360,7 @@ const blockOf = (selector) => {
     assert.notEqual(i, -1, selector);
     return quiet.slice(i, quiet.indexOf("\n}", i));
 };
-const tokensOf = (css) => Object.fromEntries([...css.matchAll(/(--[a-z0-9-]+): ([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const tokensOf = (css) => Object.fromEntries([...css.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 const PALETTE_BLOCKS = {
     "neutral light": 'html[data-look="quiet"]',
     "neutral dark": 'html[data-look="quiet"][data-mode="dark"]',
@@ -370,6 +415,47 @@ test("in every palette and mode, small text and links stay readable on the canva
     }
 });
 
+test("each classic canvas and its swatch share four mesh nodes, disjoint from all sky stops", () => {
+    const geometry = {
+        neutral: [[48, 52, 10, 6], [40, 46, 92, 14], [52, 50, 78, 96], [44, 48, 14, 86]],
+        paper: [[46, 50, 8, 10], [42, 48, 94, 8], [50, 52, 80, 94], [44, 46, 12, 90]],
+        sage: [[46, 50, 10, 8], [42, 48, 92, 12], [50, 52, 80, 94], [44, 48, 12, 88]]
+    };
+    for (const [name, selector] of Object.entries(PALETTE_BLOCKS)) {
+        const [id, mode] = name.split(" ");
+        const root = PALETTE_BLOCKS["neutral " + mode];
+        const swatch = root + ' [data-swatch="' + id + '"]';
+        const sky = SKY_PALETTES.includes(id);
+        const tokens = tokensOf(blockOf(selector));
+        if (sky) {
+            assert.ok(!quiet.includes(swatch + " {"), name);
+        } else {
+            const palette = id === "neutral" ? ':is(:not([data-palette]), [data-palette="neutral"])' : '[data-palette="' + id + '"]';
+            const shared = blockOf(root + palette + ",\n" + swatch);
+            Object.assign(tokens, tokensOf(shared));
+            const grow = mode === "dark" ? 2 : 0;
+            const gradients = geometry[id].map(([rx, ry, x, y], i) =>
+                `radial-gradient(${rx + grow}% ${ry + grow}% at ${x}% ${y}%, var(--mesh-${i + 1}), transparent 72%)`);
+            assert.equal(tokens["--fog"].replace(/\s+/g, " "), gradients.join(", "), name);
+            assert.doesNotMatch(shared, /animation|transition|transform|will-change|@keyframes/);
+        }
+        const nodes = Object.keys(tokens).filter(k => /^--(mesh|sky)-/.test(k));
+        assert.deepEqual(nodes, [1, 2, 3, 4].map(i => (sky ? "--sky-" : "--mesh-") + i), name);
+    }
+});
+
+test("static mesh is a fixed non-interactive layer with no parallax or animated properties", () => {
+    const selector = 'html[data-look="quiet"][data-mesh="static"]:is(:not([data-palette]), [data-palette="neutral"], [data-palette="paper"], [data-palette="sage"]) body::before';
+    const layer = blockOf(selector).slice(selector.length + 2).trim().replace(/\s+/g, " ");
+    assert.equal(layer, 'content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--fog);');
+    assert.equal(quiet.match(/body::before/g).length, 2, "only sky and mesh");
+    assert.doesNotMatch(source, /addEventListener\(['"]scroll|onscroll|scrollY|--mesh-|--fog/);
+    const css = readFileSync(path.join(dir, "app.css"), "utf8");
+    assert.match(css, /\.look-bar i:nth-child\(1\) \{ flex: 6; background: var\(--pc-bg\); \}/);
+    assert.deepEqual(css.split(/\r?\n/).filter(line => line.includes("var(--fog)")),
+        ['html[data-mesh="static"] .look-bar i:nth-child(1) { background-image: var(--fog); }']);
+});
+
 test("only the sky palettes paint the fixed 4-stop vertical sky, and text stays readable across every stop", () => {
     const base = { light: tokensOf(blockOf('html[data-look="quiet"]')), dark: tokensOf(blockOf('html[data-look="quiet"][data-mode="dark"]')) };
     const stops = ["--sky-1", "--sky-2", "--sky-3", "--sky-4"];
@@ -399,7 +485,7 @@ test("only the sky palettes paint the fixed 4-stop vertical sky, and text stays 
     assert.match(rule[2], /z-index:\s*-1;/);
     assert.match(rule[2], /pointer-events:\s*none;/);
     assert.match(rule[2], /background:\s*linear-gradient\(180deg,\s*var\(--sky-1\) 0%,\s*var\(--sky-2\) 34%,\s*var\(--sky-3\) 70%,\s*var\(--sky-4\) 100%\);/);
-    assert.match(quiet, /html\[data-look="quiet"\] body \{ background: var\(--paper\); \}/, "the classic palettes stay a flat canvas");
+    assert.match(quiet, /html\[data-look="quiet"\] body \{ background: var\(--paper\); \}/, "paper underlies both canvases");
 });
 
 test("the optics and blur budget match the tier, opacity and mode", () => {
@@ -447,6 +533,8 @@ test("the theme script runs in <head> before anything paints, on every page that
     for (const page of pages) {
         const html = readFileSync(path.resolve(dir, "..", page), "utf8");
         const head = html.slice(0, html.indexOf("</head>"));
+        assert.match(head, /href="(?:\/c\/)?theme-quiet\.css"/, page);
+        if (page.startsWith("m/")) assert.match(head, /theme-quiet\.css[^]*href="app\.css"/, page);
         assert.match(head, /<script src="(\/c\/)?theme-mode\.js"><\/script>/, page);
     }
 });

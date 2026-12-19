@@ -264,6 +264,7 @@ html[data-look] .set-field input[aria-invalid="true"] { box-shadow: inset 0 0 0 
 /* 60 画布 · 30 墨色 · 10 点睛：色块与页面当前的浅色 / 深色一致，不随当前选中的色系变 */
 .look-bar { display: flex; height: 22px; overflow: hidden; border-radius: 6px; box-shadow: inset 0 0 0 .5px rgb(var(--ink-rgb) / .14); }
 .look-bar i:nth-child(1) { flex: 6; background: var(--pc-bg); }
+html[data-mesh="static"] .look-bar i:nth-child(1) { background-image: var(--fog); }
 .look-bar i:nth-child(2) { flex: 3; background: var(--pc-ink); }
 .look-bar i:nth-child(3) { flex: 1; background: var(--pc-ac); }
 [data-swatch="neutral"] { --pc-bg: #fcfbfb; --pc-ink: #121111; --pc-ac: #215ea6; }

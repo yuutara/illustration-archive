@@ -55,7 +55,7 @@ const modelsOf = (overrides = {}) => ({
 });
 
 async function setup({ host = true, saved = "TRAY", accept = true, connection = connectionOf("DISCONNECTED"), keySaved = false,
-    verifiedAt = null, search = "", answer, mobile = mobileOff(), models = modelsOf() } = {}) {
+    verifiedAt = null, search = "", answer, mobile = mobileOff(), models = modelsOf(), theme } = {}) {
     const nodes = new Map();
     const element = (id) => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
     element("window").hidden = true;
@@ -88,6 +88,7 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
         setGlass: (level, save = true) => glass.push([String(level), save]),
         PALETTES: ["neutral", "paper", "sage", "bluehour", "firstlight", "haze", "sunset", "dusk"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
         TYPES: ["modern", "editorial"], type: () => "modern", setType: (name) => looks.push(["type", name]) } };
+    if (theme) window.CTheme = theme;
     app.glass = glass;
     app.looks = looks;
     if (host) window.iaDesktop = () => { };
@@ -159,6 +160,56 @@ test("the palette and type cards show what is saved and switch the look as soon 
         assert.match(html, new RegExp(`id="${id}" type="radio" name="(palette|type)"`), id);
     }
     assert.doesNotMatch(html, /自动加厚/, "the old auto-thickening note is gone");
+});
+
+test("mesh follows the selected palette before view transition callbacks and preserves the choice while locked", async () => {
+    const window = {}, root = { dataset: {}, style: { setProperty() {} } };
+    const pending = [], stored = { "ia-c-mesh": "flat" }, media = {};
+    vm.runInNewContext(read("theme-mode.js"), {
+        window, document: { documentElement: root, startViewTransition: fn => pending.push(fn) },
+        localStorage: { getItem: k => stored[k], setItem: (k, v) => { stored[k] = v; } },
+        matchMedia: q => media[q] ??= { matches: false, addEventListener(_, fn) { this.change = v => { this.matches = v; fn(); }; } }
+    });
+    const { element } = await setup({ theme: window.CTheme });
+    const input = element("mesh"), note = element("mesh-note");
+    const change = (node, checked) => {
+        node.checked = checked;
+        node.listeners.get("change")();
+    };
+    assert.match(html, /id="palette-dusk"[^]*id="mesh" aria-describedby="mesh-note"[^]*<p class="set-note" id="mesh-note"><\/p>\s*<h3 [^>]*id="type-heading"/);
+    assert.equal(input.checked, false);
+    assert.equal(input.disabled, false);
+    change(input, true);
+    assert.equal(stored["ia-c-mesh"], "static");
+    for (const sky of ["bluehour", "firstlight", "haze", "sunset", "dusk"]) {
+        change(element("palette-" + sky), true);
+        assert.notEqual(root.dataset.palette, sky);
+        assert.equal(input.checked, true);
+        assert.equal(input.disabled, true);
+        assert.match(note.textContent, /天色主题.*天空渐变.*切回经典/);
+        pending.shift()();
+        const contrast = media["(prefers-contrast: more)"];
+        contrast.change(true);
+        assert.equal(input.checked, false);
+        assert.match(note.textContent, /高对比度.*纯色/);
+        change(element("palette-sage"), true);
+        assert.equal(input.disabled, true);
+        assert.match(note.textContent, /高对比度/);
+        contrast.change(false);
+        assert.equal(root.dataset.palette, sky);
+        assert.equal(input.disabled, false);
+        assert.equal(input.checked, true);
+        pending.shift()();
+    }
+    change(input, false);
+    assert.equal(stored["ia-c-mesh"], "flat");
+    change(element("palette-dusk"), true);
+    assert.equal(input.checked, false);
+    pending.shift()();
+    change(element("palette-paper"), true);
+    assert.equal(input.disabled, false);
+    assert.equal(input.checked, false);
+    assert.doesNotMatch(note.textContent, /天色|高对比度/);
 });
 
 test("the look section groups the palettes into classic and sky, sky cards in time-of-day order with the original gradient", () => {

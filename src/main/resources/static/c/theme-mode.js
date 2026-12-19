@@ -94,13 +94,22 @@
     const MOTION_KEY = 'ia-c-reduced-motion';
     let material = mobile ? 'frosted' : pick(stored(MATERIAL_KEY), MATERIALS);
     let reduced = stored(MOTION_KEY) === 'true';
-    const opaque = ['prefers-reduced-transparency: reduce', 'prefers-contrast: more', 'forced-colors: active']
+    const MESH_KEY = 'ia-c-mesh';
+    const MESH_MODES = ['static', 'flat'];
+    let meshSaved = pick(stored(MESH_KEY), MESH_MODES);
+    const noTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
+    const highContrast = ['prefers-contrast: more', 'forced-colors: active']
         .map(query => matchMedia('(' + query + ')'));
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const listeners = new Set();
     function preferences() {
-        const locked = opaque.some(m => m.matches);
-        return { material: locked ? 'solid' : material, locked, reduced: calm.matches || reduced, motionLocked: calm.matches };
+        const meshLocked = highContrast.some(m => m.matches);
+        const locked = noTransparency.matches || meshLocked;
+        return {
+            material: locked ? 'solid' : material, locked,
+            reduced: calm.matches || reduced, motionLocked: calm.matches,
+            mesh: meshLocked ? 'flat' : meshSaved, meshSaved, meshLocked
+        };
     }
     // 缓存每种透明度的平铺噪点。只随机灰度，固定 alpha，拖动时不重新采样。
     const tiles = new Map();
@@ -127,7 +136,7 @@
         const solid = prefs.material === 'solid';
         root.dataset.glass = prefs.material;
         root.dataset.motion = prefs.reduced ? 'reduced' : 'normal';
-        root.dataset.mesh = 'static';
+        root.dataset.mesh = prefs.mesh;
         const set = (name, value) => root.style.setProperty(name, String(value));
         for (const [tier, { a, blur }] of Object.entries(glassModel(glass, current, palette, solid))) {
             set('--' + tier + '-a', a);
@@ -150,7 +159,7 @@
     let glass = glassLevel(stored(GLASS_KEY));
     apply();
     applyGlass();
-    for (const media of [...opaque, calm]) {
+    for (const media of [noTransparency, ...highContrast, calm]) {
         if (media.addEventListener) media.addEventListener('change', preferencesChanged);
         else media.addListener?.(preferencesChanged);
     }
@@ -198,6 +207,12 @@
         GLASS_DEFAULT,
         preferences,
         onPreferences(fn) { listeners.add(fn); },
+        setMesh(value) {
+            if (!MESH_MODES.includes(value) || preferences().meshLocked) return;
+            meshSaved = value;
+            store(MESH_KEY, value);
+            preferencesChanged();
+        },
         setMaterial(value) {
             if (mobile || !MATERIALS.includes(value) || preferences().locked) return;
             material = value;

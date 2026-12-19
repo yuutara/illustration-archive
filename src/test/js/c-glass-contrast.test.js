@@ -24,14 +24,20 @@ function tokens(id, mode) {
     return Object.fromEntries([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map(([, k, v]) => [k, v]));
 }
 function recipe(id, mode) {
-    const css = { ...tokens('neutral', mode), ...tokens(id, mode) };
+    const own = tokens(id, mode);
+    const css = { ...tokens('neutral', mode), ...own };
+    // 只取本配色的背景节点，不能从共用的中性玻璃配方继承。
+    const swatch = 'html[data-look="quiet"]' + (mode === 'dark' ? '[data-mode="dark"]' : '') + ' [data-swatch="' + id + '"]';
+    const fog = quiet.split(swatch + ' {')[1]?.split('}')[0];
+    const nodes = fog ? [...fog.matchAll(/--mesh-[1-4]: (#[\da-f]{6});/g)].map(m => m[1])
+        : [1, 2, 3, 4].map(i => own['sky-' + i]);
     const [sat, con, bri] = css.optics.match(/[.\d]+/g).map(Number);
     const tint = rgb(css.tint);
     const roles = ['ink', 'ink-2', 'glass-accent', 'muted', 'accent-text', 'danger'];
     return {
         id: id + ' ' + mode,
         text: Object.fromEntries(roles.map(k => [k, rgb(css[k])])),
-        grounds: [rgb(css.paper), tint, ...[1, 2, 3, 4].map(i => css['sky-' + i]).filter(Boolean).map(rgb)],
+        grounds: [rgb(css.paper), tint, ...nodes.map(rgb)],
         glass(tier, level, { solid = false } = {}) {
             return { ...glassModel(level, mode, id, solid)[tier], optics: { sat, con, bri }, tint,
                 grain: solid ? 0 : GRAIN[mode], sheen: solid ? 0 : Number(css.sheen) };
@@ -132,9 +138,10 @@ test('badges and check marks on artwork stay readable without any blur', () => {
     assert.ok(min >= TARGET, `角标白字最坏 ${fmt(min)}（作品 ${physics.rgbText(at)}）`);
 });
 
-test('every text role reads at 4.6:1 on the canvas, cards and sky stops', () => {
+test('every canvas text role reads at 4.6:1 on paper, cards, mesh nodes and sky stops', () => {
     const failures = [];
     for (const p of R.palettes) {
+        assert.equal(p.grounds.length, 6, p.id);
         for (const ground of p.grounds) {
             for (const role of R.groundRoles) {
                 const ratio = physics.contrast(p.text[role], ground);
