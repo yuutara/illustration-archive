@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模糊层帧率实测台 · Liquid Glass</title>
+<!--
+  用途：量化“同时存在几块 backdrop-filter、模糊多大、背后在不在动”对帧间隔的影响。
+  做法：每个场景先热身 0.4 秒，再连续记录 2.5 秒 requestAnimationFrame 的时间戳；背景按固定速度滚动 / 平移 / 漂移，
+  强制每帧都要重算玻璃背后的模糊。指标：平均帧率、帧间隔 p50 / p95 / p99、超过 20ms 和 33ms 的帧占比、估算掉帧数。
+  重要：帧率强烈依赖显卡。请在 Windows 的 Edge 里打开本页（与 WebView2 同一内核与 GPU 路径），窗口最大化、保持在前台，
+  点“全部运行”，跑完点“复制结果 JSON”。页面在后台时浏览器会降频，结果作废（页面会提示）。
+-->
+<style>
+    :root { color-scheme: light; font: 13px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #e9e9ea; color: #1d1d1f; }
+    #stage { position: fixed; inset: 0 340px 0 0; overflow: hidden; isolation: isolate; background: #f3f3f2; }
+    #scroller { position: absolute; inset: 0; overflow: hidden; }
+    #wall { columns: 200px; column-gap: 10px; padding: 70px 14px 400px; will-change: transform; }
+    .tile { position: relative; break-inside: avoid; margin: 0 0 10px; }
+    .tile img { display: block; width: 100%; height: auto; border-radius: 8px; }
+    .badge { position: absolute; right: 8px; top: 8px; height: 22px; padding: 0 9px; border-radius: 99px; font-size: 12px; line-height: 22px; background: rgb(255 255 255 / .5); }
+    #mesh { position: absolute; inset: -15%; z-index: -1; display: none; }
+    .g { position: absolute; z-index: 5; background: rgb(255 255 255 / .5); box-shadow: inset 0 1px 0 rgb(255 255 255 / .6), 0 0 0 .5px rgb(0 0 0 / .1); }
+    #g-top { left: 0; right: 0; top: 0; height: 56px; }
+    #g-bar { left: 50%; bottom: 24px; width: 480px; height: 52px; margin-left: -240px; border-radius: 99px; }
+    #g-panel { right: 10px; top: 10px; bottom: 10px; width: 360px; border-radius: 22px; }
+    #g-pop { right: 390px; top: 64px; width: 240px; height: 300px; border-radius: 14px; }
+    #g-veil { inset: 0; z-index: 2; background: rgb(240 240 240 / .6); box-shadow: none; }
+    #v-art { position: absolute; left: 50%; top: 50%; width: 520px; height: 680px; margin: -340px 0 0 -260px; z-index: 3; display: none; border-radius: 2px; }
+    #v-art-blur { position: absolute; inset: -10%; z-index: 2; display: none; filter: blur(60px) saturate(1.4); }
+    #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 340px; overflow: auto; padding: 16px; box-sizing: border-box; background: #fafaf9; border-left: 1px solid #ddd; }
+    h1 { margin: 0 0 4px; font-size: 16px; }
+    .hint { margin: 4px 0 10px; color: #555; }
+    button { height: 30px; margin: 0 4px 6px 0; padding: 0 12px; border: 1px solid #ccc; border-radius: 7px; background: #fff; font: inherit; cursor: pointer; }
+    button.ink { border-color: #1d1d1f; color: #fff; background: #1d1d1f; }
+    table { width: 100%; border-collapse: collapse; font: 11.5px/1.35 "Cascadia Mono", Consolas, monospace; }
+    th, td { padding: 3px 4px; border-bottom: 1px solid #e6e6e4; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; white-space: normal; font-family: inherit; }
+    td.bad { color: #b3261e; } td.ok { color: #1b6b3a; }
+    .bar { display: block; height: 3px; margin-top: 2px; background: #1d1d1f; border-radius: 2px; }
+    #env, #warn { margin: 8px 0; padding: 8px; border-radius: 6px; background: #f0f0ee; font: 11px/1.45 Consolas, monospace; white-space: pre-wrap; }
+    #warn { display: none; background: #fde7e4; color: #8a1c12; font-family: inherit; }
+    textarea { width: 100%; height: 90px; font: 11px Consolas, monospace; }
+</style>
+</head>
+<body>
+<div id="stage">
+    <div id="mesh"></div>
+    <div id="v-art-blur"></div>
+    <div id="scroller"><div id="wall"></div></div>
+    <img id="v-art" alt="">
+    <div class="g" id="g-veil" hidden></div>
+    <div class="g" id="g-top" hidden></div>
+    <div class="g" id="g-bar" hidden></div>
+    <div class="g" id="g-pop" hidden></div>
+    <div class="g" id="g-panel" hidden></div>
+</div>
+<aside id="panel">
+    <h1>模糊层帧率实测台</h1>
+    <p class="hint">请在 Windows 的 Edge 里打开（与 WebView2 同内核），窗口最大化、放在前台。每个场景约 3 秒，全部约 1 分钟。</p>
+    <button class="ink" id="run">全部运行</button><button id="copy">复制结果 JSON</button>
+    <div id="warn">页面曾进入后台，这一轮结果作废，请重新运行。</div>
+    <div id="env"></div>
+    <table><thead><tr><th>场景</th><th>fps</th><th>p50</th><th>p95</th><th>p99</th><th>&gt;20ms</th><th>掉帧</th></tr></thead><tbody id="rows"></tbody></table>
+    <p class="hint">p50 / p95 / p99 是帧间隔（毫秒），越接近 16.7 越好；“&gt;20ms”是明显卡顿帧占比；“掉帧”按 60Hz 估算。</p>
+    <textarea id="json" readonly></textarea>
+</aside>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="lens" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB" x="0" y="0" width="480" height="52">
+        <feImage id="lens-map" x="0" y="0" width="480" height="52" preserveAspectRatio="none" result="map"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="26" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+</svg>
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const stage = $('stage'), scroller = $('scroller'), wall = $('wall');
+
+    /* ---------- 合成作品：带细节（线条、星点），模糊才有真实负担 ---------- */
+    function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+    function art(seed, w, h) {
+        const r = rng(seed), c = document.createElement('canvas'); c.width = w; c.height = h;
+        const g = c.getContext('2d'), hue = Math.floor(r() * 360);
+        const L = g.createLinearGradient(0, 0, w * r(), h);
+        L.addColorStop(0, `hsl(${hue} 70% ${30 + r() * 50}%)`); L.addColorStop(1, `hsl(${(hue + 60 + r() * 120) % 360} 65% ${20 + r() * 60}%)`);
+        g.fillStyle = L; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 14; i++) { g.fillStyle = `hsl(${(hue + r() * 180) % 360} 70% ${20 + r() * 70}% / .8)`; g.beginPath(); g.ellipse(r() * w, r() * h, 10 + r() * w / 3, 10 + r() * h / 4, r() * 3, 0, 7); g.fill(); }
+        g.strokeStyle = r() < .5 ? '#111' : '#fff'; g.lineWidth = 1;
+        for (let i = 0; i < 60; i++) { g.beginPath(); g.moveTo(r() * w, r() * h); g.lineTo(r() * w, r() * h); g.stroke(); }
+        return c.toDataURL('image/jpeg', .85);
+    }
+    const ARTS = Array.from({ length: 24 }, (_, i) => art(i + 3, 240, 160 + Math.round(rng(i)() * 200)));
+    for (let i = 0; i < 96; i++) {
+        const t = document.createElement('figure'); t.className = 'tile';
+        const img = new Image(); img.src = ARTS[i % ARTS.length]; img.alt = ''; t.append(img);
+        const b = document.createElement('span'); b.className = 'badge'; b.textContent = (2 + i % 5) + ' 页'; b.hidden = true; t.append(b);
+        wall.append(t);
+    }
+    $('v-art').src = art(99, 520, 680);
+    $('v-art-blur').style.background = `url(${$('v-art').src}) center / cover`;
+    const BAKED = (function bake() {
+        const src = new Image(); src.src = $('v-art').src;
+        const c = document.createElement('canvas'); c.width = 48; c.height = 64;
+        const g = c.getContext('2d');
+        return new Promise((res) => { src.onload = () => { g.filter = 'blur(3px) saturate(1.4)'; g.drawImage(src, -6, -8, 60, 80); res(c.toDataURL('image/png')); }; });
+    })();
+    $('mesh').style.background = 'radial-gradient(46% 50% at 10% 8%, oklch(92% .04 240), transparent 72%), radial-gradient(42% 48% at 92% 14%, oklch(93% .04 300), transparent 72%), radial-gradient(52% 50% at 78% 96%, oklch(94% .035 185), transparent 74%), radial-gradient(44% 48% at 14% 86%, oklch(95% .03 80), transparent 72%), oklch(97% .005 250)';
+
+    // 透镜位移图（与 fx.js 的 lensMap 同法：圆角矩形内侧 16px 把背景往里“弯”）
+    (function lensMap() {
+        const w = 480, h = 52, radius = 26, bezel = 16, c = document.createElement('canvas'); c.width = w; c.height = h;
+        const ctx = c.getContext('2d'), d = ctx.createImageData(w, h), cx = w / 2, cy = h / 2, hx = cx - radius, hy = cy - radius;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const px = x + .5 - cx, py = y + .5 - cy, qx = Math.abs(px) - hx, qy = Math.abs(py) - hy;
+            const sd = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius, inside = -sd;
+            let nx = 0, ny = 0, m = 0;
+            if (inside >= 0 && inside < bezel) {
+                if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy) || 1; nx = Math.sign(px) * qx / l; ny = Math.sign(py) * qy / l; } else if (qx > qy) nx = Math.sign(px); else ny = Math.sign(py);
+                m = (1 - inside / bezel) ** 2;
+            }
+            const i = (y * w + x) * 4; d.data[i] = 128 - nx * m * 127; d.data[i + 1] = 128 - ny * m * 127; d.data[i + 2] = 128; d.data[i + 3] = 255;
+        }
+        ctx.putImageData(d, 0, 0); $('lens-map').setAttribute('href', c.toDataURL());
+    })();
+
+    /* ---------- 场景 ---------- */
+    // layers: 名称 → 模糊半径；badges: 角标数（带 backdrop-filter）；motion: scroll / pan / drift / none
+    const SCENES = [
+        { id: 'base', label: '无玻璃（基线）', layers: {}, motion: 'scroll' },
+        { id: 'top', label: '顶栏 1 层 r28', layers: { top: 28 }, motion: 'scroll' },
+        { id: 'top-bar', label: '顶栏 + 操作条 2 层 r28', layers: { top: 28, bar: 28 }, motion: 'scroll' },
+        { id: 'top-bar-pop', label: '2 层 + 浮层 r36（3 层）', layers: { top: 28, bar: 28, pop: 36 }, motion: 'scroll' },
+        { id: 'badges24', label: '2 层 + 角标 ×24 r12（现状选择模式）', layers: { top: 28, bar: 28 }, badges: 24, motion: 'scroll' },
+        { id: 'badges96', label: '2 层 + 角标 ×96 r12（大窗口）', layers: { top: 28, bar: 28 }, badges: 96, motion: 'scroll' },
+        { id: 'r8', label: '顶栏 r8', layers: { top: 8 }, motion: 'scroll' },
+        { id: 'r16', label: '顶栏 r16', layers: { top: 16 }, motion: 'scroll' },
+        { id: 'r48', label: '顶栏 r48', layers: { top: 48 }, motion: 'scroll' },
+        { id: 'r96', label: '顶栏 r96', layers: { top: 96 }, motion: 'scroll' },
+        { id: 'panel', label: '面板 360×全高 r40 + 顶栏', layers: { top: 28, panel: 40 }, motion: 'scroll' },
+        { id: 'viewer-veil', label: '看图器：整窗纱 r48 + 工具条 + 面板（拖图）', layers: { veil: 48, bar: 28, panel: 40 }, viewer: true, motion: 'pan' },
+        { id: 'viewer-pre', label: '看图器：预模糊作品底（无整窗纱）+ 工具条 + 面板（拖图）', layers: { bar: 28, panel: 40 }, viewer: 'pre', motion: 'pan' },
+        { id: 'open-veil', label: '看图器开合：整窗纱模糊半径 0→48 动画（现状做法）', layers: { veil: 48, bar: 28, panel: 40 }, viewer: true, motion: 'veil' },
+        { id: 'open-pre', label: '看图器开合：预模糊底只做透明度动画', layers: { bar: 28, panel: 40 }, viewer: 'pre', motion: 'prefade' },
+        { id: 'viewer-static', label: '看图器：整窗纱 r48 + 工具条 + 面板（静止）', layers: { veil: 48, bar: 28, panel: 40 }, viewer: true, motion: 'none' },
+        { id: 'viewer-baked', label: '看图器：烘焙位图模糊底（无滤镜）+ 工具条 + 面板（拖图）', layers: { bar: 28, panel: 40 }, viewer: 'baked', motion: 'pan' },
+        { id: 'open-baked', label: '看图器开合：烘焙位图模糊底只做透明度动画', layers: { bar: 28, panel: 40 }, viewer: 'baked', motion: 'prefade' },
+        { id: 'mesh-static', label: '色雾静止 + 3 层（空闲）', layers: { top: 28, bar: 28, panel: 40 }, mesh: 'static', motion: 'none' },
+        { id: 'mesh-drift', label: '色雾漂移 + 3 层（空闲也在重算）', layers: { top: 28, bar: 28, panel: 40 }, mesh: 'drift', motion: 'none' },
+        { id: 'lens', label: '操作条透镜折射（SVG 位移）+ 顶栏', layers: { top: 28, bar: 'lens' }, motion: 'scroll' }
+    ];
+
+    let hiddenDuring = false;
+    document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenDuring = true; });
+
+    function setup(s) {
+        for (const id of ['top', 'bar', 'panel', 'pop', 'veil']) {
+            const el = $('g-' + id), r = s.layers[id];
+            el.hidden = r == null;
+            const f = r === 'lens' ? 'url(#lens) blur(6px) saturate(1.6)' : r ? `blur(${r}px) saturate(1.5) contrast(.62) brightness(1.28)` : 'none';
+            el.style.backdropFilter = f; el.style.webkitBackdropFilter = f;
+        }
+        const badges = wall.querySelectorAll('.badge');
+        badges.forEach((b, i) => {
+            b.hidden = !s.badges || i >= s.badges;
+            const f = !b.hidden ? 'blur(12px) saturate(1.5)' : 'none';
+            b.style.backdropFilter = f; b.style.webkitBackdropFilter = f;
+        });
+        $('v-art').style.display = s.viewer ? 'block' : 'none';
+        const pre = s.viewer === 'pre' || s.viewer === 'baked';
+        $('v-art-blur').style.display = pre ? 'block' : 'none';
+        $('v-art-blur').style.filter = s.viewer === 'baked' ? 'none' : '';
+        if (s.viewer === 'baked') BAKED.then((u) => { $('v-art-blur').style.background = `url(${u}) center / cover`; });
+        else $('v-art-blur').style.background = `url(${$('v-art').src}) center / cover`;
+        scroller.style.visibility = pre ? 'hidden' : 'visible';
+        $('mesh').style.display = s.mesh ? 'block' : 'none';
+        wall.style.visibility = s.mesh ? 'hidden' : 'visible';
+        wall.style.transform = 'none'; $('v-art').style.translate = '0 0'; $('mesh').style.transform = 'none'; $('v-art-blur').style.opacity = '1';
+    }
+
+    function step(s, t) {
+        if (s.motion === 'scroll') wall.style.transform = `translate3d(0, ${-((t * 0.35) % 1600)}px, 0)`;           // 350 px/s 匀速滚动
+        else if (s.motion === 'pan') $('v-art').style.translate = `${Math.sin(t / 300) * 120}px ${Math.cos(t / 420) * 60}px`; // 拖着大图平移
+        else if (s.motion === 'veil') { const f = `blur(${(48 * ((t % 320) / 320)).toFixed(1)}px) saturate(1.08)`; $('g-veil').style.backdropFilter = f; $('g-veil').style.webkitBackdropFilter = f; }
+        else if (s.motion === 'prefade') $('v-art-blur').style.opacity = String((t % 320) / 320);
+        else if (s.motion === 'none' && s.mesh === 'drift') $('mesh').style.transform = `translate3d(${Math.sin(t / 2000) * 3}%, ${Math.cos(t / 2600) * 2}%, 0) scale(1.04)`;
+    }
+
+    function measure(s, warm = 400, dur = 2500) {
+        return new Promise((resolve) => {
+            setup(s);
+            const stamps = []; let t0 = null;
+            function frame(now) {
+                if (t0 == null) t0 = now;
+                const t = now - t0;
+                step(s, t);
+                if (t > warm) stamps.push(now);
+                if (t < warm + dur) requestAnimationFrame(frame); else resolve(stats(stamps));
+            }
+            requestAnimationFrame(frame);
+        });
+    }
+
+    function stats(stamps) {
+        const iv = []; for (let i = 1; i < stamps.length; i++) iv.push(stamps[i] - stamps[i - 1]);
+        const sorted = iv.slice().sort((a, b) => a - b), q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+        const span = stamps[stamps.length - 1] - stamps[0];
+        return {
+            frames: iv.length, fps: +(iv.length / (span / 1000)).toFixed(1),
+            p50: +q(.5).toFixed(1), p95: +q(.95).toFixed(1), p99: +q(.99).toFixed(1), max: +sorted[sorted.length - 1].toFixed(1),
+            over20: +(iv.filter((x) => x > 20).length / iv.length * 100).toFixed(1),
+            dropped: iv.reduce((n, x) => n + Math.max(0, Math.round(x / 16.667) - 1), 0)
+        };
+    }
+
+    function env() {
+        const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
+        let gpu = '无 WebGL（软件渲染）';
+        if (gl) { const e = gl.getExtension('WEBGL_debug_renderer_info'); gpu = e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); }
+        const r = stage.getBoundingClientRect();
+        return { ua: navigator.userAgent, gpu, dpr: devicePixelRatio, stage: `${Math.round(r.width)}×${Math.round(r.height)} CSS px`, cores: navigator.hardwareConcurrency, when: new Date().toISOString() };
+    }
+
+    const results = { env: env(), scenes: [] };
+    $('env').textContent = Object.entries(results.env).map(([k, v]) => `${k}: ${v}`).join('\n');
+
+    function render() {
+        const base = results.scenes.find((x) => x.id === 'base');
+        const maxP95 = Math.max(...results.scenes.map((x) => x.p95), 34);
+        $('rows').innerHTML = results.scenes.map((x) => `<tr><td>${x.label}<span class="bar" style="width:${Math.min(100, x.p95 / maxP95 * 100)}%"></span></td>`
+            + `<td class="${x.fps >= 55 ? 'ok' : x.fps < 45 ? 'bad' : ''}">${x.fps}</td><td>${x.p50}</td><td class="${x.p95 > 20 ? 'bad' : ''}">${x.p95}</td><td>${x.p99}</td>`
+            + `<td class="${x.over20 > 5 ? 'bad' : ''}">${x.over20}%</td><td>${x.dropped}</td></tr>`).join('');
+        $('json').value = JSON.stringify(results, null, 1);
+        window.BENCH = results;
+        if (base) document.documentElement.dataset.done = String(results.scenes.length === SCENES.length);
+    }
+
+    async function runAll(ids, shuffle) {
+        hiddenDuring = false; results.scenes = []; results.env = env();
+        $('run').disabled = true;
+        const list = SCENES.filter((x) => !ids || ids.includes(x.id));
+        if (shuffle) list.sort(() => Math.random() - 0.5);
+        for (const s of list) {
+            const r = await measure(s);
+            results.scenes.push({ id: s.id, label: s.label, ...r });
+            render();
+        }
+        results.invalid = hiddenDuring;
+        $('warn').style.display = hiddenDuring ? 'block' : 'none';
+        $('run').disabled = false;
+        setup(SCENES[0]);
+        render();
+        return results;
+    }
+    $('run').addEventListener('click', () => runAll());
+    $('copy').addEventListener('click', () => { $('json').select(); navigator.clipboard && navigator.clipboard.writeText($('json').value); });
+    window.runBench = runAll;
+    if (location.hash === '#auto') runAll();
+})();
+</script>
+</body>
+</html>

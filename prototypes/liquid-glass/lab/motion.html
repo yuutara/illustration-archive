@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>可打断动效实测台 · 看图器开合</title>
+<!--
+  点卡片：从缩略图飞成大图；飞到一半再点任意处：立刻往回飞。三种打断方式对比（见 spring.js 头注）。
+  “自动实测”会对每种方式做 3 次“打开 → 140ms 后打断 → 关回”，逐帧读元素宽度，算打断那一刻的速度跳变。
+  “主线程压测”每 50ms 让主线程忙 35ms（模拟大图解码、排版、JSON 解析）：rAF 方式会跟着卡，合成线程方式不受影响（肉眼对比）。
+-->
+<style>
+    :root { font: 13px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; color: #1d1d1f; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f4f3; }
+    #stage { position: fixed; inset: 0 360px 0 0; overflow: hidden; }
+    #grid { display: grid; grid-template-columns: repeat(4, 150px); gap: 14px; padding: 28px; }
+    .card { height: 190px; border-radius: 10px; cursor: pointer; box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+    #fly { position: absolute; display: none; border-radius: 4px; transform-origin: 0 0; box-shadow: 0 30px 70px -30px rgb(0 0 0 / .5); pointer-events: none; }
+    #veil { position: absolute; inset: 0; background: rgb(244 244 243 / .86); opacity: 0; pointer-events: none; }
+    #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; box-sizing: border-box; overflow: auto; padding: 16px; background: #fbfbfa; border-left: 1px solid #ddd; }
+    h1 { margin: 0 0 6px; font-size: 16px; }
+    fieldset { margin: 10px 0 0; padding: 0; border: 0; }
+    legend { margin-bottom: 4px; font-weight: 600; }
+    .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+    .seg button, button { height: 30px; padding: 0 10px; border: 1px solid #ccc; border-radius: 7px; background: #fff; font: inherit; cursor: pointer; }
+    .seg button[aria-pressed="true"], button.ink { border-color: #1d1d1f; color: #fff; background: #1d1d1f; }
+    .hint { margin: 4px 0; color: #555; }
+    canvas { width: 100%; height: 200px; margin-top: 10px; border-radius: 6px; background: #fff; border: 1px solid #e3e3e1; }
+    table { width: 100%; margin-top: 8px; border-collapse: collapse; font: 11.5px Consolas, monospace; }
+    th, td { padding: 3px 4px; border-bottom: 1px solid #e6e6e4; text-align: right; }
+    th:first-child, td:first-child { text-align: left; font-family: inherit; }
+    .key { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
+</style>
+<script src="../spring.js"></script>
+</head>
+<body>
+<div id="stage"><div id="grid"></div><div id="veil"></div><div id="fly"></div></div>
+<aside id="panel">
+    <h1>可打断动效实测台</h1>
+    <p class="hint">点卡片打开；飞行中再点任意处就是“打断”。下方曲线是大图宽度的变化速度：打断那一刻是否有断崖，一眼可见。</p>
+    <fieldset><legend>打断方式</legend><div class="seg" id="mode">
+        <button data-v="restart">现状：速度清零重来</button><button data-v="carry">弹簧接续·合成线程</button><button data-v="raf">弹簧接续·主线程 rAF</button>
+    </div></fieldset>
+    <fieldset><legend>弹性（审美，供挑选）</legend><div class="seg" id="preset"></div></fieldset>
+    <fieldset><legend>压力</legend><label><input type="checkbox" id="stress"> 主线程压测（每 50ms 忙 35ms）</label></fieldset>
+    <fieldset><legend>自动实测</legend><button class="ink" id="auto">点击打断：各测 3 次</button> <button class="ink" id="fling">甩动松手：各测 3 次</button></fieldset>
+    <div id="flinger" style="position:absolute;left:40px;top:560px;width:120px;height:80px;border-radius:12px;background:linear-gradient(135deg,#5fb4cf,#3b5ba5);display:none"></div>
+    <canvas id="chart" width="656" height="400"></canvas>
+    <p class="hint"><span class="key" style="background:#b3261e"></span>现状 <span class="key" style="background:#1b6b3a"></span>合成线程接续 <span class="key" style="background:#2f4dd4"></span>rAF 接续 · 竖线 = 打断时刻</p>
+    <table><thead><tr><th>方式</th><th>打断前</th><th>打断后首帧</th><th>差</th><th>回到原位</th></tr></thead><tbody id="rows"></tbody></table>
+    <p class="hint">速度单位 px/s（大图宽度变化率）。“跳变”越接近 0 越顺：说明打断时手感是“被拉回来”，而不是“先急停再起步”。</p>
+</aside>
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const COLORS = ['#e9a23b', '#5fb4cf', '#a77ad0', '#e86f6f', '#8fa98a', '#2a9d8f', '#ff8fab', '#3b5ba5'];
+    COLORS.forEach((c, i) => {
+        const d = document.createElement('div'); d.className = 'card';
+        d.style.background = `linear-gradient(${i * 40}deg, ${c}, ${COLORS[(i + 3) % 8]})`;
+        d.dataset.i = i; $('grid').append(d);
+    });
+    let mode = 'carry', preset = 'smooth', open = null, trace = [], marks = [], recording = null;
+    const fly = $('fly'), stage = $('stage');
+    const anim = Spring.animator(fly, { x: 0, y: 0, sx: 1, sy: 1 }, { mode });
+    const veil = Spring.animator($('veil'), { o: 0 }, { mode });
+
+    const big = () => { const r = stage.getBoundingClientRect(), w = Math.min(420, r.width - 80), h = w * 1.27; return { left: (r.width - w) / 2, top: (r.height - h) / 2, width: w, height: h }; };
+    const rel = (el) => { const a = el.getBoundingClientRect(), s = stage.getBoundingClientRect(); return { left: a.left - s.left, top: a.top - s.top, width: a.width, height: a.height }; };
+    const thumbT = (card, B) => { const r = rel(card); return { x: r.left - B.left, y: r.top - B.top, sx: r.width / B.width, sy: r.height / B.height }; };
+
+    function openCard(card) {
+        const B = big();
+        Object.assign(fly.style, { display: 'block', left: B.left + 'px', top: B.top + 'px', width: B.width + 'px', height: B.height + 'px', background: card.style.background });
+        if (!open) anim.set(thumbT(card, B));
+        open = card;
+        card.style.visibility = 'hidden';
+        const spring = Spring.PRESETS[preset];
+        veil.to({ o: 1 }, { spring, mode });
+        return anim.to({ x: 0, y: 0, sx: 1, sy: 1 }, { spring, mode });
+    }
+    function closeCard() {
+        if (!open) return Promise.resolve();
+        const card = open, spring = Spring.PRESETS[preset];
+        open = null;
+        veil.to({ o: 0 }, { spring, mode });
+        return anim.to(thumbT(card, big()), { spring, mode }).then(() => { if (!open) { fly.style.display = 'none'; card.style.visibility = ''; } });
+    }
+    stage.addEventListener('click', (e) => {
+        const card = e.target.closest('.card');
+        if (open) { marks.push(performance.now()); closeCard(); }
+        else if (card) { trace = []; marks = []; record(); openCard(card); }
+    });
+
+    // 逐帧读大图的实际宽度（getBoundingClientRect 反映 WAAPI 的当前值），不依赖引擎自报
+    function record(ms = 1400) {
+        const t0 = performance.now();
+        recording = t0;
+        const tick = (now) => {
+            if (recording !== t0) return;
+            if (fly.style.display !== 'none') trace.push([now, fly.getBoundingClientRect().width]);
+            if (now - t0 < ms) requestAnimationFrame(tick); else draw();
+        };
+        requestAnimationFrame(tick);
+    }
+    function speeds(tr) { const v = []; for (let i = 1; i < tr.length; i++) v.push([tr[i][0], (tr[i][1] - tr[i - 1][1]) / ((tr[i][0] - tr[i - 1][0]) / 1000)]); return v; }
+
+    const runs = {};
+    function draw() {
+        const c = $('chart'), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
+        const all = Object.entries(runs).length ? runs : { [mode]: { trace, marks } };
+        const color = { restart: '#b3261e', carry: '#1b6b3a', raf: '#2f4dd4' };
+        let vmax = 1; Object.values(all).forEach((r) => speeds(r.trace).forEach(([, v]) => { vmax = Math.max(vmax, Math.abs(v)); }));
+        g.strokeStyle = '#ddd'; g.beginPath(); g.moveTo(0, c.height / 2); g.lineTo(c.width, c.height / 2); g.stroke();
+        Object.entries(all).forEach(([m, r]) => {
+            if (!r.trace.length) return;
+            const t0 = r.trace[0][0], X = (t) => ((t - t0) / 1200) * c.width, Y = (v) => c.height / 2 - (v / vmax) * (c.height / 2 - 8);
+            g.strokeStyle = color[m]; g.lineWidth = 2; g.beginPath();
+            speeds(r.trace).forEach(([t, v], i) => (i ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v)))); g.stroke();
+            g.setLineDash([4, 4]); r.marks.forEach((t) => { g.beginPath(); g.moveTo(X(t), 0); g.lineTo(X(t), c.height); g.stroke(); }); g.setLineDash([]);
+        });
+    }
+
+    function jump(tr, at) {
+        const v = speeds(tr), i = v.findIndex(([t]) => t > at);
+        if (i < 2 || i + 2 > v.length) return null;
+        const before = (v[i - 2][1] + v[i - 1][1]) / 2, after = v[i][1];
+        return { before, after, jump: Math.abs(after - before) }; // after = 打断后第一帧的速度：> 0 = 顺惯性前冲后折返；< 0 = 立刻反向
+    }
+    async function autoRun() {
+        $('auto').disabled = true;
+        const out = [];
+        for (const m of ['restart', 'carry', 'raf']) {
+            setMode(m);
+            const res = [];
+            for (let k = 0; k < 3; k++) {
+                const card = document.querySelectorAll('.card')[2 + k];
+                trace = []; marks = []; record(1400);
+                openCard(card);
+                await new Promise((r) => setTimeout(r, 140));
+                marks.push(performance.now());
+                const t = performance.now(); await closeCard(); const back = performance.now() - t;
+                await new Promise((r) => setTimeout(r, 1500));
+                const j = jump(trace, marks[0]);
+                if (j) res.push({ ...j, back });
+                runs[m] = { trace: trace.slice(), marks: marks.slice() };
+            }
+            const med = (k) => res.map((r) => r[k]).sort((a, b) => a - b)[1];
+            out.push({ mode: m, before: med('before'), after: med('after'), jump: med('jump'), back: med('back') });
+        }
+        const name = { restart: '现状：清零重来', carry: '接续·合成线程', raf: '接续·rAF' };
+        $('rows').innerHTML = out.map((r) => `<tr><td>${name[r.mode]}</td><td>${Math.round(r.before)}</td><td>${Math.round(r.after)}</td><td>${Math.round(r.jump)}</td><td>${Math.round(r.back)}ms</td></tr>`).join('');
+        window.MOTION = out; draw(); $('auto').disabled = false; setMode('carry');
+        return out;
+    }
+    window.autoRun = autoRun;
+
+    // 甩动松手：模拟手指以 1400 px/s 往右拖 180ms 后松手，目标在同方向更远处（像“往下甩关闭”）。
+    // 指标：松手前速度、松手后头两帧的平均速度、二者之比（接近 1 = 手速被接住；接近 0 = 松手瞬间急停再起步）
+    async function flingRun() {
+        const el = $('flinger'); el.style.display = 'block';
+        const a = Spring.animator(el, { x: 0 }, {});
+        const out = [];
+        for (const m of ['restart', 'carry', 'raf']) {
+            const res = [];
+            for (let k = 0; k < 3; k++) {
+                a.set({ x: 0 }); await new Promise((r) => setTimeout(r, 150));
+                const tr = [], tk = Spring.tracker();
+                let releaseAt = 0, start = 0;
+                await new Promise((done) => {
+                    const step = (now) => {
+                        if (!start) start = now;
+                        const x = el.getBoundingClientRect().left;
+                        tr.push([now, x]);
+                        if (!releaseAt) {
+                            const fx = Math.min(252, (now - start) * 1.4);
+                            a.set({ x: fx }); tk.push(fx, 0);
+                            if (now - start >= 180) { releaseAt = performance.now(); a.to({ x: 600 }, { mode: m, spring: Spring.PRESETS[preset], velocity: { x: tk.velocity()[0] } }); }
+                        }
+                        if (!releaseAt || now - releaseAt < 700) requestAnimationFrame(step); else done();
+                    };
+                    requestAnimationFrame(step);
+                });
+                const v = speeds(tr), i = v.findIndex(([t]) => t > releaseAt);
+                const before = (v[i - 2][1] + v[i - 1][1]) / 2, after = (v[i][1] + v[i + 1][1]) / 2;
+                const dip = Math.min(v[i][1], v[i + 1][1], v[i + 2][1]) / before; // 松手后 3 帧内最低速度 / 松手前速度：< 1 即有一下顿挫
+                res.push({ before, after, ratio: dip });
+            }
+            const med = (k) => res.map((r) => r[k]).sort((x, y) => x - y)[1];
+            out.push({ mode: m, before: med('before'), after: med('after'), ratio: med('ratio') });
+        }
+        el.style.display = 'none';
+        const name = { restart: '现状：清零重来', carry: '接续·合成线程', raf: '接续·rAF' };
+        $('rows').innerHTML = '<tr><th colspan="5" style="text-align:left">甩动松手（松手前 / 头两帧均速 / 3 帧内最低速÷松手前）</th></tr>' + out.map((r) => `<tr><td>${name[r.mode]}</td><td>${Math.round(r.before)}</td><td>${Math.round(r.after)}</td><td>${r.ratio.toFixed(2)}</td><td></td></tr>`).join('');
+        window.FLING = out;
+        return out;
+    }
+    window.flingRun = flingRun;
+    $('fling').addEventListener('click', flingRun);
+
+    function setMode(m) { mode = m; anim.setMode(m); veil.setMode(m); document.querySelectorAll('#mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === m))); }
+    $('mode').addEventListener('click', (e) => { if (e.target.dataset.v) setMode(e.target.dataset.v); });
+    Object.entries(Spring.PRESETS).forEach(([k, p]) => { const b = document.createElement('button'); b.dataset.v = k; b.textContent = `${p.label}（response ${p.response}s，ζ ${p.damping}）`; $('preset').append(b); });
+    const setPreset = (k) => { preset = k; document.querySelectorAll('#preset button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === k))); };
+    $('preset').addEventListener('click', (e) => { if (e.target.dataset.v) setPreset(e.target.dataset.v); });
+    let busy = 0;
+    $('stress').addEventListener('change', (e) => { clearInterval(busy); if (e.target.checked) busy = setInterval(() => { const end = performance.now() + 35; while (performance.now() < end); }, 50); });
+    $('auto').addEventListener('click', autoRun);
+    setMode('carry'); setPreset('smooth');
+})();
+</script>
+</body>
+</html>

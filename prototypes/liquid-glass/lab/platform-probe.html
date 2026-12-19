@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>平台探针 · 系统开关 / 日文标题字体 / 玻璃上的字</title>
+<!--
+  第二轮实测项里只能在 Windows 上定的三件事，一页做完：
+  ① Windows“透明效果 / 动画效果 / 对比度主题”能不能以媒体查询的形式实时传给页面；
+  ② 日文作品标题实际用了哪个字体（canvas 逐像素比对，不靠肉眼）；
+  ③ 半透明玻璃上的字还有没有 ClearType（截图看彩边）。
+  点“复制 JSON”把 ① ② 的结果贴回来；③ 截图贴回来。
+-->
+<style>
+  :root { color-scheme: light; --ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+  body { margin: 0; padding: 24px 32px 60px; font: 14px/1.6 var(--ui); color: #16181d; background: #f4f5f7; }
+  h1 { font-size: 20px; font-weight: 500; margin: 0 0 4px; }
+  h2 { font-size: 16px; font-weight: 500; margin: 28px 0 8px; }
+  p, li { max-width: 860px; }
+  table { border-collapse: collapse; background: #fff; }
+  th, td { border: 1px solid #dde0e5; padding: 5px 10px; text-align: left; vertical-align: top; }
+  th { font-weight: 500; background: #eef0f3; }
+  code { font: 12.5px ui-monospace, Consolas, monospace; background: #e9ebef; padding: 1px 4px; border-radius: 4px; }
+  .yes { color: #0b6b2f; font-weight: 500; } .no { color: #9a1d1d; font-weight: 500; }
+  #log { font: 12.5px ui-monospace, Consolas, monospace; white-space: pre-wrap; background: #fff; border: 1px solid #dde0e5; padding: 8px 10px; min-height: 3em; max-width: 860px; }
+  button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid #b9bec7; background: #fff; cursor: pointer; }
+  #out { font: 12px ui-monospace, Consolas, monospace; white-space: pre-wrap; background: #fff; border: 1px solid #dde0e5; padding: 8px 10px; max-width: 860px; }
+
+  /* ② 四种字体栈：A 是现在 src 的正文栈（DESIGN.md body-md） */
+  .stack-a { font-family: "Segoe UI Variable Text", "SF Pro Text", -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif; }
+  .stack-c { font-family: "Segoe UI Variable Text", "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei UI", sans-serif; }
+  .stack-d { font-family: "Segoe UI Variable Text", "Meiryo UI", "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei UI", sans-serif; }
+  .titles td.s { font-size: 14px; } .titles td.s span { display: block; } .titles td.s span + span { font-size: 13px; color: #3a3f49; }
+
+  /* ③ 最难的背景：白底细线 + 饱和色块，模糊后什么颜色都有 */
+  .wall { position: relative; padding: 22px; border-radius: 14px; max-width: 1180px;
+    background:
+      repeating-linear-gradient(115deg, #fff 0 9px, #111 9px 10px, #fff 10px 22px),
+      linear-gradient(90deg, #ff2d55, #ffd60a, #30d158, #0a84ff, #bf5af2); background-blend-mode: multiply; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .tile { border-radius: 14px; padding: 12px 14px; min-height: 150px; }
+  .tile h3 { margin: 0 0 6px; font-size: 12px; font-weight: 500; letter-spacing: .01em; }
+  .tile p { margin: 2px 0; }
+  .t-solid { background: rgb(246 247 249); }
+  .t-glass { background: rgb(246 247 249 / .62); -webkit-backdrop-filter: blur(24px) saturate(1.5) contrast(.62) brightness(1.28); backdrop-filter: blur(24px) saturate(1.5) contrast(.62) brightness(1.28); }
+  .t-alpha { background: rgb(246 247 249 / .86); }
+  .t-layer { background: rgb(246 247 249); will-change: transform; }
+  .w400 { font-weight: 400; } .w350 { font-weight: 350; } .w500 { font-weight: 500; }
+  .f14 { font-size: 14px; } .f13 { font-size: 13px; } .f12 { font-size: 12px; } .f16 { font-size: 16px; }
+  .ink2 { color: #3b4250; }
+</style>
+</head>
+<body>
+<h1>平台探针</h1>
+<p>请在 <b>Windows 的 Edge</b> 里打开（窗口最大化，缩放 100%）。三节各做一次，再点最下面的“复制 JSON”贴回来；第 ③ 节截一张图一起贴回来。大约 5 分钟。</p>
+
+<h2>① 系统开关能不能实时传进页面</h2>
+<table id="mq"><thead><tr><th>媒体查询</th><th>浏览器认不认</th><th>现在</th><th>对应的 Windows 设置</th></tr></thead><tbody></tbody></table>
+<ol>
+  <li>保持本页开着，打开 Windows 设置 → 辅助功能 → 视觉效果，把“透明效果”关掉再打开，“动画效果”也关掉再打开。</li>
+  <li>每拨一次，下面的记录应当多一行，而且不用刷新页面。没有新行，就说明这个开关没有传进浏览器。</li>
+  <li>（可选）辅助功能 → 对比度主题，选一个再改回“无”，看 <code>forced-colors</code> 和 <code>prefers-contrast</code>。</li>
+  <li><b>WebView2 里的核对不用这个页面</b>：关掉“透明效果”后，打开已经装好的 Amairo → 设置 → 外观。透明度滑块变灰并显示原因，就说明 WebView2 也收到了。“动画效果”关掉后，点顶栏的浅色 / 深色切换：圆形扩散变成普通淡入，就说明收到了。</li>
+</ol>
+<div id="log">（等待变化……）</div>
+
+<h2>② 日文作品标题实际用了哪个字体</h2>
+<p>同一组标题用四种写法。“实际字体”一列是把这一行画进 canvas，再和每个已安装字体逐像素比对得出的，不靠肉眼。回落规则是：字体栈里第一个“有这个字”的字体胜出。<code>lang</code> 只在两种情况下起作用：栈里全都没有这个字时的系统兜底；以及同一个泛 CJK 字体（思源 / Noto CJK）按语言切换字形。微软雅黑只有中文字形，所以在 Windows 上预期 A 和 B 一样。</p>
+<table class="titles"><thead><tr><th>写法</th><th>样例（14px 标题 / 13px 作者）</th><th>实际字体（假名 + 汉字）</th><th>和 A 一样吗</th></tr></thead><tbody id="rows"></tbody></table>
+<p id="installed"></p>
+
+<h2>③ 半透明玻璃上的字还有没有 ClearType</h2>
+<p>按 Win + Shift + S 截下面这一整块贴回来。我会放大看字的边缘：带红、蓝彩边的是 ClearType（次像素），只有灰边的是灰度抗锯齿。四块从左到右依次是：不透明、毛玻璃（新配方滤镜）、半透明但不模糊、不透明但单独成层。</p>
+<div class="wall"><div class="tiles" id="tiles"></div></div>
+
+<h2>结果</h2>
+<p><button id="copy" type="button">复制 JSON</button> <span id="copied"></span></p>
+<pre id="out"></pre>
+
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const result = { env: { ua: navigator.userAgent, dpr: devicePixelRatio, when: new Date().toISOString() }, mq: {}, mqLog: [], fonts: {} };
+
+    /* ---------- ① 媒体查询 ---------- */
+    const QUERIES = [
+        ['(prefers-reduced-transparency: reduce)', '透明效果 关'],
+        ['(prefers-reduced-motion: reduce)', '动画效果 关'],
+        ['(prefers-contrast: more)', '对比度主题'],
+        ['(forced-colors: active)', '对比度主题'],
+        ['(prefers-color-scheme: dark)', '个性化 → 颜色 → 深色']
+    ];
+    const t0 = performance.now();
+    const tbody = $('mq').tBodies[0];
+    for (const [q, setting] of QUERIES) {
+        const m = matchMedia(q);
+        const known = m.media !== 'not all';
+        const tr = tbody.insertRow();
+        tr.insertCell().innerHTML = `<code>${q}</code>`;
+        tr.insertCell().innerHTML = known ? '<span class="yes">认</span>' : '<span class="no">不认</span>';
+        const now = tr.insertCell();
+        tr.insertCell().textContent = setting;
+        const show = () => { now.innerHTML = m.matches ? '<span class="yes">是</span>' : '否'; result.mq[q] = { known, matches: m.matches }; };
+        show();
+        m.addEventListener('change', () => {
+            show();
+            const line = `${((performance.now() - t0) / 1000).toFixed(1)}s  ${q} → ${m.matches}`;
+            result.mqLog.push(line);
+            $('log').textContent = result.mqLog.join('\n');
+            dump();
+        });
+    }
+
+    /* ---------- ② 日文标题字体 ---------- */
+    // 自拟的样例：假名 + 中日字形不同的汉字（海、直、骨、今、写）
+    const TITLES = [['海辺で直したスケッチ', 'あおいろ工房'], ['今日の骨格メモ', 'ねこまち'], ['夏の写生帳', 'Studio 天色']];
+    const PROBE = '海直骨今写さくらスケッチ';
+    const ROWS = [
+        ['A', '现状（lang=zh-CN，现正文栈）', 'stack-a', 'zh-CN'],
+        ['B', '只加 lang="ja"（字体栈不变）', 'stack-a', 'ja'],
+        ['C', 'lang="ja" + 日文栈（Yu Gothic UI 优先）', 'stack-c', 'ja'],
+        ['D', 'lang="ja" + 日文栈（Meiryo UI 优先）', 'stack-d', 'ja']
+    ];
+    const CANDIDATES = ['Yu Gothic UI', 'Yu Gothic', 'Meiryo UI', 'Meiryo', 'MS UI Gothic', 'BIZ UDPGothic', 'Microsoft YaHei UI', 'Microsoft YaHei',
+        'SimSun', 'Microsoft JhengHei UI', 'Hiragino Sans', 'PingFang SC', 'Noto Sans CJK JP', 'Noto Sans CJK SC', 'Noto Sans JP', 'Source Han Sans'];
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 720; canvas.height = 64;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    /** 用某个字体栈把文字画进 canvas，返回像素指纹（只看 alpha） */
+    function signature(family, text, lang) {
+        if ('lang' in ctx) ctx.lang = lang || 'inherit';
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.font = `40px ${family}`;
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(text, 4, 48);
+        const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let h = 2166136261;
+        for (let i = 3; i < d.length; i += 4) { h ^= d[i]; h = Math.imul(h, 16777619); }
+        return h >>> 0;
+    }
+    const q = (name) => `"${name}"`;
+    // 已安装：同一个字体名，后面分别兜底 monospace / serif，画拉丁字母结果相同，说明两次都用上了它
+    const installed = CANDIDATES.filter((name) => signature(`${q(name)}, monospace`, 'mmwwiil 0123 Hamburgefonstiv') === signature(`${q(name)}, serif`, 'mmwwiil 0123 Hamburgefonstiv'));
+    // 指纹按语言分别算：泛 CJK 字体会按 lang 换字形，同一个字体在 zh-CN 和 ja 下画出来不一样
+    const knownFor = {};
+    const known = (lang) => knownFor[lang] || (knownFor[lang] = installed.map((name) => [name, signature(q(name), PROBE, lang)]));
+    const familyOf = (cls) => getComputedStyle(document.querySelector('.' + cls)).fontFamily;
+
+    const rows = $('rows');
+    for (const [id, label, cls, lang] of ROWS) {
+        const tr = rows.insertRow();
+        tr.insertCell().innerHTML = `<b>${id}</b> ${label}`;
+        const cell = tr.insertCell();
+        cell.className = 's ' + cls;
+        cell.lang = lang;
+        cell.innerHTML = TITLES.map(([t, a]) => `<span>${t}</span><span>${a}</span>`).join('');
+        tr.insertCell().id = 'font-' + id;
+        tr.insertCell().id = 'same-' + id;
+    }
+    let sigA = null;
+    for (const [id, , cls, lang] of ROWS) {
+        const sig = signature(familyOf(cls), PROBE, lang);
+        if (id === 'A') sigA = sig;
+        const hit = known(lang).filter(([, s]) => s === sig).map(([name]) => name);
+        const text = hit.length ? hit.join(' / ') + `（${lang} 字形）` : '未识别（可能是系统兜底字体）';
+        $('font-' + id).textContent = text;
+        $('same-' + id).textContent = id === 'A' ? '—' : sig === sigA ? '一样' : '不一样';
+        result.fonts[id] = { font: text, sameAsA: id === 'A' ? null : sig === sigA };
+    }
+    result.fonts.installed = installed;
+    result.fonts.canvasLang = 'lang' in ctx;
+    $('installed').textContent = '本机已安装的候选字体：' + (installed.join('、') || '（无）');
+
+    /* ---------- ③ 玻璃上的字 ---------- */
+    const TILES = [['t-solid', '不透明'], ['t-glass', '毛玻璃 α.62 + 滤镜'], ['t-alpha', '半透明 α.86，无滤镜'], ['t-layer', '不透明 + 单独成层']];
+    $('tiles').innerHTML = TILES.map(([cls, name]) => `<div class="tile ${cls}"><h3>${name}</h3>
+        <p class="f14 w400">移入回收站… Ctrl K 0123</p>
+        <p class="f13 w400 ink2">次要字 13px Rendered 4.6</p>
+        <p class="f12 w400 ink2">说明 12px 作者 · 2026-12-19</p>
+        <p class="f16 w350">标题 16px 字重 350</p>
+        <p class="f14 w500">标题 14px 字重 500</p>
+        <p class="f14 w400 stack-c" lang="ja">海辺で直したスケッチ</p></div>`).join('');
+
+    function dump() { $('out').textContent = JSON.stringify(result, null, 1); }
+    dump();
+    $('copy').addEventListener('click', async () => {
+        dump();
+        try { await navigator.clipboard.writeText($('out').textContent); $('copied').textContent = '已复制'; }
+        catch (e) { $('copied').textContent = '复制失败，请手动选中下面的文字复制'; }
+    });
+})();
+</script>
+</body>
+</html>

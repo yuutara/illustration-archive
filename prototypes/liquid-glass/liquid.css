@@ -1,0 +1,110 @@
+/*
+ * 液态玻璃（原型）：材质与动效的样式。配合 liquid.js；依赖 proto.css / 对照页写好的 --tint-rgb、--chrome-a、--optics、--sheen 等变量。
+ * 规则：玻璃上的选中 / 悬停底色只往玻璃底色（tint）方向加，不叠墨色——这样护栏算出来的对比度只会更高，不会更低。
+ */
+@property --spec-a { syntax: '<angle>'; inherits: true; initial-value: -45deg; } /* 写在元素上、::before 继承过去，所以要 inherits */
+@property --sweep-a { syntax: '<angle>'; inherits: false; initial-value: -60deg; }
+@property --sweep-o { syntax: '<number>'; inherits: false; initial-value: 0; }
+:root { --lq-blur: 0px; --lq-edge: 1; --lq-spec: 0; --rim-k: 1; --hl-k: 1; }
+[data-glass="liquid"] { --lq-blur: 1px; --lq-edge: .1; --lq-spec: 1.6; }            /* 定稿档（原液态·强），与 liquid.js LEVELS 一致 */
+[data-glass="liquid-medium"] { --lq-blur: 4px; --lq-edge: .35; --lq-spec: 1; }     /* 未选，只给 lab/liquid.html 对照 */
+[data-mode="dark"] { --rim-k: .5; --hl-k: 0; } /* 深色：字是浅色，叠在字背后的白色高光会压低对比度（护栏只算了顶光 .05），所以只留边缘光 */
+
+/* ============ 液态胶囊：轻模糊 → 折射 → 亮度夹带
+ * 底色分两层：整块只铺“边缘 α”（中档 ×.35、强档 ×.1），露出斜面上被折射的背景；
+ * ::after 是内缩的“芯”，把字所在的中间带补足到护栏算出的 α（两层叠起来 = --chrome-a），柔边用同色 box-shadow，不用滤镜。
+ * 芯覆盖上下 22% 以内、左右 10px 以内，字永远落在芯里，所以对比度下限不变。 */
+[data-glass^="liquid"] .lg-lens.lens-ready {
+    --lq-core-a: calc(1 - (1 - var(--chrome-a)) / (1 - var(--chrome-a) * var(--lq-edge)));
+    -webkit-backdrop-filter: blur(var(--lq-blur)) var(--lens) var(--optics);
+    backdrop-filter: blur(var(--lq-blur)) var(--lens) var(--optics);
+    background:
+        radial-gradient(90px 46px at var(--mx, 30%) var(--my, 0%), rgb(255 255 255 / calc(var(--sheen) * 2.4 * var(--lq-spec) * var(--hl-k))), transparent 70%),
+        linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 42%),
+        rgb(var(--tint-rgb) / calc(var(--chrome-a) * var(--lq-edge)));
+    box-shadow: 0 0 0 .5px var(--hair), var(--float-s),
+        inset 0 1px 0 rgb(255 255 255 / calc(.55 * var(--lq-spec) * var(--rim-k))),
+        inset 0 -8px 12px -10px rgb(255 255 255 / calc(.5 * var(--lq-spec) * var(--rim-k)));
+}
+[data-glass^="liquid"] .lg-lens.lens-ready::after {
+    content: ""; position: absolute; inset: 22% min(10px, 22%); z-index: 0; border-radius: inherit; pointer-events: none;
+    background: var(--grain-img), rgb(var(--tint-rgb) / var(--lq-core-a));
+    box-shadow: 0 0 6px 4px rgb(var(--tint-rgb) / var(--lq-core-a));
+}
+/* 光边：两处高光（朝向指针 + 对角一处弱光），进入 / 松手时一道亮光沿边扫一圈 */
+[data-glass^="liquid"] :is(.lg-lens, .lg-spec, .lg-pop, .lg-panel)::before {
+    padding: calc(1px + .35px * var(--lq-spec));
+    background:
+        conic-gradient(from var(--sweep-a), transparent 0deg 290deg, rgb(255 255 255 / calc(var(--sweep-o) * .95)) 335deg, transparent 360deg),
+        conic-gradient(from var(--spec-a),
+            rgb(255 255 255 / calc(.92 * var(--rim-k))) 0deg, rgb(255 255 255 / calc(.24 * var(--rim-k))) 48deg, rgb(255 255 255 / calc(.07 * var(--rim-k))) 120deg,
+            rgb(255 255 255 / calc(.42 * var(--rim-k))) 180deg, rgb(255 255 255 / calc(.07 * var(--rim-k))) 240deg, rgb(255 255 255 / calc(.24 * var(--rim-k))) 312deg, rgb(255 255 255 / calc(.92 * var(--rim-k))) 360deg);
+    transition: --spec-a .5s var(--e-smooth);
+}
+[data-glass^="liquid"] .lg-spec:not(.lg-lens)::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
+    background: radial-gradient(90px 46px at var(--mx, 30%) var(--my, 0%), rgb(255 255 255 / calc(var(--sheen) * 2.6 * var(--lq-spec) * var(--hl-k))), transparent 70%); }
+.lq-sweep::before { animation: lq-sweep .8s cubic-bezier(.3, .7, .25, 1) 1; }
+@keyframes lq-sweep { 0% { --sweep-a: -70deg; --sweep-o: 0; } 18% { --sweep-o: 1; } 100% { --sweep-a: 290deg; --sweep-o: 0; } }
+.lg-lens > *, .lg-spec > * { position: relative; z-index: 2; }
+
+/* ============ 顶栏：液态下滚动后不铺整条玻璃带、胶囊也不压平——胶囊一直浮在作品上（液态最该被看见的地方），
+ * 顶部只留一条不模糊的渐隐（还省掉一整条全宽模糊）；字标没有玻璃托底，滚动后淡出，位置由导航胶囊说明 ============ */
+[data-glass^="liquid"] #mast::after { background: linear-gradient(180deg, rgb(var(--canvas-rgb) / .7), rgb(var(--canvas-rgb) / .35) 55%, rgb(var(--canvas-rgb) / 0)); -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-glass^="liquid"] #mast .wordmark { transition: opacity .2s; }
+[data-glass^="liquid"] #mast.scrolled .wordmark { opacity: 0; }
+
+/* ============ 工具条（chrome 档）上的字只用正文色：护栏只为正文算过下限；层级靠字重和选中底，不靠灰字 ============ */
+.lg-chrome, .lg-chrome :is(.sub, small, sup, .count), .lg-chrome button:not(.primary, .danger, .btn-ink), .lg-chrome input::placeholder { color: var(--ink); }
+.lg-chrome kbd { color: var(--ink); background: rgb(var(--tint-rgb) / .62); box-shadow: inset 0 0 0 .5px rgb(var(--ink-rgb) / .2); }
+.lg-chrome :is(.primary, .danger) kbd { color: inherit; background: rgb(255 255 255 / .16); box-shadow: none; }
+.lg-chrome .btn, .lg-chrome .btn:hover { background: rgb(var(--tint-rgb) / .7); }
+.lg-chrome button:not(.primary, .danger):hover { background: rgb(var(--tint-rgb) / .55); }
+.lg-chrome button[aria-pressed="true"]:not(.lq-has-ind > *) { background: rgb(var(--tint-rgb) / .82); }
+.batchbar .danger, .batchbar .danger:hover { color: var(--canvas); background: var(--danger); }
+
+/* ============ 选中胶囊滑行（travel） ============ */
+.lq-has-ind { position: relative; isolation: isolate; }
+.lq-has-ind > button { position: relative; z-index: 1; }
+.lq-has-ind > :is([aria-current="true"], [aria-pressed="true"], [aria-selected="true"]) { background: none !important; box-shadow: none !important; }
+.lq-ind { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 50%; border-radius: 999px; }
+.lq-lens { position: absolute; z-index: 3; pointer-events: none; opacity: 0; transform-origin: 0 50%; border-radius: 999px; }
+.lq-lens:not([data-glass^="liquid"] *) { display: none; }
+[data-glass^="liquid"] .lq-lens { -webkit-backdrop-filter: var(--lens); backdrop-filter: var(--lens);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / calc(.55 * var(--rim-k) + .1)), inset 0 1px 1px rgb(255 255 255 / .55), 0 3px 10px -3px rgb(0 0 0 / .28); }
+.lg .lq-ind { background: rgb(var(--tint-rgb) / .8); box-shadow: 0 1px 2px rgb(0 0 0 / .1), inset 0 0 0 .5px rgb(255 255 255 / calc(.6 * var(--rim-k))); }
+.seg .lq-ind { background: var(--canvas); box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
+.insp-tabs .lq-ind { border-radius: var(--r-inset); background: rgb(var(--tint-rgb) / .9); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+.lq-has-ind > [aria-current="true"], .lq-has-ind > [aria-pressed="true"], .lq-has-ind > [aria-selected="true"] { color: var(--ink); }
+
+/* ============ 开关 ============ */
+.lq-switch { position: relative; flex: none; width: 46px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: rgb(var(--ink-rgb) / .16); transition: background .25s ease; }
+.lq-switch[aria-checked="true"] { background: var(--accent); }
+.lq-switch .knob { position: absolute; left: 2px; top: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25), 0 0 0 .5px rgb(0 0 0 / .06); transform-origin: 50% 50%; transition: background .2s, box-shadow .2s; }
+[data-glass^="liquid"] .lq-switch.lq-moving .knob { background: rgb(255 255 255 / .28); -webkit-backdrop-filter: blur(1px) saturate(1.8); backdrop-filter: blur(1px) saturate(1.8);
+    box-shadow: inset 0 0 0 1.2px rgb(255 255 255 / .85), inset 0 1px 2px rgb(255 255 255 / .9), 0 3px 10px rgb(0 0 0 / .25); }
+
+/* ============ 作品卡：悬停抬起、按压回弹；深色下悬停时作品自己的颜色在身后泛出一圈克制的光 ============ */
+.piece { isolation: isolate; }
+.piece-img { transition: translate var(--d-smooth) var(--e-smooth), scale var(--d-release) var(--e-release), box-shadow .3s ease; }
+.piece:hover .piece-img { translate: 0 -2px; box-shadow: 0 0 0 .5px rgb(0 0 0 / .06), 0 16px 30px -20px rgb(0 0 0 / .5); }
+.piece-img:active { scale: .975; transition-duration: var(--d-smooth), 90ms, .3s; transition-timing-function: var(--e-smooth), ease-out, ease; }
+html[data-mode="dark"] .piece::before { content: ""; position: absolute; inset: 8% 6% 22%; z-index: -1; border-radius: 24px; pointer-events: none;
+    background: var(--c); filter: blur(28px) saturate(1.5); opacity: 0; transition: opacity .45s ease; }
+html[data-mode="dark"] .piece:is(:hover, :focus-within)::before { opacity: .42; }
+.selecting .is-selected .check { animation: lq-pop var(--d-release) var(--e-release) backwards; }
+
+/* ============ 看图器工具依次弹出 ============ */
+@keyframes lq-pop { from { scale: .82; opacity: 0; } to { scale: 1; opacity: 1; } }
+.viewer.ready .v-chrome { animation: lq-pop var(--d-lively) var(--e-lively) backwards; }
+.viewer.ready .v-tools { animation-delay: 40ms; } .viewer.ready .v-edge { animation-delay: 70ms; } .viewer.ready .v-pages { animation-delay: 100ms; }
+
+/* ============ 手机：性能优先——只留磨砂两层、不挂透镜、不滑行、不泛光、不悬停 ============ */
+.phone .m-top::after, .phone .tabbar { --chrome-blur: 14px; }
+.phone .sheet { --pop-blur: 20px; }
+.phone .piece::before { display: none; }
+.phone .tabbar button[aria-current="true"] { color: var(--ink); background: rgb(var(--tint-rgb) / .82); } /* 工具条档只为正文色算过下限，选中靠底块而不是强调色字 */
+.phone .piece:hover .piece-img { translate: none; box-shadow: 0 0 0 .5px rgb(0 0 0 / .06); }
+[data-glass^="liquid"] .phone :is(.lg-lens, .lg-spec, .lg-pop, .lg-panel)::before { padding: 1px; background: linear-gradient(155deg, var(--rim-hi), var(--rim-lo) 22%, var(--rim-lo) 70%, color-mix(in srgb, var(--rim-hi) 55%, transparent)); transition: none; }
+
+html[data-motion="reduced"] :is(.lq-ind, .lq-switch .knob) { transition: none; }
+html[data-motion="reduced"] .lq-lens { display: none; }

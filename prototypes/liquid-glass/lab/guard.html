@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q2 对照 · 护栏：映射 / 托底</title>
+<link rel="icon" href="data:,">
+<!-- 同屏并排：白底线稿 + 夜景，浅 / 深各一行；三列 50+映射、50+托底、70+映射。材质统一用磨砂，只比底色 α。 -->
+<script src="../tokens.js"></script>
+<script src="../art.js"></script>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { --ink: #1d1d1f; --ink2: #55555a; --canvas: #fafaf9; --sep: rgb(0 0 0 / .1); color: var(--ink); background: var(--canvas);
+    font: 400 14px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif; -webkit-font-smoothing: antialiased; }
+button, select, input { font: inherit; color: inherit; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 14px 22px 4px; }
+header h1 { margin: 0 8px 0 0; font-size: 18px; }
+select { height: 32px; padding: 0 8px; border: 1px solid var(--sep); border-radius: 8px; background: #fff; }
+.lead { max-width: 1180px; margin: 4px 22px 14px; color: var(--ink2); }
+.lead b { color: var(--ink); }
+
+/* ---------- 玻璃：每个格子自己的变量（来自 tokens.js） ---------- */
+.cell { --rim-hi: rgb(255 255 255 / .75); --rim-lo: rgb(255 255 255 / .16); --hair: rgb(0 0 0 / .08); --float: 0 1px 2px rgb(0 0 0 / .06), 0 14px 36px -16px rgb(0 0 0 / .3); }
+.cell[data-mode="dark"] { --rim-hi: rgb(255 255 255 / .32); --rim-lo: rgb(255 255 255 / .06); --hair: rgb(0 0 0 / .5); --float: 0 1px 2px rgb(0 0 0 / .4), 0 18px 44px -14px rgb(0 0 0 / .7); }
+.lg { position: relative; color: var(--g-ink); }
+.lg::before { content: ""; position: absolute; inset: 0; z-index: 1; padding: 1px; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(155deg, var(--rim-hi), var(--rim-lo) 22%, var(--rim-lo) 70%, color-mix(in srgb, var(--rim-hi) 55%, transparent));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.lg > * { position: relative; z-index: 2; }
+.g-chrome { background: var(--grain-img), linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 45%), rgb(var(--tint-rgb) / var(--chrome-a)); -webkit-backdrop-filter: blur(var(--chrome-blur)) var(--optics); backdrop-filter: blur(var(--chrome-blur)) var(--optics); box-shadow: 0 0 0 .5px var(--hair), var(--float); }
+.g-pop { background: var(--grain-img), linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 35%), rgb(var(--tint-rgb) / var(--pop-a)); -webkit-backdrop-filter: blur(var(--pop-blur)) var(--optics); backdrop-filter: blur(var(--pop-blur)) var(--optics); box-shadow: 0 0 0 .5px var(--hair), var(--float); }
+.g-panel { background: var(--grain-img), linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 25%), rgb(var(--tint-rgb) / var(--panel-a)); -webkit-backdrop-filter: blur(var(--panel-blur)) var(--optics); backdrop-filter: blur(var(--panel-blur)) var(--optics); box-shadow: 0 0 0 .5px var(--hair), var(--float); }
+
+.grid { display: grid; grid-template-columns: 150px repeat(3, minmax(0, 1fr)); gap: 10px 12px; padding: 0 22px; }
+.colhead { align-self: end; font-weight: 600; }
+.colhead small { display: block; color: var(--ink2); font-weight: 400; }
+.rowhead { align-self: center; color: var(--ink2); }
+.rowhead b { display: block; color: var(--ink); }
+.cell { position: relative; height: 236px; overflow: hidden; border-radius: 14px; background: var(--art) center / cover; isolation: isolate; }
+.cap { position: absolute; left: 14px; top: 14px; display: flex; gap: 2px; padding: 3px; border-radius: 999px; }
+.cap span { padding: 5px 12px; border-radius: 999px; }
+.cap span:first-child { background: rgb(var(--tint-rgb) / .8); }
+.menu { position: absolute; left: 14px; top: 64px; width: 172px; padding: 6px; border-radius: 14px; }
+.menu div { padding: 4px 8px; border-radius: 8px; }
+.menu .lbl { color: var(--g-ink2); font-size: 12px; padding-bottom: 0; }
+.panel { position: absolute; right: 14px; top: 64px; width: calc(100% - 214px); min-width: 150px; padding: 12px 14px; border-radius: 18px; font-size: 13px; }
+.panel p { margin: 0 0 4px; }
+.panel .sub { color: var(--g-ink2); }
+.panel a { color: var(--g-accent); text-decoration: none; }
+.alpha { position: absolute; left: 14px; right: 14px; bottom: 10px; display: flex; gap: 6px; }
+.alpha span { padding: 2px 8px; border-radius: 999px; background: rgb(0 0 0 / .62); color: #fff; font: 12px/1.6 ui-monospace, Consolas, monospace; }
+
+/* ---------- 拖滑块看“卡住” ---------- */
+.drag { display: grid; grid-template-columns: 1.1fr 1fr; gap: 22px; margin: 26px 22px; align-items: start; }
+.drag h2, .chart h2 { margin: 0 0 6px; font-size: 16px; }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.duo .cell { height: 200px; }
+.duo .tag { position: absolute; right: 12px; top: 12px; z-index: 3; padding: 2px 9px; border-radius: 999px; background: rgb(0 0 0 / .62); color: #fff; font-size: 12px; }
+.duo .menu { top: 44px; }
+.duo .alpha { bottom: 10px; }
+.stall { color: #b4451f; font-weight: 600; }
+input[type="range"] { width: 100%; }
+
+/* ---------- 曲线（dataviz：两条线 + 一条参考线；悬停十字线；表格视图） ---------- */
+.chart { margin: 0 22px 30px; }
+.charts { display: grid; grid-template-columns: 1fr; gap: 14px; max-width: 560px; }
+.legend { display: flex; gap: 16px; align-items: center; margin: 4px 0 6px; color: var(--ink2); font-size: 13px; }
+.legend i { display: inline-block; width: 18px; height: 0; margin-right: 6px; border-top: 2px solid; vertical-align: middle; }
+svg.plot { width: 100%; height: auto; overflow: visible; font: 12px "Segoe UI", system-ui, sans-serif; }
+svg.plot .grid line { stroke: rgb(0 0 0 / .08); }
+svg.plot .axis text { fill: var(--ink2); }
+svg.plot .lbl { fill: var(--ink); font-weight: 600; }
+.tip { position: absolute; pointer-events: none; padding: 6px 9px; border-radius: 8px; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / .18); font-size: 12px; white-space: nowrap; }
+.tip b { font-variant-numeric: tabular-nums; }
+.tip i { display: inline-block; width: 12px; border-top: 2px solid; margin-right: 5px; vertical-align: middle; }
+details { margin-top: 10px; }
+table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { padding: 3px 10px; border-bottom: 1px solid var(--sep); text-align: right; }
+</style>
+</head>
+<body>
+<header>
+    <h1>Q2 · 护栏：映射 / 托底</h1>
+    <select id="pal" aria-label="色板"></select>
+</header>
+<p class="lead">护栏是什么：玻璃太透时，压在任何作品上的字都可能看不清；护栏保证正文、次要字和链接在最坏的背景上对比度 ≥ 4.6。<br>
+    <b>映射</b>：把整条滑块压进 [刚好看得清 … 最实] 这一段，每一格都有变化。<b>托底</b>：滑块照原样走，透过头了就停在“刚好看得清”，滑块尾段会有一截拖了不变。<br>
+    <b>先说实话：滑块停在 50 时两者差别很小</b>——工具条、面板几乎一样，只有菜单浮层差约 .07（下面第一组）；而且 <b>50+托底 ≈ 70+映射</b>。真正的区别在“往右拖”的手感：见第二组。</p>
+
+<div class="grid" id="grid"></div>
+
+<section class="drag">
+    <div>
+        <h2>往右拖：托底会卡住</h2>
+        <div>同一张白底线稿、同一个菜单。拖动滑块，看两边的 α 怎么变。</div>
+        <label style="display:flex;gap:10px;align-items:center;margin-top:10px;white-space:nowrap">玻璃透明度 <input type="range" id="k" min="0" max="100" value="50"><output id="k-out" style="width:3ch">50</output></label>
+        <select id="duo-mode" aria-label="深浅" style="margin-top:6px"><option value="light">浅色</option><option value="dark" selected>深色</option></select>
+        <div class="duo" id="duo"></div>
+        <p id="stall-note"></p>
+    </div>
+    <div class="chart">
+        <h2>滑块 → 实际 α（浮层档）</h2>
+        <div class="legend"><span><i style="border-color:var(--s1)"></i>映射</span><span><i style="border-color:var(--s2)"></i>托底</span><span><i style="border-top-style:dashed;border-color:var(--ink2)"></i>刚好看得清（下限）</span></div>
+        <div class="charts" id="charts"></div>
+        <details><summary>表格视图</summary><div id="table"></div></details>
+    </div>
+</section>
+
+<script>
+(function () {
+    'use strict';
+    const LG = window.LG, $ = (id) => document.getElementById(id);
+    document.body.style.setProperty('--s1', '#257de0'); document.body.style.setProperty('--s2', '#f47230'); // dataviz 默认色板第 1、2 位（已验证）
+    LG.PALETTES.forEach((p) => $('pal').append(new Option(p.name, p.id)));
+    let pal = LG.PALETTES[0];
+    const trip = (rgb) => rgb.map((v) => Math.round(v * 255)).join(' ');
+    function grain(alpha) {
+        const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'), d = g.createImageData(96, 96), r = Art.rng(7);
+        for (let i = 0; i < d.data.length; i += 4) { const v = r() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.round(alpha * 255); }
+        g.putImageData(d, 0, 0); return `url(${c.toDataURL('image/png')})`;
+    }
+    const GRAIN = { light: grain(LG.GLASS.grain.light), dark: grain(LG.GLASS.grain.dark) };
+    const ART = { line: Art.drawArt(5, 900, 480, 'line').toDataURL('image/jpeg', .9), night: Art.drawArt(2, 900, 480, 'night').toDataURL('image/jpeg', .9) };
+    const GUARD = { remap: 'remap', clamp: true };
+    const ROLE = { ink: '正文', ink2: '次要', glassAccent: '链接' };
+
+    /** 一个格子的全部 CSS 变量与 α 读数 */
+    function glassVars(mode, k, guard) {
+        const c = LG.resolve(pal, mode), o = LG.GLASS.optics[mode], v = {}, read = {};
+        Object.assign(v, { '--tint-rgb': trip(c.tint), '--g-ink': LG.hex(c.ink), '--g-ink2': LG.hex(c.ink2), '--g-accent': LG.hex(c.glassAccent), '--grain-img': GRAIN[mode], '--sheen': LG.GLASS.sheen[mode], '--optics': `saturate(${o.sat}) contrast(${o.con}) brightness(${o.bri})` });
+        for (const tier of ['chrome', 'popover', 'panel']) {
+            const t = LG.glassAt(pal, mode, tier, k, GUARD[guard]), key = tier === 'popover' ? 'pop' : tier, blur = Math.round(t.blur * Math.min(1, Math.max(0.45, (1 - t.a) / 0.5)));
+            v[`--${key}-a`] = t.a.toFixed(3); v[`--${key}-blur`] = blur + 'px';
+            const min = Math.min(...LG.GLASS.tiers[tier].roles.map((r) => LG.minContrast(c[r], t).min));
+            read[tier] = { a: t.a, slider: t.slider, floor: t.floor, min, stuck: guard === 'clamp' && t.slider < t.floor };
+        }
+        return { v, read };
+    }
+    function cellHTML(mode, bg, k, guard, extra = '') {
+        const { v, read } = glassVars(mode, k, guard);
+        const style = Object.entries(v).map(([a, b]) => `${a}:${b}`).join(';') + `;--art:url(${ART[bg]})`;
+        const f = (x) => x.toFixed(2).replace(/^0/, '');
+        return `<div class="cell" data-mode="${mode}" style="${style}">${extra}
+            <div class="cap lg g-chrome"><span>图库</span><span>X 收藏</span><span>回收站</span></div>
+            <div class="menu lg g-pop"><div class="lbl">排序</div><div>✓ 最新归档</div><div>标题 A–Z</div><div>作者 A–Z</div></div>
+            <div class="panel lg g-panel"><p><b>夏の終わり</b></p><p class="sub">小町 · 2 页 · 归档自 X 收藏</p><p><a href="#">x.com/…/status/…</a></p></div>
+            <div class="alpha"><span>工具条 ${f(read.chrome.a)}</span><span>浮层 ${f(read.popover.a)}${read.popover.stuck ? ' 卡住' : ''}</span><span>面板 ${f(read.panel.a)}</span></div></div>`;
+    }
+    const COLS = [[0.5, 'remap', '50 + 映射', '推荐'], [0.5, 'clamp', '50 + 托底', '滑块原值，过头才停'], [0.7, 'remap', '70 + 映射', '和左边“50+托底”比']];
+    const ROWS = [['light', 'line', '浅色', '白底线稿（对玻璃最难）'], ['light', 'night', '浅色', '夜景'], ['dark', 'line', '深色', '白底线稿'], ['dark', 'night', '深色', '夜景']];
+    function grid() {
+        $('grid').innerHTML = '<div></div>' + COLS.map(([, , t, s]) => `<div class="colhead">${t}<small>${s}</small></div>`).join('') +
+            ROWS.map(([mode, bg, m, b]) => `<div class="rowhead"><b>${m}</b>${b}</div>` + COLS.map(([k, g]) => cellHTML(mode, bg, k, g)).join('')).join('');
+    }
+
+    /* ---------- 往右拖 ---------- */
+    function duo() {
+        const k = +$('k').value / 100, mode = $('duo-mode').value; $('k-out').textContent = $('k').value;
+        $('duo').innerHTML = ['remap', 'clamp'].map((g) => cellHTML(mode, 'line', k, g, `<span class="tag">${g === 'remap' ? '映射' : '托底'}</span>`)).join('');
+        const t = LG.glassAt(pal, mode, 'popover', k, true);
+        let from = null; for (let i = 0; i <= 100; i++) { const x = LG.glassAt(pal, mode, 'popover', i / 100, true); if (x.slider <= x.floor) { from = i; break; } }
+        $('stall-note').innerHTML = from == null ? '这套色板的浮层档托底不会卡住。' :
+            `这套色板${mode === 'dark' ? '深色' : '浅色'}下，托底的浮层档从滑块 <b>${from}</b> 起就停在 ${t.floor.toFixed(2)}，再往右 ${100 - from} 格都不变` + (k * 100 >= from ? '：<span class="stall">现在就在卡住的那段</span>。' : '。') + ' 映射一直到 100 都在变。';
+    }
+
+    /* ---------- 曲线：浅色 / 深色各一张（同一 y 轴范围） ---------- */
+    function series(mode) {
+        const pts = []; for (let i = 0; i <= 100; i++) { const r = LG.glassAt(pal, mode, 'popover', i / 100, 'remap'), c = LG.glassAt(pal, mode, 'popover', i / 100, true); pts.push({ k: i, remap: r.a, clamp: c.a, floor: c.floor }); }
+        return pts;
+    }
+    function chart(mode, el) {
+        const W = 420, H = 230, L = 36, R = 54, T = 10, B = 26, pts = series(mode);
+        const x = (k) => L + (k / 100) * (W - L - R), y = (a) => T + (1 - (a - 0.4) / 0.55) * (H - T - B);
+        const path = (key) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.k).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
+        const gl = [0.4, 0.55, 0.7, 0.85].map((a) => `<line x1="${L}" x2="${W - R}" y1="${y(a)}" y2="${y(a)}"/>`).join('');
+        const yt = [0.4, 0.55, 0.7, 0.85].map((a) => `<text x="${L - 6}" y="${y(a) + 4}" text-anchor="end">${a.toFixed(2).replace(/^0/, '')}</text>`).join('');
+        const xt = [0, 25, 50, 75, 100].map((k) => `<text x="${x(k)}" y="${H - 6}" text-anchor="middle">${k}</text>`).join('');
+        const last = pts[100];
+        el.innerHTML = `<div style="position:relative"><div style="font-weight:600;margin-bottom:2px">${mode === 'dark' ? '深色' : '浅色'}</div>
+            <svg class="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="${mode === 'dark' ? '深色' : '浅色'}：滑块与浮层实际 α">
+            <g class="grid">${gl}</g><g class="axis">${yt}${xt}</g>
+            <line x1="${L}" x2="${W - R}" y1="${y(last.floor)}" y2="${y(last.floor)}" stroke="var(--ink2)" stroke-dasharray="4 4" stroke-width="1.5"/>
+            <path d="${path('remap')}" fill="none" stroke="var(--s1)" stroke-width="2"/>
+            <path d="${path('clamp')}" fill="none" stroke="var(--s2)" stroke-width="2"/>
+            <text class="lbl" x="${W - R + 6}" y="${y(last.floor) + 4}">下限</text>
+            <text class="lbl" x="${x(50) + 6}" y="${y(pts[50].remap) - 8}">映射</text>
+            <text class="lbl" x="${x(50) - 6}" y="${y(pts[50].clamp) + 16}" text-anchor="end">托底</text>
+            <line class="xh" y1="${T}" y2="${H - B}" stroke="var(--ink2)" stroke-width="1" visibility="hidden"/>
+            <circle class="d1" r="4" fill="var(--s1)" stroke="#fff" stroke-width="2" visibility="hidden"/><circle class="d2" r="4" fill="var(--s2)" stroke="#fff" stroke-width="2" visibility="hidden"/>
+            <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" class="hit"/></svg><div class="tip" hidden></div></div>`;
+        const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = svg.querySelector('.xh'), d1 = svg.querySelector('.d1'), d2 = svg.querySelector('.d2');
+        const show = (k) => {
+            const p = pts[k]; [xh, d1, d2].forEach((n) => n.setAttribute('visibility', 'visible'));
+            xh.setAttribute('x1', x(k)); xh.setAttribute('x2', x(k)); d1.setAttribute('cx', x(k)); d1.setAttribute('cy', y(p.remap)); d2.setAttribute('cx', x(k)); d2.setAttribute('cy', y(p.clamp));
+            tip.hidden = false; tip.replaceChildren();
+            const head = document.createElement('div'); head.textContent = `滑块 ${k}`; tip.append(head);
+            [['remap', '映射', 'var(--s1)'], ['clamp', '托底', 'var(--s2)']].forEach(([key, name, col]) => { const row = document.createElement('div'), i = document.createElement('i'), b = document.createElement('b'); i.style.borderColor = col; b.textContent = p[key].toFixed(2); row.append(i, b, ' ' + name + (key === 'clamp' && p.clamp <= p.floor + 1e-9 && k > 0 ? '（停在下限）' : '')); tip.append(row); });
+            const r = svg.getBoundingClientRect(), sx = r.width / W; tip.style.left = Math.min(r.width - 150, x(k) * sx + 10) + 'px'; tip.style.top = (y(Math.max(p.remap, p.clamp)) * sx + 6) + 'px';
+        };
+        svg.querySelector('.hit').addEventListener('pointermove', (e) => { const r = svg.getBoundingClientRect(), sx = W / r.width; show(Math.round(Math.min(100, Math.max(0, ((e.clientX - r.left) * sx - L) / (W - L - R) * 100)))); });
+        svg.querySelector('.hit').addEventListener('pointerleave', () => { tip.hidden = true; [xh, d1, d2].forEach((n) => n.setAttribute('visibility', 'hidden')); });
+    }
+    function charts() {
+        $('charts').innerHTML = '<div></div><div></div>'; chart('light', $('charts').children[0]); chart('dark', $('charts').children[1]);
+        const L = series('light'), D = series('dark');
+        $('table').innerHTML = `<table><tr><th>滑块</th><th>浅·映射</th><th>浅·托底</th><th>深·映射</th><th>深·托底</th></tr>${[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((k) => `<tr><td>${k}</td><td>${L[k].remap.toFixed(2)}</td><td>${L[k].clamp.toFixed(2)}</td><td>${D[k].remap.toFixed(2)}</td><td>${D[k].clamp.toFixed(2)}</td></tr>`).join('')}<tr><td>下限</td><td colspan="2">${L[0].floor.toFixed(2)}</td><td colspan="2">${D[0].floor.toFixed(2)}</td></tr></table>`;
+    }
+
+    function all() { grid(); duo(); charts(); }
+    $('pal').addEventListener('change', (e) => { pal = LG.PALETTES.find((p) => p.id === e.target.value); all(); });
+    $('k').addEventListener('input', duo); $('duo-mode').addEventListener('change', duo);
+    all();
+})();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ This Java backend learning and portfolio project aims to deliver a working Windo
 
 ## Product and UI
 
-- Explore alternatives and prototype material visual direction changes for the user to choose. Within that direction, make and iterate UI/UX decisions directly. Keep the quiet theme's glass surfaces, typography, whitespace and image hierarchy. Retain established Gallery, Viewer, Inbox and mobile behavior within scope.
+- Explore alternatives and prototype material visual direction changes for the user to choose. Within that direction, make and iterate UI/UX decisions directly. Read `DESIGN.md` before any UI change; it is the target spec, and each section states whether it has landed. Retain established Gallery, Viewer, Inbox and mobile behavior within scope.
 
 ## Verification and acceptance
 

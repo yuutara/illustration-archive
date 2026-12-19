@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q6 对照 · 磨砂 / 液态·中 / 液态·强</title>
+<link rel="icon" href="data:,">
+<!-- 同一张背景、同一组控件、同一个护栏 α，只换材质。透镜只有 Chromium / WebView2 认；别的浏览器三列会一样（退回磨砂）。 -->
+<link rel="stylesheet" href="../liquid.css">
+<script src="../tokens.js"></script>
+<script src="../spring.js"></script>
+<script src="../art.js"></script>
+<script src="../liquid.js"></script>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { color: var(--ink); background: var(--canvas); font: 400 14px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:root { --rim-hi: rgb(255 255 255 / .75); --rim-lo: rgb(255 255 255 / .16); --hair: rgb(0 0 0 / .08);
+    --float-s: 0 1px 2px rgb(0 0 0 / .06), 0 8px 24px -10px rgb(0 0 0 / .22); --float: 0 1px 2px rgb(0 0 0 / .06), 0 18px 48px -18px rgb(0 0 0 / .28);
+    --fill: rgb(var(--ink-rgb) / .06); --fill-2: rgb(var(--ink-rgb) / .1); --sep: rgb(var(--ink-rgb) / .1); --r-pop: 14px; --r-item: 8px; --r-inset: 10px; }
+html[data-mode="dark"] { color-scheme: dark; --rim-hi: rgb(255 255 255 / .32); --rim-lo: rgb(255 255 255 / .06); --hair: rgb(0 0 0 / .5);
+    --float-s: 0 1px 2px rgb(0 0 0 / .4), 0 10px 26px -10px rgb(0 0 0 / .6); --float: 0 1px 2px rgb(0 0 0 / .4), 0 22px 56px -16px rgb(0 0 0 / .7); }
+/* 玻璃底座：与 proto.css 同一套（三档 α / 模糊 / 光学夹带由下面的脚本按 tokens.js 写入） */
+.lg { position: relative; color: var(--ink); }
+.lg::before { content: ""; position: absolute; inset: 0; z-index: 1; padding: 1px; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(155deg, var(--rim-hi), var(--rim-lo) 22%, var(--rim-lo) 70%, color-mix(in srgb, var(--rim-hi) 55%, transparent));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.lg-chrome { background: var(--grain-img), linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 45%), rgb(var(--tint-rgb) / var(--chrome-a)); -webkit-backdrop-filter: blur(var(--chrome-blur)) var(--optics); backdrop-filter: blur(var(--chrome-blur)) var(--optics); box-shadow: 0 0 0 .5px var(--hair), var(--float-s); }
+.lg-pop { background: var(--grain-img), linear-gradient(180deg, rgb(255 255 255 / var(--sheen)), transparent 35%), rgb(var(--tint-rgb) / var(--pop-a)); -webkit-backdrop-filter: blur(var(--pop-blur)) var(--optics); backdrop-filter: blur(var(--pop-blur)) var(--optics); box-shadow: 0 0 0 .5px var(--hair), var(--float); }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 14px 22px 10px; }
+header h1 { margin: 0 8px 0 0; font: 600 18px/1.3 inherit; }
+.ctl { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--fill); }
+.ctl button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; }
+.ctl button[aria-pressed="true"] { background: var(--canvas); box-shadow: 0 1px 2px rgb(0 0 0 / .12); font-weight: 600; }
+select { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--sep); background: var(--canvas); color: var(--ink); font: inherit; }
+.note { margin: 0 22px 10px; color: var(--ink2); font-size: 13px; }
+.note b { color: var(--ink); }
+
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0 22px; }
+.col h2 { margin: 0 0 2px; font: 600 15px/1.4 inherit; }
+.col .spec { margin: 0 0 8px; color: var(--ink2); font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; min-height: 36px; }
+.stage { position: relative; height: 560px; overflow: hidden; border-radius: 18px; isolation: isolate; box-shadow: 0 0 0 .5px var(--hair); }
+.bg { position: absolute; left: 0; right: 0; top: 0; height: 200%; background: var(--art) 0 0 / 100% 50% repeat-y; }
+html[data-scroll="on"] .bg { animation: scroll 14s linear infinite; }
+@keyframes scroll { to { transform: translateY(-50%); } }
+
+.nav { position: absolute; left: 50%; top: 16px; translate: -50% 0; display: flex; gap: 2px; padding: 3px; border-radius: 999px; }
+.nav button { height: 32px; padding: 0 13px; border: 0; border-radius: 999px; background: none; white-space: nowrap; }
+.back { position: absolute; left: 16px; top: 70px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; font-size: 20px; }
+.tools { position: absolute; right: 16px; top: 70px; display: flex; gap: 2px; padding: 4px; border-radius: 999px; }
+.tools button { position: relative; z-index: 2; height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: none; }
+.puck { position: absolute; left: 0; top: 0; width: 168px; height: 64px; border-radius: 999px; display: grid; place-items: center; cursor: grab; touch-action: none; user-select: none; font-weight: 600; }
+.puck:active { cursor: grabbing; }
+.sw-row { position: absolute; left: 16px; bottom: 86px; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 999px; }
+.sw-row > span { position: relative; z-index: 2; }
+.bar { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; display: flex; align-items: center; gap: 4px; padding: 5px 5px 5px 16px; border-radius: 999px; white-space: nowrap; }
+.bar .count { position: relative; z-index: 2; margin-right: 6px; }
+.bar button { position: relative; z-index: 2; height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: none; }
+.bar .primary { color: var(--canvas); background: var(--ink); }
+
+.menu { position: absolute; z-index: 20; min-width: 200px; padding: 6px; border-radius: var(--r-pop); }
+.menu-viewport { position: relative; z-index: 2; display: grid; gap: 1px; }
+.menu-label { padding: 6px 8px 2px 30px; color: var(--ink2); font-size: 12px; }
+.menu-item { display: grid; grid-template-columns: 18px 1fr; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-item); background: none; text-align: left; }
+.menu-item:hover { background: var(--fill-2); }
+.menu-sep { height: 1px; margin: 4px 8px; background: var(--sep); }
+
+section.more { margin: 22px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 22px; align-items: start; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--sep); text-align: left; vertical-align: top; }
+th { color: var(--ink2); font-weight: 500; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card { padding: 14px 16px; border-radius: 14px; background: var(--fill); }
+.card h3 { margin: 0 0 6px; font-size: 14px; }
+.card ul { margin: 0; padding-left: 18px; }
+.card li { margin: 3px 0; }
+.bench { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.bench button { height: 32px; padding: 0 12px; border: 1px solid var(--sep); border-radius: 999px; background: var(--canvas); }
+#bench-out { margin: 8px 0 0; font: 12px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+html.isolate .col:not(.solo) { visibility: hidden; }
+</style>
+</head>
+<body>
+<header>
+    <h1>Q6 · 磨砂 / 液态·中 / 液态·强</h1>
+    <div class="ctl" id="c-mode"><button data-v="light">浅色</button><button data-v="dark">深色</button></div>
+    <div class="ctl" id="c-bg"><button data-v="wall">作品墙</button><button data-v="line">白底线稿</button><button data-v="night">夜景</button><button data-v="scene">风景</button></div>
+    <div class="ctl" id="c-scroll"><button data-v="off">背景静止</button><button data-v="on">背景滚动</button></div>
+    <select id="c-pal" aria-label="色板"></select>
+    <label style="display:inline-flex;align-items:center;gap:8px">玻璃透明度 <input type="range" id="c-k" min="0" max="100" value="50" style="width:140px"><output id="c-k-out">50</output></label>
+    <button class="ctl" id="replay" style="padding:0 14px;height:34px;border:0">重播进场</button>
+</header>
+<p class="note">三列<b>同一张背景、同一组按钮、同一个护栏 α（默认滑块 50 · 映射；拉到 100 是“刚好看得清”的最透）</b>，只换材质。拖中间的<b>透镜块</b>三列同步移动，看线条在边缘被弯折、中间被放大；
+    按住按钮看胶囊鼓起，按住 <b>‹</b> 往外拖看橡皮筋；快速来回点顶部导航看选中胶囊滑行（液态下经过的字被放大）；点 <b>⋯</b> 看菜单从按钮长出来，缩回途中再点会长回去。</p>
+
+<div class="cols" id="cols"></div>
+
+<section class="more">
+    <div>
+        <table>
+            <thead><tr><th></th><th>磨砂</th><th>液态·中（未选）</th><th>液态·强（已选）</th></tr></thead>
+            <tbody>
+                <tr><th>滤镜链</th><td>模糊 → 亮度夹带</td><td>模糊 4px → 折射 → 亮度夹带</td><td>模糊 1px → 折射（RGB 各一遍）→ 亮度夹带</td></tr>
+                <tr><th>边缘斜面 / 内取 / 中心放大</th><td class="num">—</td><td class="num">14px / 14px / 5%</td><td class="num">20px / 24px / 10%</td></tr>
+                <tr><th>色散（红蓝错开）</th><td>无</td><td>无</td><td class="num">±18%</td></tr>
+                <tr><th>底色</th><td>整块同一 α</td><td>边缘一圈 35% α + 内缩的芯补足</td><td>边缘一圈 10% α + 内缩的芯补足</td></tr>
+                <tr><th>字的对比度</th><td colspan="3">三档相同：字只落在“芯”里（上下 22%、左右 10px 以内），芯与边叠起来正好是护栏算出的 α；夹带逐像素压亮度，与模糊多少、折射到哪无关</td></tr>
+                <tr><th>静止时开销</th><td colspan="3">都不重算：背后不动，玻璃就不重画；也没有常驻动画</td></tr>
+                <tr><th>背后在动时（滚动、拖动）</th><td>模糊 ≈ 面积 × 半径（23px）</td><td>模糊半径小约 6 倍；多一次位移取样，近乎免费</td><td>模糊几乎没有；位移取样 ×3 + 合成</td></tr>
+                <tr><th>每块胶囊的额外内存</th><td class="num">0</td><td class="num">位移图 宽×高×4 字节（导航约 47 KB）</td><td class="num">同左</td></tr>
+                <tr><th>弱机 / 核显</th><td>主力兜底</td><td>可开</td><td>建议只开在少数几块上</td></tr>
+                <tr><th>手机 / 非 Chromium</th><td colspan="3">一律磨砂（手机性能优先；Safari / Firefox 不认 url() 背景滤镜，自动退回同一个 α 的磨砂）</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="card">
+        <h3>测帧（在你的机器上跑）</h3>
+        <div>只显示一列、背景滚动 4 秒，记录每帧间隔。数字取决于显卡和刷新率，请在核显机器上也跑一次。</div>
+        <div class="bench"><button data-b="0">只测磨砂</button><button data-b="1">只测液态·中</button><button data-b="2">只测液态·强</button><button data-b="all">三列一起</button></div>
+        <pre id="bench-out">还没测。</pre>
+        <h3 style="margin-top:14px">动效清单（三列一样，只是材质不同）</h3>
+        <ul>
+            <li>按下：玻璃胶囊横鼓竖压，松手带一次回弹；工具条里的按钮自己缩一点，整条跟着鼓一下</li>
+            <li>拉拽：按住 ‹ 往外拖，最多被拉出 8px 并顺势拉长；在按钮外松手不触发</li>
+            <li>滑行：选中胶囊越快越长、越扁，可中途改道；液态下有一片透镜跟着走</li>
+            <li>浮层：从按钮长出（位移利落、尺寸略带回弹），内容稍晚淡入；缩回途中再点从当前速度长回去</li>
+            <li>开关：圆钮滑过时鼓起并变成玻璃；进场：胶囊依次轻快弹出</li>
+            <li>“减少动效”下全部改成直接到位 / 淡入淡出</li>
+        </ul>
+    </div>
+</section>
+
+<script>
+(function () {
+    'use strict';
+    const LG = window.LG, Lq = window.Liquid, root = document.documentElement;
+    const $ = (id) => document.getElementById(id);
+    const st = { mode: 'light', bg: 'wall', scroll: 'off', pal: 'neutral', k: 50 };
+    const LEVELS = [['frosted', '磨砂', 'blur 23px（按 α 缩）· 无透镜'], ['liquid-medium', '液态·中（未选）', 'blur 4 · 斜面 14 · 内取 14 · 放大 5% · 边缘一圈 35% α'], ['liquid', '液态·强（已选 Q6′）', 'blur 1 · 斜面 20 · 内取 24 · 放大 10% · 色散 ±18% · 边缘一圈 10% α']];
+
+    /* ---------- 三列 ---------- */
+    const NAV = ['图库', 'X 收藏', '回收站', '设置'];
+    $('cols').innerHTML = LEVELS.map(([lv, name, spec], i) => `
+        <div class="col" data-i="${i}"><h2>${name}</h2><p class="spec">${spec}</p>
+        <div class="stage" data-glass="${lv}">
+            <div class="bg"></div>
+            <nav class="nav lg lg-chrome lg-lens">${NAV.map((t, j) => `<button aria-current="${j === 0}">${t}</button>`).join('')}</nav>
+            <button class="back lg lg-chrome lg-lens" data-pull aria-label="返回"><span>‹</span></button>
+            <div class="tools lg lg-chrome lg-lens"><button>信息</button><button>编辑</button><button class="more" aria-haspopup="menu" aria-label="更多">⋯</button></div>
+            <div class="puck lg lg-chrome lg-lens" data-nopress><span>拖我</span></div>
+            <div class="sw-row lg lg-chrome"><span>减少动效</span><button class="lq-switch" role="switch" aria-checked="false" aria-label="减少动效"><span class="knob"></span></button></div>
+            <div class="bar lg lg-chrome lg-lens"><span class="count">已选 3 件</span><button>全选</button><button class="primary">整理…</button><button>完成</button></div>
+        </div></div>`).join('');
+    const stages = [...document.querySelectorAll('.stage')];
+    document.querySelectorAll('.lg-lens').forEach((n) => Lq.lens(n));
+    document.querySelectorAll('.nav').forEach((n) => {
+        Lq.travel(n, '[aria-current="true"]');
+        n.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) n.querySelectorAll('button').forEach((x) => x.setAttribute('aria-current', String(x === b))); });
+    });
+    document.querySelectorAll('.lq-switch').forEach((b) => Lq.toggle(b, (on) => { root.dataset.motion = on ? 'reduced' : ''; document.querySelectorAll('.lq-switch').forEach((x) => { if (x !== b) x.setAttribute('aria-checked', String(on)); }); }));
+
+    /* ---------- 透镜块：三列同步拖动 ---------- */
+    let pos = { x: 0.5, y: 0.52 };
+    const placePucks = () => stages.forEach((s) => { const p = s.querySelector('.puck'); p.style.translate = `${(pos.x * s.clientWidth - 84).toFixed(1)}px ${(pos.y * s.clientHeight - 32).toFixed(1)}px`; });
+    stages.forEach((s) => {
+        const p = s.querySelector('.puck'); let d = null, raf = 0;
+        p.addEventListener('pointerdown', (e) => { const r = s.getBoundingClientRect(); d = { r, dx: e.clientX - (pos.x * r.width + r.left), dy: e.clientY - (pos.y * r.height + r.top) }; p.setPointerCapture(e.pointerId); });
+        p.addEventListener('pointermove', (e) => {
+            if (!d) return;
+            pos = { x: Math.min(0.92, Math.max(0.08, (e.clientX - d.dx - d.r.left) / d.r.width)), y: Math.min(0.95, Math.max(0.05, (e.clientY - d.dy - d.r.top) / d.r.height)) };
+            if (!raf) raf = requestAnimationFrame(() => { raf = 0; placePucks(); });
+        });
+        p.addEventListener('pointerup', () => { d = null; });
+    });
+    new ResizeObserver(placePucks).observe(stages[0]);
+
+    /* ---------- 菜单：从 ⋯ 长出来，再点缩回；缩回途中再点长回去 ---------- */
+    const menus = new Map();
+    function toggleMenu(btn) {
+        const s = btn.closest('.stage'); let m = menus.get(s);
+        const sr = s.getBoundingClientRect(), br = btn.getBoundingClientRect();
+        if (m && !m.dead) { m.dead = true; m.el.style.pointerEvents = 'none'; m.g.close(br).then(() => { if (m.dead) { m.el.remove(); menus.delete(s); } }); return; }
+        if (m && m.dead) { m.dead = false; m.el.style.pointerEvents = ''; m.g.reopen(); return; }
+        const el = document.createElement('div'); el.className = 'menu lg lg-pop'; el.setAttribute('role', 'menu');
+        el.innerHTML = `<div class="menu-viewport"><div class="menu-label">排序</div>${['✓|最新归档', '|最早归档', '|标题 A–Z'].map((t) => { const [c, l] = t.split('|'); return `<button class="menu-item" role="menuitem"><span>${c}</span><span>${l}</span></button>`; }).join('')}<div class="menu-sep"></div><button class="menu-item"><span></span><span>移入回收站…</span></button></div>`;
+        s.append(el);
+        el.style.left = (br.right - sr.left - el.offsetWidth) + 'px'; el.style.top = (br.bottom - sr.top + 6) + 'px';
+        m = { el, dead: false, g: Lq.grow(el, br, el.firstElementChild) }; menus.set(s, m);
+        el.addEventListener('click', (e) => { if (e.target.closest('.menu-item')) toggleMenu(btn); });
+    }
+    document.querySelectorAll('.tools .more').forEach((b) => b.addEventListener('click', () => toggleMenu(b)));
+
+    /* ---------- 主题：tokens.js 的护栏 α（滑块 50 · 映射） ---------- */
+    LG.PALETTES.forEach((p) => $('c-pal').append(new Option(p.name, p.id)));
+    const trip = (rgb) => rgb.map((v) => Math.round(v * 255)).join(' ');
+    function grain(alpha) {
+        const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'), d = g.createImageData(96, 96), r = Art.rng(7);
+        for (let i = 0; i < d.data.length; i += 4) { const v = r() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = Math.round(alpha * 255); }
+        g.putImageData(d, 0, 0); return `url(${c.toDataURL('image/png')})`;
+    }
+    const GRAIN = { light: grain(LG.GLASS.grain.light), dark: grain(LG.GLASS.grain.dark) };
+    function theme() {
+        const pal = LG.PALETTES.find((p) => p.id === st.pal), c = LG.resolve(pal, st.mode), set = (k, v) => root.style.setProperty(k, v);
+        root.dataset.mode = st.mode;
+        set('--canvas', LG.hex(c.canvas)); set('--ink', LG.hex(c.ink)); set('--ink-rgb', trip(c.ink)); set('--ink2', LG.hex(c.ink2)); set('--tint-rgb', trip(c.tint));
+        set('--accent', LG.hex(c.accent)); set('--glass-accent', LG.hex(c.glassAccent)); set('--danger', LG.hex(c.danger));
+        set('--grain-img', GRAIN[st.mode]); set('--sheen', String(LG.GLASS.sheen[st.mode]));
+        const o = LG.GLASS.optics[st.mode]; set('--optics', `saturate(${o.sat}) contrast(${o.con}) brightness(${o.bri})`);
+        for (const tier of ['chrome', 'popover']) {
+            const t = LG.glassAt(pal, st.mode, tier, st.k / 100, 'remap'), blur = Math.round(t.blur * Math.min(1, Math.max(0.45, (1 - t.a) / 0.5))), k = tier === 'popover' ? 'pop' : tier;
+            set(`--${k}-a`, t.a.toFixed(3)); set(`--${k}-blur`, blur + 'px');
+        }
+        document.querySelectorAll('.col .spec')[0].textContent = `blur ${getComputedStyle(root).getPropertyValue('--chrome-blur').trim()}（按 α 缩）· 无透镜 · α ${(+getComputedStyle(root).getPropertyValue('--chrome-a')).toFixed(2)}`;
+    }
+
+    /* ---------- 背景：同一张图铺在三列 ---------- */
+    function art() {
+        const W = 460, H = 560, c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2; const g = c.getContext('2d'); g.scale(2, 2);
+        if (st.bg === 'wall') {
+            g.fillStyle = getComputedStyle(root).getPropertyValue('--canvas'); g.fillRect(0, 0, W, H);
+            const tiles = [[0, 0, 150, 200, 'scene', 3], [158, 0, 150, 120, 'line', 5], [316, 0, 144, 230, 'night', 2], [158, 128, 150, 250, 'portrait', 9], [0, 208, 150, 170, 'line', 11], [316, 238, 144, 140, 'scene', 6], [0, 386, 228, 174, 'night', 7], [236, 386, 224, 174, 'line', 4]];
+            tiles.forEach(([x, y, w, h, style, seed]) => { g.save(); g.beginPath(); g.roundRect(x + 4, y + 4, w - 8, h - 8, 8); g.clip(); g.drawImage(Art.drawArt(seed, (w - 8) * 2, (h - 8) * 2, style), x + 4, y + 4, w - 8, h - 8); g.restore(); });
+        } else g.drawImage(Art.drawArt({ line: 5, night: 2, scene: 3 }[st.bg], W * 2, H * 2, st.bg), 0, 0, W, H);
+        root.style.setProperty('--art', `url(${c.toDataURL('image/jpeg', 0.92)})`);
+    }
+
+    /* ---------- 控件 ---------- */
+    function seg(id, key, after) {
+        const el = $(id), sync = () => el.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === st[key])));
+        el.addEventListener('click', (e) => { const v = e.target.closest('button')?.dataset.v; if (!v) return; st[key] = v; sync(); after(); }); sync();
+    }
+    seg('c-mode', 'mode', () => { theme(); art(); }); seg('c-bg', 'bg', art); seg('c-scroll', 'scroll', () => (root.dataset.scroll = st.scroll));
+    $('c-pal').addEventListener('change', (e) => { st.pal = e.target.value; theme(); art(); });
+    $('c-k').addEventListener('input', (e) => { st.k = +e.target.value; $('c-k-out').textContent = st.k; theme(); });
+    function replay() { stages.forEach((s) => Lq.cascade([...s.querySelectorAll('.nav, .back, .tools, .puck, .sw-row, .bar')], { step: 45, from: { translate: '0 -10px', scale: '.92', opacity: 0 } })); }
+    $('replay').onclick = replay;
+
+    /* ---------- 测帧 ---------- */
+    document.querySelector('.bench').addEventListener('click', async (e) => {
+        const b = e.target.closest('button'); if (!b) return; const which = b.dataset.b, out = $('bench-out');
+        document.querySelectorAll('.col').forEach((c) => c.classList.toggle('solo', which === 'all' || c.dataset.i === which));
+        root.classList.toggle('isolate', which !== 'all'); const prev = root.dataset.scroll; root.dataset.scroll = 'on';
+        out.textContent = '测量中…（4 秒）';
+        await new Promise((r) => setTimeout(r, 400));
+        const gaps = []; let last = performance.now(); const t0 = last;
+        await new Promise((r) => { const f = (t) => { gaps.push(t - last); last = t; if (t - t0 < 4000) requestAnimationFrame(f); else r(); }; requestAnimationFrame(f); });
+        gaps.shift(); gaps.sort((x, y) => x - y);
+        const q = (p) => gaps[Math.min(gaps.length - 1, Math.floor(p * gaps.length))], med = q(0.5), slow = gaps.filter((g) => g > med * 1.5).length;
+        const name = which === 'all' ? '三列一起' : LEVELS[+which][1];
+        out.textContent = `${name}：${gaps.length} 帧 / 4 秒 ≈ ${(gaps.length / 4).toFixed(0)} fps · 中位 ${med.toFixed(1)}ms · 95% ${q(0.95).toFixed(1)}ms · 慢帧（>1.5×中位）${slow}\n` + (out.dataset.hist || '');
+        out.dataset.hist = out.textContent;
+        root.classList.remove('isolate'); root.dataset.scroll = prev || 'off';
+    });
+
+    theme(); art(); root.dataset.scroll = 'off'; requestAnimationFrame(() => { placePucks(); replay(); });
+    window.LAB = { st, theme, art, stages };
+})();
+</script>
+</body>
+</html>

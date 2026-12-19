@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Q9 对照 · 一套字体走天下</title>
+<link rel="icon" href="data:,">
+<!-- 网页字体从 jsDelivr 加载，需要联网；没联网的行会退回系统字体（行首状态会显示“未加载”）。正式版改为随应用离线内嵌。 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/noto-sans-sc@5.3.2/wght.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/subsetted-fonts@1.0.5/SarasaUiSC-Regular/SarasaUiSC-Regular.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@luzixu/harmonyos-sans@0.1.2/wght.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/misans@5.0.0/lib/Normal/MiSansVF.min.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { --ink: #1d1d1f; --ink2: #5b5b60; --canvas: #fafaf9; --card: #fff; --sep: rgb(0 0 0 / .1);
+    color: var(--ink); background: var(--canvas); font: 400 14px/1.55 "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+body.dark { --ink: #ecebe8; --ink2: #a9a8a4; --canvas: #141414; --card: #1d1d1d; --sep: rgb(255 255 255 / .12); color-scheme: dark; }
+button { font: inherit; color: inherit; cursor: pointer; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 22px 6px; }
+header h1 { margin: 0 8px 0 0; font-size: 18px; }
+.ctl { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgb(127 127 127 / .14); }
+.ctl button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; }
+.ctl button[aria-pressed="true"] { background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / .15); font-weight: 600; }
+.lead { max-width: 1240px; margin: 2px 22px 12px; color: var(--ink2); }
+.lead b { color: var(--ink); }
+table { width: calc(100% - 44px); margin: 0 22px 18px; border-collapse: collapse; table-layout: fixed; }
+th, td { padding: 12px 10px; border-bottom: 1px solid var(--sep); vertical-align: top; text-align: left; }
+thead th { color: var(--ink2); font-weight: 500; font-size: 13px; }
+col.meta { width: 300px; }
+.meta b { font-size: 15px; }
+.meta .rec { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #1f6f43; color: #fff; font-size: 12px; font-weight: 600; }
+.meta dl { display: grid; grid-template-columns: 52px 1fr; gap: 2px 8px; margin: 6px 0 0; font-size: 12.5px; }
+.meta dt { color: var(--ink2); }
+.meta dd { margin: 0; }
+.meta .warn { color: #b4451f; }
+body.dark .meta .warn { color: #ff9a6e; }
+.state { display: inline-block; margin-top: 6px; font-size: 12px; color: var(--ink2); }
+.state.ok::before { content: "● "; color: #1f9d55; }
+.state.no::before { content: "● "; color: #c0392b; }
+.s { font-family: var(--f); font-synthesis: none; }
+.s .ui { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+.s .ui span { padding: 2px 8px; border-radius: 6px; background: rgb(127 127 127 / .12); }
+.s .menu { display: grid; grid-template-columns: 1fr auto; width: 260px; margin-top: 8px; font-size: 13px; }
+.s .menu span:nth-child(even) { color: var(--ink2); font-size: 12px; }
+.s .body { margin-top: 8px; font-size: 14px; }
+.s .mix { margin-top: 6px; font-size: 16px; }
+.s .title { margin-top: 6px; font-size: 26px; font-weight: 500; letter-spacing: -.01em; line-height: 1.25; }
+.s .wts { display: flex; gap: 14px; margin-top: 6px; font-size: 15px; }
+.s .wts span small { display: block; color: var(--ink2); font: 11px "Segoe UI", system-ui, sans-serif; }
+.nums { font-variant-numeric: tabular-nums; font-size: 15px; line-height: 1.35; }
+.nums div { width: max-content; }
+.nums div:last-child { color: var(--ink2); }
+.foot { margin: 0 22px 30px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.card { padding: 14px 16px; border-radius: 14px; background: rgb(127 127 127 / .1); }
+.card h2 { margin: 0 0 6px; font-size: 15px; }
+.card ul { margin: 0; padding-left: 18px; }
+.card li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<header>
+    <h1>Q9 · 统一字体对照</h1>
+    <div class="ctl" id="c-mode"><button data-v="light" aria-pressed="true">浅色</button><button data-v="dark" aria-pressed="false">深色</button></div>
+    <div class="ctl" id="c-w"><button data-v="400" aria-pressed="true">正文 400</button><button data-v="350" aria-pressed="false">350</button><button data-v="500" aria-pressed="false">500</button></div>
+</header>
+<p class="lead">每行是<b>一套</b>字体，汉字、假名、拉丁字母和数字都由它自己出，不按语种切换。样张取自真实界面：12px 标签、13px 菜单、14px 正文、16px 混排标题、26px 页面标题。
+    “等宽数字”一栏两行宽度一致才说明支持表格数字（计数、页码、日期对齐用）。<b>清晰度请以你屏幕（DPR 1.25）上实看为准</b>——你机器上实测所有文字都是灰度抗锯齿，玻璃本身不损失锐度（Δ ≤ 0.03）。</p>
+
+<table>
+    <colgroup><col class="meta"><col><col style="width:150px"></colgroup>
+    <thead><tr><th>字体 · 授权 · 体积</th><th>样张</th><th>等宽数字</th></tr></thead>
+    <tbody id="rows"></tbody>
+</table>
+
+<div class="foot">
+    <div class="card">
+        <h2>怎么读体积</h2>
+        <ul>
+            <li>表里是<b>网页切片版的全部字重合计</b>（按 jsDelivr 上实际文件字节数统计）。浏览器按 unicode-range 只下载页面上出现过的那几片，首屏通常只要几百 KB。</li>
+            <li>正式版随应用离线内嵌同一套切片：安装包增加约表中数字；手机访问时由电脑经局域网发给手机，同样只发用到的切片。</li>
+            <li>微软雅黑是 Windows 自带，0 MB，但不能随应用分发；手机打开时会变成手机自己的系统字体（iPhone 是苹方），两端不一致。</li>
+        </ul>
+    </div>
+    <div class="card">
+        <h2>汉字字形</h2>
+        <ul>
+            <li>选一套字体就意味着日文标题里的汉字也用这一套的字形：例如“道、通”的走之、“戸、嵐”的细节，按简中习惯写，和日本字形略有差别。这就是“不按地区切字形”的代价，界面上几乎看不出来。</li>
+            <li>MiSans 的简中包没有假名：ひらがな / カタカナ 会退到别的字体，混排时一行里两种风格——你想避免的正是这个。</li>
+        </ul>
+    </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+    const CANDS = [
+        { id: 'noto', name: '思源黑体（Noto Sans SC 可变）', rec: true, fam: '"Noto Sans SC Variable"', lic: 'SIL OFL 1.1：开源、可商用、可随应用内嵌', size: '4.5 MB（100–900 全部字重，101 片）', wt: '100–900 连续可调', kana: '有（平假名 83/86、片假名 86/90，常用全齐）', clar: '网页版无屏幕微调；12–13px 比雅黑略软，14px 以上接近', note: '与 Source Han Sans 同一套设计；拉丁与数字来自 Source Sans' },
+        { id: 'sarasa', name: '更纱黑体 UI（Sarasa UI SC）', fam: 'SarasaUiSC-Regular', lic: 'SIL OFL 1.1：开源、可商用、可内嵌', size: '2.3 MB / 每个字重（静态字重，约 5 档）', wt: 'ExtraLight / Light / Regular / SemiBold / Bold', kana: '有（同思源）', clar: '有微调版（hinted）；拉丁与数字来自 Inter，屏幕小字最利落', note: '<span class="warn">在线只找到 Regular 一档：本页 350–600 都显示成 Regular（已关掉浏览器的假粗体），真实字重要看离线安装包</span>' },
+        { id: 'harmony', name: 'HarmonyOS Sans SC', fam: '"HarmonyOS Sans"', lic: '华为字体许可：免费商用；内嵌分发前需核对许可原文', size: '13.5 MB（此包为可变 40–900，150 片）', wt: 'Thin–Black 6 档（此包可变）', kana: '有（平假名 84/86、片假名 90/90）', clar: '无微调；字面偏大、偏方，小字略挤', note: '体积是其它候选的 3 倍' },
+        { id: 'misans', name: 'MiSans（简中可变）', fam: '"MiSans VF"', lic: '小米字体许可：免费商用；内嵌分发前需核对许可原文', size: '4.6 MB（150–700，56 片）', wt: '150–700 连续可调', kana: '<span class="warn">没有假名</span>；日文要另装 MiSans JP，等于按语种拆分', clar: '无微调；字形现代、偏窄', note: '<span class="warn">与“不按语种拆分”冲突，仅作参照</span>' },
+        { id: 'yahei', name: '微软雅黑 UI（系统）', fam: '"Microsoft YaHei UI", "Microsoft YaHei"', lic: 'Windows 自带，不能随应用分发', size: '0 MB', wt: 'Light 300 / Regular 400 / Bold 700（500、600 会落到 400 / 700）', kana: '有（中文风格假名）', clar: '有屏幕微调，12–13px 最锐', note: '只在 Windows 上一致；手机端变成手机的系统字体' },
+        { id: 'now', name: '现状（Segoe UI + 雅黑）', fam: '"Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", "Microsoft YaHei"', lic: '系统字体', size: '0 MB', wt: '随系统', kana: '由雅黑补', clar: '拉丁走 Segoe，汉字走雅黑：两套字面高度和粗细不一致', note: '参照行' }
+    ];
+    const SAMPLE = `<div class="ui"><span>已选 3 件</span><span>剩 27 天</span><span>2026-12-19</span><span>3 / 48</span><span>归档 A · 跳过 S</span></div>
+        <div class="menu"><span>移入回收站…</span><span>Del</span><span>复制图片</span><span>Ctrl C</span><span>在 X 上打开原帖</span><span>↗</span></div>
+        <div class="body">夏の終わり — 小町 · 2026-11-28 归档自 X 收藏 · 2 页 · 6.1 MB · 2480 × 3508</div>
+        <div class="mix">星を拾う Kaede ｜ 雨上がり 青嵐 ｜ ひとやすみ Rin ｜ The Quiet Archive</div>
+        <div class="title">图库 ギャラリー Gallery 48</div>`;
+    const WTS = `<div class="wts">${[350, 400, 500, 600].map((w) => `<span style="font-weight:${w}">图库 カナ Aa 12<small>${w}</small></span>`).join('')}</div>`;
+    document.getElementById('rows').innerHTML = CANDS.map((c) => `<tr data-id="${c.id}">
+        <td class="meta"><b>${c.name}</b>${c.rec ? '<span class="rec">推荐</span>' : ''}<br><span class="state" data-fam='${c.fam}'>检测中…</span>
+            <dl><dt>授权</dt><dd>${c.lic}</dd><dt>体积</dt><dd>${c.size}</dd><dt>字重</dt><dd>${c.wt}</dd><dt>假名</dt><dd>${c.kana}</dd><dt>清晰度</dt><dd>${c.clar}</dd><dt>备注</dt><dd>${c.note}</dd></dl></td>
+        <td><div class="s" style='--f:${c.fam}, sans-serif'>${SAMPLE}${WTS}</div></td>
+        <td><div class="s nums" style='--f:${c.fam}, sans-serif'><div>11:11 · 1,111 · 1/11</div><div>88:88 · 8,888 · 8/88</div></div><div class="state tn"></div></td></tr>`).join('');
+
+    // 字体是否真的加载上了（离线时会显示“未加载”）+ 表格数字是否等宽（量两行宽度）
+    async function probe() {
+        for (const tr of document.querySelectorAll('#rows tr')) {
+            const st = tr.querySelector('.meta .state'), fam = st.dataset.fam, id = tr.dataset.id;
+            const first = fam.split(',')[0].trim();
+            let ok = true;
+            if (!['yahei', 'now'].includes(id)) { try { await document.fonts.load(`16px ${first}`, '图ギAa1'); } catch (e) { /* 忽略 */ } ok = document.fonts.check(`16px ${first}`, '图ギAa1') && [...document.fonts].some((f) => f.family.replace(/"/g, '') === first.replace(/"/g, '') && f.status === 'loaded'); }
+            st.className = 'state ' + (ok ? 'ok' : 'no'); st.textContent = ['yahei', 'now'].includes(id) ? '系统字体（Windows 上才是它本身）' : ok ? '已加载' : '未加载（需要联网）：这一行现在是替代字体';
+            const n = tr.querySelectorAll('.nums div'), w = [...n].map((d) => d.getBoundingClientRect().width), same = Math.abs(w[0] - w[1]) < 0.6;
+            tr.querySelector('.tn').className = 'state tn ' + (same ? 'ok' : 'no'); tr.querySelector('.tn').textContent = same ? '等宽数字：支持' : `等宽数字：不支持（差 ${Math.abs(w[0] - w[1]).toFixed(1)}px）`;
+        }
+    }
+    document.fonts.ready.then(probe); setTimeout(probe, 4000);
+    const seg = (id, fn) => document.getElementById(id).addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); fn(b.dataset.v); });
+    seg('c-mode', (v) => document.body.classList.toggle('dark', v === 'dark'));
+    seg('c-w', (v) => document.querySelectorAll('.s .body, .s .mix, .s .menu, .s .ui').forEach((n) => (n.style.fontWeight = v)));
+})();
+</script>
+</body>
+</html>

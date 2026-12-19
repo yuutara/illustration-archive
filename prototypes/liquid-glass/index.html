@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN" data-scene="gallery" data-mode="light" data-glass="liquid" data-mesh="static" data-density="roomy" data-veil="room" data-group="classic" data-type="modern">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amairo · Liquid Glass 交互原型（定稿）</title>
+<!-- 只是原型：不读真实图库、不改正式样式。数据与作品全部离线合成。说明见 README.md，实测台在 lab/。 -->
+<link rel="icon" href="data:,">
+<!-- Q9′ = 思源黑体（Noto Sans SC 可变）。原型从 jsDelivr 加载（要联网，断网时退回 system-ui）；正式产品随应用离线内嵌，见 DESIGN.target.md 第 3 节 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/noto-sans-sc@5.3.2/wght.css">
+<link rel="stylesheet" href="proto.css">
+<link rel="stylesheet" href="liquid.css">
+<script src="tokens.js"></script>
+<script src="spring.js"></script>
+<script src="art.js"></script>
+<script src="liquid.js"></script>
+<script src="proto.js" defer></script>
+</head>
+<body>
+<div id="mesh" aria-hidden="true"></div>
+<div id="grain" aria-hidden="true"></div>
+
+<div id="app">
+    <!-- L2 顶栏（桌面四个场景共用） -->
+    <header id="mast">
+        <span class="wordmark">Amairo</span>
+        <nav class="nav lg lg-chrome lg-lens" id="nav" aria-label="主导航">
+            <button data-go="gallery">图库</button><button data-go="x">X 收藏<sup>12</sup></button><button data-go="trash">回收站<sup>3</sup></button><button data-go="settings">设置</button>
+        </nav>
+        <label class="omni lg lg-chrome lg-lens" id="omni">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+            <input id="q" type="search" placeholder="搜索作品、作者、标签" autocomplete="off">
+            <kbd title="命令面板：搜作品、命令、设置">Ctrl K</kbd>
+        </label>
+        <button class="pill-btn btn-ink" id="import">导入作品</button>
+        <button class="icon-btn" id="theme" aria-label="切换浅色 / 深色"><svg class="i" viewBox="0 0 24 24"><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/></svg></button>
+    </header>
+
+    <!-- 图库 -->
+    <section class="scene" id="s-gallery">
+        <div class="scroll" id="g-scroll">
+            <div class="filters" id="filters">
+                <div class="seg" role="group" aria-label="范围"><button aria-pressed="true" data-scope="all">全部<sup>48</sup></button><button aria-pressed="false" data-scope="untagged">未打标签<sup>9</sup></button></div>
+                <span id="chips"></span>
+                <span class="spacer"></span>
+                <button class="text-btn" id="f-author" aria-haspopup="dialog" aria-expanded="false">作者 ▾</button>
+                <button class="text-btn" id="f-tag" aria-haspopup="dialog" aria-expanded="false">标签 ▾</button>
+                <button class="text-btn" id="f-view" aria-haspopup="menu" aria-expanded="false">显示 ▾</button>
+                <button class="text-btn" id="f-select" aria-pressed="false">选择</button>
+            </div>
+            <main class="wall" id="wall"></main>
+        </div>
+        <div class="batchbar lg lg-chrome lg-lens" id="g-bar" hidden>
+            <span class="count" id="g-count">已选 0 件</span>
+            <button id="g-all">全选</button>
+            <button id="g-organize" class="primary">整理…</button>
+            <button id="g-more" aria-haspopup="menu" aria-label="更多">⋯</button>
+            <button id="g-done">完成</button>
+        </div>
+    </section>
+
+    <!-- X 收藏 -->
+    <section class="scene" id="s-x">
+        <div class="scroll" id="x-scroll">
+            <div class="page-head">
+                <div><h1>X 收藏</h1><p>待整理 12 件 · 上次同步 3 小时前 · 本次最多读取 100 条（约 $0.50）</p></div>
+                <span class="spacer"></span>
+                <div class="seg" role="group" aria-label="显示"><button aria-pressed="true">待整理</button><button aria-pressed="false">最近跳过</button></div>
+                <div class="split"><button class="btn btn-ink" id="x-sync">同步最新收藏</button><button class="btn btn-ink" id="x-sync-more" aria-haspopup="menu" aria-label="更多同步方式">▾</button></div>
+            </div>
+            <p class="note">点卡片选中；A 归档、S 跳过。右键或 ⋯ 打开同一份作品菜单。</p>
+            <main class="wall" id="x-wall"></main>
+        </div>
+        <div class="batchbar lg lg-chrome lg-lens" id="x-bar" hidden>
+            <span class="count" id="x-count">已选 0 件</span>
+            <button id="x-skip">跳过 <kbd>S</kbd></button>
+            <button id="x-archive" class="primary">归档 <kbd>A</kbd></button>
+            <button id="x-more" aria-label="更多">⋯</button>
+        </div>
+    </section>
+
+    <!-- 回收站 -->
+    <section class="scene" id="s-trash">
+        <div class="scroll" id="t-scroll">
+            <div class="page-head">
+                <div><h1>回收站</h1><p>3 件 · 30 天后自动永久清理，清理前可以随时恢复。</p></div>
+                <span class="spacer"></span>
+                <button class="btn" id="t-more" aria-haspopup="menu">更多 ▾</button>
+            </div>
+            <main class="wall" id="t-wall"></main>
+        </div>
+        <div class="batchbar lg lg-chrome lg-lens" id="t-bar" hidden>
+            <span class="count" id="t-count">已选 0 件</span>
+            <button id="t-restore" class="primary">恢复</button>
+            <button id="t-purge" class="danger">永久删除…</button>
+        </div>
+    </section>
+
+    <!-- 设置：左侧分节导航 + 右侧内容；外观一节是真能用的 -->
+    <section class="scene" id="s-settings">
+        <div class="scroll" id="set-scroll">
+            <div class="settings">
+                <nav class="set-nav" id="set-nav"></nav>
+                <div id="set-body"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 手机 390×844 -->
+    <section class="scene" id="s-mobile">
+        <div class="phone" id="phone">
+            <div class="m-mesh" aria-hidden="true"></div>
+            <header class="m-top" id="m-top"><h1>图库</h1><span class="spacer"></span><span class="readout" id="m-count">48 件</span></header>
+            <div class="m-scroll" id="m-scroll"><div class="m-grid" id="m-grid"></div></div>
+            <nav class="tabbar lg lg-chrome lg-spec" aria-label="手机导航">
+                <button aria-current="true"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="9" rx="1.5"/><rect x="13" y="4" width="7" height="6" rx="1.5"/><rect x="4" y="15" width="7" height="5" rx="1.5"/><rect x="13" y="12" width="7" height="8" rx="1.5"/></svg>图库</button>
+                <button><svg class="i" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4Z"/></svg>X 收藏</button>
+            </nav>
+            <button class="m-search lg lg-chrome" aria-label="搜索"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
+            <div class="m-viewer" id="m-viewer">
+                <div class="v-veil"></div>
+                <img class="v-img" id="m-img" alt="" draggable="false">
+                <button class="v-back lg lg-chrome v-chrome" id="m-back">‹ 图库</button>
+                <div class="v-tools lg lg-chrome v-chrome"><button id="m-info">信息</button><button id="m-vmore" aria-label="更多">⋯</button></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 看图器（桌面） -->
+    <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="看图器">
+        <div class="v-room" id="v-room"></div>
+        <div class="v-veil" id="v-veil"></div>
+        <img class="v-img" id="v-img" alt="" draggable="false">
+        <button class="v-back lg lg-chrome lg-lens v-chrome" id="v-back" data-pull><span>‹</span><span>图库</span></button>
+        <div class="v-tools lg lg-chrome lg-lens v-chrome" id="v-tools">
+            <button id="v-info" aria-pressed="false">信息 <kbd>I</kbd></button><button id="v-edit">编辑 <kbd>E</kbd></button><button id="v-more" aria-haspopup="menu" aria-label="更多">⋯</button>
+        </div>
+        <button class="v-edge v-prev lg lg-chrome lg-lens v-chrome" id="v-prev" aria-label="上一件" data-pull><span>‹</span></button>
+        <button class="v-edge v-next lg lg-chrome lg-lens v-chrome" id="v-next" aria-label="下一件" data-pull><span>›</span></button>
+        <div class="v-pages lg lg-chrome lg-lens v-chrome" id="v-pages"></div>
+        <aside class="inspector lg lg-panel" id="inspector" hidden>
+            <div class="insp-tabs" role="tablist"><button role="tab" data-tab="info">信息</button><button role="tab" data-tab="edit">编辑</button><button role="tab" data-tab="ai">AI 分析</button></div>
+            <div class="insp-body" id="insp-body"></div>
+        </aside>
+    </div>
+
+    <div class="toast lg lg-chrome lg-lens" id="toast" role="status" hidden></div>
+</div>
+
+<!-- 原型控制（不属于产品界面） -->
+<aside id="panel" aria-label="原型控制">
+    <h1>Liquid Glass 原型 · 定稿</h1>
+    <p class="hint">右键作品 / 点 ⋯ / Ctrl K / 点作品进看图器（飞行中再点可打断）/ I 信息 / E 编辑 / Esc 逐层返回。<br>
+        液态下试试：按住顶栏或批量条上的按钮、按住看图器“‹ 图库”往外拖、连点“显示 ▾”（菜单缩回途中再点会长回去）、在“全部 / 未打标签”之间快速来回点。</p>
+    <fieldset><legend>场景</legend><div class="pseg" id="p-scene">
+        <button data-v="gallery">图库</button><button data-v="viewer">看图器</button><button data-v="x">X 收藏</button><button data-v="trash">回收站</button><button data-v="settings">设置</button><button data-v="mobile">手机 390×844</button>
+    </div></fieldset>
+    <fieldset><legend>色板与深浅</legend><div class="pseg" id="p-palette"></div><div class="pseg" id="p-mode" style="margin-top:4px"><button data-v="light">浅色</button><button data-v="dark">深色</button></div></fieldset>
+    <fieldset><legend>玻璃透明度 <output id="p-glass-out">50</output></legend>
+        <input type="range" id="p-glass" min="0" max="100" value="50"><div class="ends"><span>更实</span><span>更透</span></div>
+        <div class="pseg" id="p-guard"><button data-v="remap">护栏：映射（已定 Q2′）</button><button data-v="off">关闭护栏（对照）</button></div>
+        <pre id="p-readout"></pre>
+    </fieldset>
+    <fieldset><legend>材质（Q6′ = 液态·强，已定）</legend><div class="pseg" id="p-glassmode"><button data-v="liquid">液态（默认）</button><button data-v="frosted">磨砂</button><button data-v="solid">实色（降低透明度）</button></div></fieldset>
+    <fieldset><legend>动效</legend><div class="pseg" id="p-motion"><button data-v="carry">完整</button><button data-v="reduced">减少动效</button></div></fieldset>
+    <p class="hint">全部已定：Q1 8 套 + Flexoki · Q2′ 映射 · Q3 弹簧接续（删 jelly）· Q4 就地下钻 · Q5 作品房间 · Q6′ 液态·强 + 顶栏浮动胶囊 · Q7 一件事一个名字 · Q8 手机性能优先 · Q9′ 思源黑体 · 色雾静止。</p>
+    <fieldset><legend>排版（字体：思源黑体）</legend><div class="pseg" id="p-type"><button data-v="modern">现代无衬线</button><button data-v="editorial">画集编排（衬线标题）</button></div></fieldset>
+    <p class="hint" style="margin-top:12px">选型存档：<a href="lab/liquid.html">Q6′ 材质</a> · <a href="lab/guard.html">Q2′ 护栏</a> · <a href="lab/fonts.html">Q9′ 字体</a> · 规范：<a href="DESIGN.target.md">DESIGN.target.md</a><br>实测台：<a href="lab/contrast.html">对比度</a> · <a href="lab/blur-bench.html">模糊帧率</a> · <a href="lab/motion.html">可打断动效</a> · <a href="ROUND3.md">本轮说明</a></p>
+</aside>
+
+</body>
+</html>

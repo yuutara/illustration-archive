@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>滤镜模型核对 · 真实 backdrop-filter 取样</title>
+<!--
+  用途：核对 tokens.js 的合成模型和 Chromium 的真实渲染是否一致（滤镜在哪个色彩空间做、中途截不截断）。
+  每格：一整块纯色背景 + 中间一块玻璃（真实 backdrop-filter + 底色 α）。截图后取每格正中心的像素，
+  和三种假设的预测值比：sRGB 合并矩阵（模型默认）/ sRGB 每步截断 / linearRGB。
+  取样脚本在仓库外（见 README“实测方法”），页面本身也会把预测值写进 #cases 供 --dump-dom 读取。
+-->
+<style>
+    html, body { margin: 0; background: #000; }
+    .cell { position: absolute; width: 100px; height: 100px; }
+    .glass { position: absolute; inset: 20px; }
+</style>
+<script src="../tokens.js"></script>
+</head>
+<body>
+<script id="cases" type="application/json"></script>
+<script>
+(function () {
+    'use strict';
+    const LG = window.LG;
+    const colors = [[0, 0, 0], [1, 1, 1], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 0], [0.5, 0.5, 0.5], [0.25, 0, 0.25], [1, 0.5, 0], [0.2, 0.6, 0.9]];
+    const optics = [
+        ['新·浅', LG.GLASS.optics.light],
+        ['新·深', LG.GLASS.optics.dark],
+        ['现状·浅50', { sat: 2.05, con: 1.08, bri: 1.08 }],
+        ['现状·深50', { sat: 2.05, con: 1.08, bri: 0.79 }]
+    ];
+    const tints = [[[1, 1, 1], 0], [[0.97, 0.98, 0.99], 0.5], [[0.1, 0.12, 0.15], 0.5]];
+    const cases = [];
+    const pct = (v) => (v * 100).toFixed(2) + '%';
+    optics.forEach(([name, o]) => colors.forEach((B) => tints.forEach(([tint, a]) => {
+        const i = cases.length, x = (i % 12) * 100, y = Math.floor(i / 12) * 100;
+        const predict = (opts) => LG.composite(B, { optics: o, tint, a }, opts).map((v) => Math.round(v * 255));
+        cases.push({ name, B, a, tint, x, y, srgb: predict({ composed: true }), clampEach: predict({}), linear: predict({ linear: true, composed: true }) });
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        cell.style.cssText = `left:${x}px;top:${y}px;background:rgb(${B.map(pct).join(' ')})`;
+        const g = document.createElement('div');
+        g.className = 'glass';
+        const f = `blur(4px) saturate(${o.sat}) contrast(${o.con}) brightness(${o.bri})`;
+        g.style.cssText = `-webkit-backdrop-filter:${f};backdrop-filter:${f};background:rgb(${tint.map(pct).join(' ')} / ${a})`;
+        cell.append(g);
+        document.body.append(cell);
+    })));
+    document.getElementById('cases').textContent = JSON.stringify(cases);
+})();
+</script>
+</body>
+</html>
