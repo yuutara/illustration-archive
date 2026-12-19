@@ -1,6 +1,6 @@
 # Illustration Archive - Project State
 
-> 最后更新：2026-12-19（Liquid Glass 视觉升级 LG0 规范落地，LG1 `ba991fe` / `76773f2` 与 LG2 `8e337eb` 已获 Gemini 独立签收）。
+> 最后更新：2026-12-19（Liquid Glass 视觉升级 LG0 规范落地，LG1 `ba991fe` / `76773f2`、LG2 `8e337eb` 与 LG3 `79f08ff` / `9c2d1a8` 均已获 Gemini 独立签收，其中 LG3 为 C 级签收）。
 
 ## 阶段与分支
 
@@ -33,6 +33,8 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 **Liquid Glass LG2（色雾画布，`8e337eb`）**由 Codex 按 [DESIGN.md](../DESIGN.md) 实施：经典 3 套 × 浅深各 4 个静止色雾光斑（画布与设置页 60% 预览条共用变量，天色 5 套不继承、配对页不扩）、首屏读取 `ia-c-mesh`（默认 `static`，高对比度/强制颜色锁为 `flat` 且不写回、全部解除恢复，降低透明度与实色仅影响材质）、设置页开关与视图过渡前实时状态同步，零 Java/DDL/安全路径改动。经 Gemini 独立审查与复核（JS **610/610** 全过、`git diff --check` 通过、24 个色雾节点逐色核对 DESIGN §2 一致且 5 角色 120 组最低对比度 `4.625992`、LG1 11,312 组无回退、核验隔离 `CGalleryAcceptanceServer` 桌面 1400×900 与手机 390×844 稳态截图），已于 2026-12-19 获 **Gemini 独立签收**（无需 C 级复核，B 级实机观感与开关对比待用户验收）。
 
+**Liquid Glass LG3（动作表与统一下钻菜单，`79f08ff` / `9c2d1a8`）**由 Codex 按 [DESIGN.md](../DESIGN.md) 实施：新增单一来源 `commands.js` 与 248px 原位下钻菜单（卡片 `⋯`、看图器 `⋯`、WebView2 作品右键同源；`显示` 菜单统一 4 排序 + 2 密度；快捷键帮助同源生成）、保留桌面图库仅软删 / 服务端仅单件永久删 / 回收站独立确认 + 1.2s 长按（移除零细节 click 旁路且回收站无 `Delete` 快捷键）、单件整理与「移除全部标签…」复用编辑草稿保护及应用内 `<dialog>` 确认、桌面专用 `POST /api/desktop/assets/{id}/reveal`（仅收活跃正整数 asset ID、受 `LocalAccessFilter` 本机校验、复用 `LocalMediaPaths` 存储根边界、固定 `%SystemRoot%\explorer.exe` `/select,` 且不返回路径），零 DDL/移动端改动。经 Gemini 两轮独立 C 级复核（首轮 `79f08ff` 检出 `fx.js` 缺 `.density` 启动崩溃、`shell.js` 浏览器默认快捷键拦截退化及 `显示` 菜单勾位错位，均在 `9c2d1a8` 修复并按用户拍板落地应用内清空标签确认与无焦点 `E`/`Delete` 恢复提示；卡片 `⋯` 按授权 LG3 实施单保留实墨底 `#28232d`），独立复跑 JS **621/621**、Java 定向 **75/75**（含 `DesktopRevealTest` / `DesktopServerIntegrationTest` / `MobileAccessIntegrationTest` / `TrashDesktopIntegrationTest` / `IllustrationDeleteControllerTest` / `FileStorageServiceTest`）、`git diff --check` 及隔离 `CGalleryAcceptanceServer` 无头 Chromium CDP 实页验证全过，已于 2026-12-19 获 **Gemini 独立 C 级签收**（真实桌面 WebView2 / Explorer / 系统剪贴板与另存对话框仍待 B 级实机验收）。
+
 ## 当前授权
 
 | 事项 | 范围 | 不包含 | 失效条件 |
@@ -60,7 +62,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 | R5.2 看图器错误卡与结果卡、设置页模型选择 | B | 用户 | 隔离验收服务（`-Dc.acceptance.fakeIntegrations=true`）：`fake-safety-key` 看安全拦截，`fake-busy-key` 先看过载错误、再在设置选备用模型看回退标注，无效 Key 看“打开设置”与技术详情复制 |
 | R5.2 真实请求 | D | 用户 | 需用户另行授权：主模型、备用模型各一次 |
 | V2 视觉与动效 | B | 用户 | 桌面真窗外观与动效已随 1.0.0 隔离合验通过（12-04），仅余安卓微信抽屉和长按保存（随 R4.3 / LG6 真机一并验） |
-| LG1 / LG2 / LG5 / LG7 液态玻璃实机观感与性能 | B | 用户 | 定稿主原型观感、经典色雾开关对比（不抢作品/不带偏）、思源黑体 12–13px 小字、核显/WebView2 实机帧率及各包视觉手感（随对应包验收，不阻塞开工） |
+| LG1 / LG2 / LG3 / LG5 / LG7 液态玻璃实机观感与性能 | B | 用户 | 定稿主原型观感、经典色雾开关对比、LG3 真实 WebView2 快捷键/右键/卡片 `⋯` 实底/下钻手感与真实 Explorer 选中原图及剪贴板/另存对话框、思源黑体 12–13px 小字、核显/WebView2 实机帧率（随对应包或打包前合验，不阻塞开工） |
 
 ## 重要限制
 
@@ -78,7 +80,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 1.x（第五轮 `R5.x`）规划见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`e726849`）已完成；1.1 核心包 **R5.1 同步头部优先（`ec36704`）与 R5.2 AI 稳定性（`24bfc92`）均已获 Codex C 级签收**，待用户在隔离验收服务做 B 级观感与文案核对（真实 MySQL 与 D 级真实 X / Gemini 另行安排）。
 
-**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行（`05d96bf`）**、**LG1 材质、护栏与统一退回（`ba991fe` / `76773f2`）**与 **LG2 色雾画布（`8e337eb`）**均已落地并通过 Gemini 独立签收（JS 610/610，B 级实机观感与帧率仍待验）。下一步由用户选包：可选 **LG3（动作表与统一下钻菜单，删除入口重接须 C 级复核）** / **LG7（离线内嵌思源黑体）** → LG4 / LG5 → LG6；与 R5.3 / R5.4 并行可选。
+**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行（`05d96bf`）**、**LG1 材质、护栏与统一退回（`ba991fe` / `76773f2`）**、**LG2 色雾画布（`8e337eb`）**与 **LG3 动作表与统一下钻菜单（`79f08ff` / `9c2d1a8`，C 级）**均已落地并获 Gemini 独立签收（JS 621/621，B 级实机观感、帧率及 WebView2/Explorer 实机仍待验）。下一步由用户选包：可选 **LG4（命令面板 `Ctrl+K` 与设置导航）** / **LG7（离线内嵌思源黑体）** / **LG5（看图器与可打断弹簧）** → LG6；与 R5.3 / R5.4 并行可选。
 
 ## 文档导航
 

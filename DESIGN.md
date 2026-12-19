@@ -25,14 +25,14 @@ description: Amairo 桌面图库（/c/）与手机浏览（/m/）共用的目标
 >   - 正式对比度测试见 `src/test/js/c-glass-contrast.test.js`，独立裁判见 `src/test/js/helpers/glass-physics.js`。
 > - 格式沿用 [DESIGN.md 规范](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)（alpha）。所有改 UI 的 AI 协作先读本文件。
 
-## 0. 守护测试 【LG1–LG2 已落地 · 其余分包落地】
+## 0. 守护测试 【LG1–LG3 已落地 · 其余分包落地】
 
 | 规则 | 守护测试（落地后的名字） | 原型里的对应物 |
 | --- | --- | --- |
 | 玻璃上的正文 / 次要字 / 玻璃链接色在最坏背景上 ≥ 4.6；最透一端最多比下限厚 .01 | `c-glass-contrast.test.js` | `test-draft/glass-contrast.test.js`：7 过 / 0 败；指向现在的 `src` 报红 2 条 |
 | 画布、天幕与色雾节点上的字 ≥ 4.6 | 同上 | LG1 / LG2 已覆盖 8 套画布、天幕色标与经典 3 套 24 个色雾节点 |
-| 玻璃上只用 ink / ink-2 / glass-accent；角标不带 `backdrop-filter`；动画只动 transform 和 opacity；玻璃不嵌套 | 同上（结构断言） | LG1 已覆盖文字、角标与滤镜结构；菜单互斥与飞行动画待 LG3 / LG5 |
-| 每个命令只定义一次，菜单只引用；快捷键不冲突；危险命令必经确认 | `c-commands.test.js` | `proto.js` 的动作表 `A` |
+| 玻璃上只用 ink / ink-2 / glass-accent；角标不带 `backdrop-filter`；动画只动 transform 和 opacity；玻璃不嵌套 | 同上（结构断言） | LG1 已覆盖文字、角标与滤镜结构；LG3 已覆盖菜单互斥与动效启动；飞行动画待 LG5 |
+| 每个命令只定义一次，菜单只引用；快捷键不冲突；危险命令必经确认 | `c-commands.test.js` | LG3 已落地（`c-commands.test.js` / `c-fx-startup.test.js` / `c-gallery-delete.test.js` 等） |
 | 弹簧打断时位置和速度连续 | `c-spring.test.js` | `lab/motion.html` |
 
 ## 1. Overview 【已落地】
@@ -113,7 +113,7 @@ colors:
 
 - 原型用 OKLCH 写（`tokens.js`），上面的十六进制由它换算。落地时 CSS 可以直接写 `oklch()`：WebView2 和手机浏览器都认。
 - `mesh` 只是 4 个光斑的颜色。位置和大小见第 5.6 节。
-- 作品上的角标（页数、剩余天数、⋯）用固定的“墨底白字”半透明胶囊 `rgb(18 18 22 / .62)`，不随配色变，也不带模糊；勾选圆点选中后用 `accent`。
+- 作品上的角标（页数、剩余天数）用固定的“墨底白字”半透明胶囊 `rgb(18 18 22 / .62)`，不随配色变，也不带模糊；卡片操作钮 `⋯`（`.piece-edit`）按 LG3 实施单采用实墨底 `#28232d` 配白字（同样无模糊）；勾选圆点选中后用 `accent`。
 
 ## 3. Typography 【已定 Q9′ = 思源黑体 · 待 LG7】
 
@@ -357,7 +357,7 @@ motion:
 | 手机（/m/） | `data-glass` 最高到 `frosted` | 性能优先 |
 | 设置 → 外观 → 色雾（经典 3 套） | `data-mesh` = `static` / `flat` | 默认 `static`；关掉后画布为纯色；天色主题下禁用并保留经典勾选 |
 
-## 9. Voice & Content 【已定 Q7 = A · 待 LG3】
+## 9. Voice & Content 【已落地】
 
 - **一件事一个名字**：
   - “移入回收站…”出现在所有入口：右键、⋯、Del、批量条。
@@ -365,7 +365,7 @@ motion:
 - **命名**：动词在前；后面会弹确认框的带“…”；快捷键只在桌面显示，手机不显示。
 - **说清代价**：会计费的动作写明（“重新分析（会计费）”、“同步前会再确认一次费用”）。
 
-## 10. Components 【已定 Q4 = B、Q7 = A、Q8 = A · 待 LG3–LG6】
+## 10. Components 【动作表与桌面菜单已落地 · 其余待 LG4–LG6】
 
 - **动作表**（`commands.js`，唯一来源）。
   - 字段：`id`、名字、图标、快捷键、危险标记、何时可用、出现在哪些场景、拼音首字母别名、执行函数。
@@ -403,7 +403,7 @@ components:
   inspector: { width: 380px, rounded: 22px, tier: panel, tabs: [信息, 编辑, AI 分析] }
   switch: { width: 46px, height: 28px, knob: 24px }
   segmented: { height: 28-32px, rounded: full, indicator: travel }
-  badge: { background: "rgb(18 18 22 / .62)", text: "#fff", backdrop-filter: none }   # 页数、剩余天数、⋯；勾选选中后用 accent
+  badge: { background: "rgb(18 18 22 / .62)", text: "#fff", backdrop-filter: none }   # 页数、剩余天数；卡片 ⋯ 为实墨底 #28232d；勾选选中后用 accent
 ```
 
 ## 11. Do's and Don'ts 【已定】
