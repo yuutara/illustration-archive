@@ -25,7 +25,7 @@ description: Amairo 桌面图库（/c/）与手机浏览（/m/）共用的目标
 >   - 正式对比度测试见 `src/test/js/c-glass-contrast.test.js`，独立裁判见 `src/test/js/helpers/glass-physics.js`。
 > - 格式沿用 [DESIGN.md 规范](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)（alpha）。所有改 UI 的 AI 协作先读本文件。
 
-## 0. 守护测试 【LG1 已实现，待独立签收 · 其余分包落地】
+## 0. 守护测试 【LG1 已落地 · 其余分包落地】
 
 | 规则 | 守护测试（落地后的名字） | 原型里的对应物 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ description: Amairo 桌面图库（/c/）与手机浏览（/m/）共用的目标
 | 每个命令只定义一次，菜单只引用；快捷键不冲突；危险命令必经确认 | `c-commands.test.js` | `proto.js` 的动作表 `A` |
 | 弹簧打断时位置和速度连续 | `c-spring.test.js` | `lab/motion.html` |
 
-## 1. Overview 【LG1 已实现 · 色雾待 LG2】
+## 1. Overview 【LG1 已落地 · 色雾待 LG2】
 
 **静展 · 液态玻璃**：取自美术馆，墙面安静，灯光只照在作品上；浮在作品上的工具像一块块会折光的玻璃，用完就退开。
 
@@ -56,7 +56,7 @@ description: Amairo 桌面图库（/c/）与手机浏览（/m/）共用的目标
 2. 玻璃上的字由护栏保证：任何作品、任何滑块档位，对比度都 ≥ 4.6（见第 5.4 节）。
 3. 组件只看三个开关（`data-motion` / `data-glass` / `data-mesh`），不自己读系统设置（见第 8 节）。
 
-## 2. Colors 【LG1 已实现，待独立签收】
+## 2. Colors 【已落地】
 
 **配色**：保留现有 8 套和本机存档（`ia-c-palette` 的 8 个 id 不变）。
 - 经典 3 套：`neutral` 美术馆中性（默认）、`paper` 温润画纸、`sage` 冷岩鼠尾草。
@@ -169,7 +169,7 @@ spacing:
     sheet-radius: 22px             # ⋯ 动作单，下拉关闭
 ```
 
-## 5. 材质与护栏 【§5.1–5.5 已实现，待独立签收】
+## 5. 材质与护栏 【§5.1–5.5 已落地】
 
 ### 5.1 三档
 
@@ -283,7 +283,7 @@ glass:
 
 沿用“贴地短影 + 柔和远影”两层纯黑阴影（`--float-s` 给工具条，`--float` 给浮层与面板）。深色加重。
 
-## 6. Shapes 【LG1 已实现，待独立签收】
+## 6. Shapes 【已落地】
 
 同心圆角：**内圆角 = 外圆角 − 内边距**。胶囊只给玻璃小控件。
 
@@ -343,7 +343,7 @@ motion:
   - 不做进场依次弹出、滑行透镜和环境光。
 - **减少动效**：全部改成直接到位或 120ms 淡入淡出。
 
-## 8. 退回规则 【LG1 已实现，色雾开关待 LG2】
+## 8. 退回规则 【LG1 已落地 · 色雾开关待 LG2】
 
 | 来源 | 开关 | 效果 |
 | --- | --- | --- |
@@ -438,7 +438,7 @@ components:
 
 **整体**：LG1、LG5 签收前，在 Windows 上复跑 `prototypes/liquid-glass/lab/blur-bench.html` 和 `prototypes/liquid-glass/lab/liquid.html` 的“测帧”，有条件的话在核显上也跑一次。标准是 p95 ≤ 16.7ms。
 
-## 13. 从 V2 迁移 【材质已实现 · 动效与看图器待 LG5】
+## 13. 从 V2 迁移 【材质已落地 · 动效与看图器待 LG5】
 
 - **`ia-c-glass`**：数值照旧读取，但含义变了。
   - 改为映射护栏后，同样的 50 会比现在更实，因为下限托住了透明的一端。

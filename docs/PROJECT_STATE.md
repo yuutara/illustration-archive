@@ -1,6 +1,6 @@
 # Illustration Archive - Project State
 
-> 最后更新：2026-12-19（Liquid Glass 视觉设计全部定稿，LG0 规范与项目文档迁移完成，LG1 已实现待提交和独立审查）。
+> 最后更新：2026-12-19（Liquid Glass 视觉升级 LG0 规范落地，LG1 `ba991fe` / `76773f2` 已获 Gemini 独立签收）。
 
 ## 阶段与分支
 
@@ -28,6 +28,8 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 1.x Fast Lane 4 项代码快赢（`e726849`：原图/缩略图 `private, no-cache` + ETag、图库去重复子查询、`ThumbnailService` 64MP 防护、作者/标签 `LikePatterns` 转义）已完成 A 级全量（Java 724 run / 0 fail）。**R5.1 X 同步头部优先（`ec36704`）**经 Claude 实施、Windows 全量回归（Java 754 run / 0 fail / 22 opt-in skipped、JS 575/575，零 DDL）及 Codex 独立复核（隔离 Java X 178/178、补充边界 2/2、JS 575/575），已按用户确认的 23/25 窗口容错与 2a 偏移游标边界获 **Codex C 级签收**（2026-12-05）。细节见 [X_LIKES_SYNC_CONSISTENCY](X_LIKES_SYNC_CONSISTENCY.md)。
 
 **R5.2 AI 稳定性（`24bfc92`）**由 Claude 按 [ROADMAP_1X](ROADMAP_1X.md#r52-ai-稳定性) 已定设计实施（「检查模型名」本轮不做，桌面默认不配备用模型）：内置模型目录、设置页主/备用模型免重启、实验模型 ID 严格校验、90 秒共享总时限内的退避重试 / 自动回退 / 熔断、并发上限 2、结构化错误契约（含 `AI_SAFETY_BLOCKED`）与可复制技术详情，零 DDL、无新依赖。经三轮独立复核（`f4d1917` → `8d8bca5` → `24bfc92`，基于 `8133041`）、Windows 全量回归（Java 795 run / 0 fail / 0 error / 22 opt-in skipped、JS 589/589）及 Codex 隔离复验（Java 专项 145/145、补充复验 5/5、JS 589/589），已于 2026-12-06 获 **Codex C 级签收**（诊断日志仅输出受控结构化字段、绝对截止时间覆盖等待前与回应后、冷却期在途重试复查熔断）。细节见 [DESKTOP_POC](DESKTOP_POC.md#ai-稳定性r522026-12-05)。
+
+**Liquid Glass LG1（材质 + 护栏 + 统一退回 + 守护测试，`ba991fe` / `76773f2`）**由 Codex 按 [DESIGN.md](../DESIGN.md) 实施：8 套配色校准与 `--glass-accent`、液态/磨砂/实色三档、线性映射护栏与模糊预算、角标去模糊、统一系统/应用退回开关及独立裁判守护测试（`c-glass-contrast.test.js` / `helpers/glass-physics.js`），零 Java/DDL 改动。经 Gemini 两轮独立复核（`ba991fe` 检出 `/c/trash.html` 液态顶栏与 `.sv-menu .danger:hover` 对比度两项 P2，均在 `76773f2` 修复并通过增量复审），JS **605/605** 全过（11,312 组 × 125 色最低对比度 `4.600258`、最透端最大余量 `0.006846`、悬停危险项 16 组最低 `4.647277`）、隔离 Chromium 冒烟通过，已于 2026-12-19 获 **Gemini 独立签收**（B 级实机观感与核显/WebView2 帧率仍待用户验收）。
 
 ## 当前授权
 
@@ -74,7 +76,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 1.x（第五轮 `R5.x`）规划见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`e726849`）已完成；1.1 核心包 **R5.1 同步头部优先（`ec36704`）与 R5.2 AI 稳定性（`24bfc92`）均已获 Codex C 级签收**，待用户在隔离验收服务做 B 级观感与文案核对（真实 MySQL 与 D 级真实 X / Gemini 另行安排）。
 
-**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行**已完成：目标规范迁入根目录 [DESIGN.md](../DESIGN.md)，`AGENTS.md` 已同步更新。**LG1（材质 + 护栏 + 统一退回 + 守护测试）** 已由 Codex 实现，JS 603/603，隔离 Chromium 冒烟通过。待用户提交后交 Gemini 独立审查，B 级实机观感与性能仍待验。签收后可选 LG2 / LG3（删除入口重接须 C 级复核）/ LG7 → LG4 / LG5 → LG6；与 R5.3 / R5.4 并行可选。
+**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行（`05d96bf`）**与 **LG1 材质、护栏与统一退回（`ba991fe` / `76773f2`）**均已落地并通过 Gemini 独立签收（JS 605/605，B 级实机观感与帧率仍待验）。下一步由用户选包：可选 **LG2（色雾画布）** / **LG3（动作表与统一下钻菜单，删除入口重接须 C 级复核）** / **LG7（离线内嵌思源黑体）** → LG4 / LG5 → LG6；与 R5.3 / R5.4 并行可选。
 
 ## 文档导航
 
