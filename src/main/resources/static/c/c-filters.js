@@ -252,7 +252,7 @@
 
     // 收起弹层：120ms 淡出并略缩（motion.css 弹层三档的“高频小浮层”），期间不接点击；不能播动画或要求减少动效时直接移除
     function dismiss(root) {
-        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const reduce = window.CMotion.reduced();
         if (typeof root.animate !== 'function' || reduce) { root.remove(); return; }
         root.style.pointerEvents = 'none';
         root.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '.98' }], { duration: 120, easing: 'ease-out', fill: 'forwards' })

@@ -117,7 +117,7 @@ function setupMobileX({ items = [], skipped = [], answer = () => [200, {}], redu
             setItem: (k, v) => app.storage.set(k, String(v))
         },
         addEventListener() { },
-        CMotion: motionStub(),
+        CMotion: { ...motionStub(), reduced: () => !!reduced },
         matchMedia: (query) => ({ matches: query.includes("reduced-motion") ? !!reduced : query.includes("min-width") ? !!wide : false })
     };
     app.motion = window.CMotion;
@@ -809,9 +809,8 @@ test("the top band is edge-to-edge glass on its own layer, with fallbacks for ol
     assert.match(mobileCss, /@supports \(\(-webkit-backdrop-filter: blur\(1px\)\) or \(backdrop-filter: blur\(1px\)\)\) \{\n    \.m-top::before \{\n        bottom: -28px;\n        background: var\(--masthead-glass\);[^}]*mask-image: linear-gradient\(#000 calc\(100% - 28px\), transparent\);/);
     assert.match(cssRule(mobileCss, ".m-top::before"), /background: var\(--paper\);/, "solid before the glass upgrade");
     assert.match(mobileCss, /@supports \(animation-timeline: scroll\(\)\) \{\n    \.m-top::before \{ animation: ia-mast-glass/);
-    const reducedBlock = mobileCss.slice(mobileCss.lastIndexOf("@media (prefers-reduced-transparency: reduce)"));
-    for (const sel of [".m-top::before", ".mx-bar", ".mx-toast", ".mx-sheet"]) assert.ok(reducedBlock.includes(sel), sel);
-    assert.match(reducedBlock, /backdrop-filter: none;/);
+    assert.match(mobileCss, /html\[data-glass="solid"\] \.m-top::before .*animation: none;/);
+    assert.doesNotMatch(mobileCss, /prefers-reduced-transparency/);
 });
 
 test("view switches are a fluid sliding pill where :has() works, and keep per-button highlights elsewhere", () => {

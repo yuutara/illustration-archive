@@ -102,7 +102,7 @@ function setup({ desktop = true, handler, mode = "light" } = {}) {
         AppShell: { refreshTrash: () => { refreshedTrash++; } },
         CTheme: { get: () => mode, set: (next, from) => { mode = next; themeSets.push([next, from]); } },
         addEventListener() {},
-        CMotion: motionStub({ timer: () => 1, clear() { } })
+        CMotion: { ...motionStub({ timer: () => 1, clear() { } }), reduced: () => false }
     };
     const context = {
         window, document, console, Date,

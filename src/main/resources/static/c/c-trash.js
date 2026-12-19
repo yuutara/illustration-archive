@@ -34,7 +34,7 @@
      * 不支持 Web Animations 或系统要求减少动效时，一切照旧瞬间完成。
      */
     const canAnimate = (node) => !!node && typeof node.animate === 'function' && typeof node.getBoundingClientRect === 'function';
-    const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const reduceMotion = () => window.CMotion.reduced();
     const departing = new WeakSet();
 
     function setCount(node, text) {

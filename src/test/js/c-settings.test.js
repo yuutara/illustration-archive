@@ -81,6 +81,10 @@ async function setup({ host = true, saved = "TRAY", accept = true, connection = 
     const motion = motionStub({ timer: () => 0, clear() { } });
     app.motion = motion;
     const window = { CMotion: motion, CTheme: { get: () => "light", set() { }, glass: () => 50, GLASS_DEFAULT: 50,
+        preferences: () => ({ material: "liquid", locked: false, reduced: false, motionLocked: false }),
+        onPreferences(fn) { app.sync = fn; },
+        setMaterial: value => looks.push(["material", value]),
+        setReducedMotion: value => looks.push(["motion", value]),
         setGlass: (level, save = true) => glass.push([String(level), save]),
         PALETTES: ["neutral", "paper", "sage", "bluehour", "firstlight", "haze", "sunset", "dusk"], palette: () => "paper", setPalette: (name, from) => looks.push(["palette", name, from]),
         TYPES: ["modern", "editorial"], type: () => "modern", setType: (name) => looks.push(["type", name]) } };
@@ -752,4 +756,21 @@ test("a refused save keeps the error and the form usable", async () => {
     await app.element("ai-model-save").listeners.get("click")();
     assert.equal(app.element("ai-model-error").textContent, "没有保存：只能选择内置模型列表里的模型。");
     assert.equal(app.element("ai-model-save").disabled, false);
+});
+
+test("appearance choices follow system overrides and distinguish user-selected solid", async () => {
+    const app = await setup();
+    const radio = app.element("material-solid"), motion = app.element("reduced-motion");
+    radio.checked = motion.checked = true;
+    radio.value = "solid";
+    radio.listeners.get("change")();
+    motion.listeners.get("change")();
+    assert.deepEqual(app.looks, [["material", "solid"], ["motion", true]]);
+    app.sync({ material: "solid", locked: false, reduced: false, motionLocked: false });
+    assert.ok(app.element("glass").disabled && !radio.disabled);
+    app.sync({ material: "solid", locked: true, reduced: true, motionLocked: true });
+    assert.ok(motion.checked && motion.disabled && radio.disabled && app.element("glass-reset").disabled);
+    assert.match(app.element("glass-off").textContent, /系统/);
+    app.sync({ material: "liquid", locked: false, reduced: false, motionLocked: false });
+    assert.ok(!motion.checked && !motion.disabled && !radio.disabled && !app.element("glass").disabled);
 });

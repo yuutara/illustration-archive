@@ -334,5 +334,5 @@ test("the thinking styles: monochrome shimmer through the text, cross-blur cards
     assert.match(css, /\.ai-line > span \{[^}]*color: transparent;[^}]*background-clip: text;[^}]*animation: ai-shimmer/);
     assert.match(css, /@keyframes ai-card-in \{ from \{ opacity: 0; filter: blur\(6px\); transform: translateY\(8px\); \} \}/);
     assert.match(css, /animation-delay: calc\(60ms \+ var\(--i, 0\) \* 85ms\)/);
-    assert.match(css, /prefers-reduced-motion: reduce\) \{\n    \.ai-line > span \{ color: var\(--muted\); background: none; \}/);
+    assert.match(css, /data-motion="reduced"\] \.ai-line > span \{ color: var\(--muted\); background: none; \}/);
 });

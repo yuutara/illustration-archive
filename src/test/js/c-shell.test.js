@@ -25,7 +25,7 @@ function shell({ host = true, selection = "", wall = null, stored = {}, reduced 
     const window = {
         UiCapabilities: { desktop: true },
         CTheme: { get: () => "dark" },
-        CMotion: { roll: (node, text) => { node.textContent = text; } },
+        CMotion: { reduced: () => reduced, roll: (node, text) => { node.textContent = text; } },
         getSelection: () => selection
     };
     if (host) window.iaDesktop = (action, value) => calls.push([action, value]);
@@ -192,7 +192,7 @@ test("non-empty trash polls through slow startup cleanup until purge finishes an
     const window = {
         UiCapabilities: { desktop: true },
         CTheme: { get: () => "dark" },
-        CMotion: { roll: (node, text) => { node.textContent = text; } },
+        CMotion: { reduced: () => false, roll: (node, text) => { node.textContent = text; } },
         getSelection: () => ""
     };
     vm.runInNewContext(source, {
@@ -245,7 +245,7 @@ test("non-empty trash stops polling immediately once startupPurgePending becomes
         window: {
             UiCapabilities: { desktop: true },
             CTheme: { get: () => "dark" },
-            CMotion: { roll: (node, text) => { node.textContent = text; } },
+            CMotion: { reduced: () => false, roll: (node, text) => { node.textContent = text; } },
             getSelection: () => ""
         },
         document: {
@@ -285,7 +285,7 @@ test("empty trash does not schedule post-purge refresh even while startupPurgePe
         window: {
             UiCapabilities: { desktop: true },
             CTheme: { get: () => "dark" },
-            CMotion: { roll: (node, text) => { node.textContent = text; } },
+            CMotion: { reduced: () => false, roll: (node, text) => { node.textContent = text; } },
             getSelection: () => ""
         },
         document: {
@@ -309,4 +309,11 @@ test("empty trash does not schedule post-purge refresh even while startupPurgePe
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(badgeNodes["nav-trash"].textContent, "");
     assert.equal(zeroTimers.filter((t) => t.delay === 16000 || t.delay === 2000).length, 0);
+});
+
+test("the mobile path cannot register a lens even if Chromium supports SVG backdrop filters", () => {
+    const window = { location: { pathname: "/m/x.html" }, chrome: {}, CSS: { supports: () => true }, ResizeObserver: class {} };
+    const document = { documentElement: { dataset: { glass: "liquid" } }, querySelector: () => null,
+        querySelectorAll() { assert.fail("mobile must never look up lens targets"); } };
+    vm.runInNewContext(source, { window, document });
 });

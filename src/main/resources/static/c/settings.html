@@ -257,23 +257,31 @@
                 <small>细衬线标题，像一本画集；装有思源宋体时中文最好看</small>
             </label>
         </div>
+        <h3 class="set-subhead look-head" id="material-label">材质</h3>
+        <div class="material-options" role="radiogroup" aria-labelledby="material-label" aria-describedby="glass-off">
+            <label><input type="radio" name="material" id="material-liquid" value="liquid">液态</label>
+            <label><input type="radio" name="material" id="material-frosted" value="frosted">磨砂</label>
+            <label><input type="radio" name="material" id="material-solid" value="solid">实色</label>
+        </div>
         <h3 class="set-subhead look-head">玻璃透明度</h3>
         <div class="set-glass">
             <label class="glass-label visually-hidden" for="glass">玻璃透明度</label>
             <div class="glass-row">
                 <span class="glass-end">更实</span>
-                <input id="glass" type="range" min="0" max="100" step="1" aria-describedby="glass-note">
+                <input id="glass" type="range" min="0" max="100" step="1" aria-describedby="glass-note glass-off">
                 <span class="glass-end">更透</span>
                 <button class="link" id="glass-reset" type="button">恢复默认</button>
             </div>
             <div class="glass-preview" aria-hidden="true">
-                <span class="glass-sample glass-mid">搜索作品、作者、标签</span>
-                <span class="glass-sample glass-pill">3 页</span>
+                <span class="glass-sample glass-pill">工具条</span>
+                <span class="glass-sample glass-mid">浮层菜单</span>
                 <span class="glass-sample glass-thick">信息面板</span>
             </div>
         </div>
-        <p class="set-note" id="glass-note">一个滑块调整应用里所有的水晶玻璃（图上的小角标、顶栏和工具条、信息栏和对话框三档一起变），以及看图器背后作品墙的模糊和浓淡。越往右越通透：深色模式下玻璃会同时压暗一点，白底作品上的字依然清楚。主题色系、文字排版和透明度都只保存在这台电脑上。</p>
-        <p class="set-note" id="glass-off" hidden>Windows 的“透明效果”已关闭，所有玻璃都显示为实色，这个滑块暂时不起作用。到 Windows 设置 → 个性化 → 颜色 打开“透明效果”后即可调整。</p>
+        <p class="set-note" id="glass-note">向右拖动，工具条、浮层和面板会一起变透，看图器背后的作品墙也会更清晰。液态会在工具条边缘折射画面，若滚动不流畅，可改用磨砂。外观偏好只保存在本机。</p>
+        <p class="set-note" id="glass-off" hidden></p>
+        <label class="set-switch look-head"><input type="checkbox" role="switch" id="reduced-motion" aria-describedby="motion-note"> 减少动效</label>
+        <p class="set-note" id="motion-note"></p>
     </section>
 
     <!-- 只有应用窗口才有托盘；回退到浏览器时没有这一项 -->

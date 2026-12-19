@@ -792,17 +792,30 @@
         glass.value = String(window.CTheme.glass());
     });
 
-    // Windows 关掉透明效果时所有玻璃都是实色：滑块变灰并说明原因
-    const noTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
-    function syncGlassAvailability() {
-        const off = noTransparency.matches;
+    const materials = ['liquid', 'frosted', 'solid'].map(value => $('material-' + value));
+    const motionSwitch = $('reduced-motion');
+    for (const radio of materials) radio.addEventListener('change', () => {
+        if (radio.checked) window.CTheme.setMaterial(radio.value);
+    });
+    motionSwitch.addEventListener('change', () => window.CTheme.setReducedMotion(motionSwitch.checked));
+    function syncAppearance({ material, locked, reduced, motionLocked }) {
+        for (const radio of materials) {
+            radio.checked = radio.value === material;
+            radio.disabled = locked;
+        }
+        const off = material === 'solid';
         glass.disabled = off;
         $('glass-reset').disabled = off;
         $('glass-off').hidden = !off;
         $('glass-note').hidden = off;
+        $('glass-off').textContent = locked ? '系统已限制透明效果或启用高对比度，材质固定为实色，暂时无法调节透明度。'
+            : off ? '当前使用实色。选择液态或磨砂后即可调节透明度。' : '';
+        motionSwitch.checked = reduced;
+        motionSwitch.disabled = motionLocked;
+        $('motion-note').textContent = motionLocked ? '系统已关闭动画效果，应用会跟随系统减少动效。' : '减少滑动、回弹和数字翻转等效果。';
     }
-    noTransparency.addEventListener('change', syncGlassAvailability);
-    syncGlassAvailability();
+    window.CTheme.onPreferences(syncAppearance);
+    syncAppearance(window.CTheme.preferences());
 
     loadConnection();
     loadSettings();

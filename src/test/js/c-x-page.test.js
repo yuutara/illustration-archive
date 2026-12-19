@@ -94,7 +94,7 @@ function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabi
         if (answered.next) app.progress = answered.next;
         return reply(answered.status, answered.body);
     };
-    const window = { CTheme: { get: () => "light", set() { } }, UiCapabilities: capabilities, scrollTo() { }, CMotion: motionStub({ timer: (fn, ms) => context.setTimeout(fn, ms), clear() { } }) };
+    const window = { CTheme: { get: () => "light", set() { } }, UiCapabilities: capabilities, scrollTo() { }, CMotion: { ...motionStub({ timer: (fn, ms) => context.setTimeout(fn, ms), clear() { } }), reduced: () => false } };
     const keys = [];
     // 等待授权时页面每隔一会儿再读一次状态；测试里手动触发，不留真实计时器
     const timers = [];

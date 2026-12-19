@@ -2,12 +2,7 @@
  * C 图库 · 浅色 / 深色、主题色系、文字排版与玻璃透明度：在 <head> 里同步执行，首屏就用对的配色和字体，避免闪一下。
  * 主题固定为静展；选择只保存在本机浏览器，浅色 / 深色首次使用跟随系统设置。
  *
- * 水灵水晶玻璃（V2）：设置页“外观”一个 0–100 的滑块管全部玻璃，越往右越通透，每一项都单调变化、没有回头：
- *   薄 / 中 / 厚三档底色不透明度（--a1 / --a2 / --a3）：浅色 .82→.45→.18 / .88→.50→.22 / .92→.55→.27，
- *                                                    深色 .74→.34→.18 / .80→.40→.22 / .84→.44→.27；
- *   背景提饱和 195%→215%（--sat）、对比度 1.06→1.10（--con）；
- *   亮度（--bri）：浅色清亮水晶 1.06→1.10，深色熏黑水晶 0.84→0.74（越透压得越暗，白底作品上的字依然清楚）。
- * 系统开启“降低透明度”时三档底色托底到 .80 / .84 / .88。看图器背后作品墙的模糊和纱的浓淡（--veil-blur / --veil-a）跟着同一个滑块走。
+ * 三档玻璃共享滑块。每套配色的最透端由独立的最坏背景测试核对。
  */
 (function () {
     'use strict';
@@ -50,29 +45,37 @@
         return value !== null && value !== '' && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : GLASS_DEFAULT;
     };
 
-    const GLASS = {
-        light: { a1: [0.82, 0.45, 0.18], a2: [0.88, 0.50, 0.22], a3: [0.92, 0.55, 0.27], bri: [1.06, 1.08, 1.10] },
-        dark: { a1: [0.74, 0.34, 0.18], a2: [0.80, 0.40, 0.22], a3: [0.84, 0.44, 0.27], bri: [0.84, 0.79, 0.74] },
-        sat: [195, 205, 215],
-        con: [1.06, 1.08, 1.10]
+    // DESIGN §5.3。浮层与面板允许相同的文字角色，因此共用下限。
+    const FLOORS = {
+        //          浅工具 / 浅浮层 / 深工具 / 深浮层
+        neutral:    [.330, .595, .320, .625],
+        paper:      [.330, .590, .385, .540],
+        sage:       [.385, .630, .375, .585],
+        bluehour:   [.420, .605, .350, .490],
+        firstlight: [.415, .605, .345, .500],
+        haze:       [.405, .615, .345, .490],
+        sunset:     [.420, .585, .350, .510],
+        dusk:       [.390, .585, .350, .505]
     };
-    // 降低透明度时的托底：三档都不低于 .80
-    const SOLID_FLOOR = { a1: 0.80, a2: 0.84, a3: 0.88 };
-    // 三个点（0 / 50 / 100）之间分两段直线插值
-    const lerp3 = (points, k) => (k <= 0.5 ? points[0] + (points[1] - points[0]) * (k / 0.5) : points[1] + (points[2] - points[1]) * ((k - 0.5) / 0.5));
-    const fixed = (n, digits = 3) => Math.round(n * 10 ** digits) / 10 ** digits;
-
-    function glassModel(level, mode, solid = false) {
+    const TIERS = {
+        chrome:  { light: .86, dark: .84, blur: [22, 28, 32] },
+        popover: { light: .90, dark: .88, blur: [30, 36, 40] },
+        panel:   { light: .94, dark: .92, blur: [34, 40, 44] }
+    };
+    const mobile = /^\/m(?:\/|$)/.test(window.location?.pathname);
+    function glassModel(level, mode, name = palette, solid = false) {
         const k = glassLevel(level) / 100;
-        const t = GLASS[mode];
-        const out = { k };
-        for (const tier of ['a1', 'a2', 'a3']) {
-            const a = lerp3(t[tier], k);
-            out[tier] = fixed(solid ? Math.max(a, SOLID_FLOOR[tier]) : a);
+        const out = {};
+        for (const [tier, spec] of Object.entries(TIERS)) {
+            const floor = FLOORS[name][(mode === 'dark' ? 2 : 0) + (tier === 'chrome' ? 0 : 1)];
+            // 下限三位、滑块两位，保留五位即可精确表达整条曲线。
+            const a = solid ? 1 : Number((floor + (spec[mode] - floor) * (1 - k)).toFixed(5));
+            const [lo, mid, hi] = spec.blur;
+            const base = k <= .5 ? lo + (mid - lo) * k * 2 : mid + (hi - mid) * (k * 2 - 1);
+            const radius = mobile ? (tier === 'chrome' ? 14 : 20) : Math.round(base);
+            const blur = solid ? 0 : Math.round(radius * Math.max(.45, Math.min(1, (1 - a) / .5)));
+            out[tier] = { a, blur };
         }
-        out.sat = Math.round(lerp3(GLASS.sat, k));
-        out.con = fixed(lerp3(GLASS.con, k));
-        out.bri = fixed(lerp3(t.bri, k));
         return out;
     }
 
@@ -86,21 +89,58 @@
         return { blur: Math.round(blur * 10) / 10, alpha: Math.round(alpha * 1000) / 1000 };
     }
 
-    const noTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
-
+    const MATERIALS = ['liquid', 'frosted', 'solid'];
+    const MATERIAL_KEY = 'ia-c-material';
+    const MOTION_KEY = 'ia-c-reduced-motion';
+    let material = mobile ? 'frosted' : pick(stored(MATERIAL_KEY), MATERIALS);
+    let reduced = stored(MOTION_KEY) === 'true';
+    const opaque = ['prefers-reduced-transparency: reduce', 'prefers-contrast: more', 'forced-colors: active']
+        .map(query => matchMedia('(' + query + ')'));
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    const listeners = new Set();
+    function preferences() {
+        const locked = opaque.some(m => m.matches);
+        return { material: locked ? 'solid' : material, locked, reduced: calm.matches || reduced, motionLocked: calm.matches };
+    }
+    // 缓存每种透明度的平铺噪点。只随机灰度，固定 alpha，拖动时不重新采样。
+    const tiles = new Map();
+    function grain(alpha) {
+        if (tiles.has(alpha)) return tiles.get(alpha);
+        const canvas = document.createElement?.('canvas');
+        if (!canvas?.getContext) return 'none';
+        canvas.width = canvas.height = 96;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return 'none';
+        const pixels = ctx.createImageData(96, 96);
+        for (let i = 0; i < pixels.data.length; i += 4) {
+            pixels.data.fill(Math.random() * 255, i, i + 3);
+            pixels.data[i + 3] = Math.round(alpha * 255);
+        }
+        ctx.putImageData(pixels, 0, 0);
+        const tile = 'url(' + canvas.toDataURL() + ')';
+        tiles.set(alpha, tile);
+        return tile;
+    }
+    const GRAIN = { light: .035, dark: .045 };
     function applyGlass() {
-        const g = glassModel(glass, current, noTransparency.matches);
+        const prefs = preferences();
+        const solid = prefs.material === 'solid';
+        root.dataset.glass = prefs.material;
+        root.dataset.motion = prefs.reduced ? 'reduced' : 'normal';
+        root.dataset.mesh = 'static';
         const set = (name, value) => root.style.setProperty(name, String(value));
-        set('--k', g.k);
-        set('--a1', g.a1);
-        set('--a2', g.a2);
-        set('--a3', g.a3);
-        set('--sat', g.sat + '%');
-        set('--con', g.con);
-        set('--bri', g.bri);
+        for (const [tier, { a, blur }] of Object.entries(glassModel(glass, current, palette, solid))) {
+            set('--' + tier + '-a', a);
+            set('--' + tier + '-blur', blur + 'px');
+        }
+        set('--grain-img', solid ? 'none' : grain(GRAIN[current]));
         const v = veilOf(glass);
-        set('--veil-blur', v.blur + 'px');
-        set('--veil-a', v.alpha);
+        set('--veil-blur', (solid ? 0 : v.blur) + 'px');
+        set('--veil-a', solid ? 1 : v.alpha);
+    }
+    function preferencesChanged() {
+        applyGlass();
+        listeners.forEach(fn => fn(preferences()));
     }
 
     // startViewTransition 的回调要到下一帧才执行，所以当前选择单独记着：切换后立刻读取也要拿到新值
@@ -110,7 +150,10 @@
     let glass = glassLevel(stored(GLASS_KEY));
     apply();
     applyGlass();
-    if (noTransparency.addEventListener) noTransparency.addEventListener('change', applyGlass);
+    for (const media of [...opaque, calm]) {
+        if (media.addEventListener) media.addEventListener('change', preferencesChanged);
+        else media.addListener?.(preferencesChanged);
+    }
 
     /*
      * from：点下的按钮或选择卡。有它时新配色从那里以一个软边圆形扩散开（约 0.4 秒，motion.css 的 ia-theme-vt）；
@@ -121,7 +164,7 @@
     function transition(change, from) {
         if (!document.startViewTransition) { change(); return; }
         const seq = ++transitionSeq;
-        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const reduced = root.dataset.motion === 'reduced';
         const cls = reduced ? 'ia-theme-fade' : 'ia-theme-vt';
         const r = !reduced && from && typeof from.getBoundingClientRect === 'function' ? from.getBoundingClientRect() : null;
         if (r && r.width) {
@@ -153,6 +196,20 @@
         },
         glass: () => glass,
         GLASS_DEFAULT,
+        preferences,
+        onPreferences(fn) { listeners.add(fn); },
+        setMaterial(value) {
+            if (mobile || !MATERIALS.includes(value) || preferences().locked) return;
+            material = value;
+            store(MATERIAL_KEY, value);
+            preferencesChanged();
+        },
+        setReducedMotion(value) {
+            if (calm.matches) return;
+            reduced = !!value;
+            store(MOTION_KEY, String(reduced));
+            preferencesChanged();
+        },
         // 拖动时 save 为 false，只改画面；松手再存
         setGlass(level, save = true) {
             glass = glassLevel(level);
@@ -164,7 +221,7 @@
         setPalette(name, from) {
             if (!PALETTES.includes(name) || name === palette) return;
             palette = name;
-            transition(apply, from);
+            transition(() => { apply(); applyGlass(); }, from);
             store(PALETTE_KEY, name);
         },
         TYPES,
@@ -175,7 +232,7 @@
             transition(apply);
             store(TYPE_KEY, name);
         },
-        _internal: { GLASS, SOLID_FLOOR, glassLevel, glassModel, lerp3, veilOf }
+        _internal: { GRAIN, glassLevel, glassModel, veilOf }
     };
 })();
 
@@ -198,7 +255,7 @@
     const OUT = 'cubic-bezier(.23, 1, .32, 1)';
     const BOUNCY = 'cubic-bezier(.34, 1.56, .64, 1)';
     const SHAKE = 'cubic-bezier(.36, .07, .19, .97)';
-    const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = () => document.documentElement.dataset.motion === 'reduced';
     const live = (el) => typeof el.animate === 'function' && !reduced();
     const span = (cls, text) => {
         const s = document.createElement('span');
@@ -228,7 +285,7 @@
         el.replaceChildren(span('visually-hidden', text), shown);
     }
 
-    // flat：卡片里的页码只上下平移，不做 3D 翻转、不加模糊（角标本身是玻璃）
+    // flat：卡片里的页码只上下平移，不做 3D 翻转、不加模糊
     function digitIn(d, up, flat) {
         const from = flat ? { transform: `translateY(${up ? 70 : -70}%)`, opacity: 0 }
             : { transform: `translateY(${up ? 62 : -62}%) rotateX(${up ? -80 : 80}deg) scale(.92)`, filter: 'blur(2px)', opacity: 0 };

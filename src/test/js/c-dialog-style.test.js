@@ -47,41 +47,39 @@ test("a dialog is glass, and nothing around it stops the glass from reaching the
     const sheet = theme.match(/html\[data-look="quiet"\] \.sheet \{[^}]*\}/)[0];
     assert.match(sheet, /background: var\(--sheet-bg\)/);
     assert.match(sheet, /backdrop-filter: var\(--gl-blur-panel\)/);
-    assert.match(sheet, /border-radius: 18px/);
+    assert.match(sheet, /border-radius: 22px/);
     const scrim = theme.match(/html\[data-look="quiet"\] \.sheet-backdrop \{[^}]*\}/)[0];
     assert.doesNotMatch(scrim, /backdrop-filter|filter:/, "a filter on the scrim would cut the sheet off from the page");
     assert.match(theme, /\.sheet-backdrop\[hidden\] \{ opacity: 1;/, "so would fading it with opacity");
-    assert.match(theme, /prefers-reduced-transparency: reduce\) \{\n[^\n]*\.sheet[^\n]*background: var\(--card\)/);
+    assert.match(theme, /data-glass="solid"\] \{[^}]*--gl-blur-panel: none;/);
 });
 
 
-// 信息栏、编辑面板、对话框是厚档水晶：底色跟着滑块的 --a3，悬浮 18px 圆角，小字和链接用面板专用的深一档颜色
-test("text panels are thick crystal that follows the slider, floating with 18px corners", () => {
-    assert.match(theme, /:is\(\.sheet, \.sv-editor, \.sv-info\) \{ --muted: var\(--sheet-muted\); --faint: var\(--sheet-muted\); --accent-text: var\(--sheet-accent\); \}/);
+test("text panels are panel glass that follows the slider, floating with 22px corners", () => {
+    assert.match(theme, /\.sheet, \.sv-editor, \.sv-info[^}]*--accent-text: var\(--glass-accent\);/);
     for (const panel of ["sv-info", "sv-editor"]) {
         const rule = theme.match(new RegExp(`html\\[data-look="quiet"\\] \\.${panel} \\{[^}]*\\}`))[0];
         assert.match(rule, /top: 10px; right: 10px; bottom: 10px;/, panel);
-        assert.match(rule, /border-radius: 18px/, panel);
+        assert.match(rule, /border-radius: 22px/, panel);
         assert.match(rule, /background: var\(--panel-bg\)/, panel);
         assert.match(rule, /backdrop-filter: var\(--gl-blur-panel\)/, panel);
     }
     const css = block('html[data-look="quiet"]');
-    assert.match(value(css, "--panel-bg"), /var\(--a3\)\)$/);
-    assert.match(value(css, "--sheet-bg"), /var\(--a3\)\)$/);
+    assert.match(value(css, "--panel-bg"), /var\(--gl-bg-panel\)$/);
+    assert.match(value(css, "--sheet-bg"), /var\(--gl-bg-panel\)$/);
 });
 
 test("the glass slider reaches all glass", () => {
     const css = block('html[data-look="quiet"]');
-    for (const token of ["--gl-bg", "--gl-bg-hover", "--gl-bg-panel", "--gl-bg-bar", "--masthead-glass"]) {
-        assert.match(value(css, token), /var\(--a[123]\)/, `${token} follows a slider tier`);
+    for (const [token, tier] of [["--gl-bg", "chrome"], ["--gl-bg-bar", "popover"], ["--gl-bg-panel", "panel"]]) {
+        assert.ok(value(css, token).includes("--" + tier + "-a"));
     }
-    assert.match(value(block('html[data-look="quiet"][data-mode="dark"]'), "--masthead-glass"), /var\(--a2\)/);
+    assert.equal(value(css, "--masthead-glass"), "var(--gl-bg)");
     const viewer = block('html[data-look="quiet"] :is(.viewer, .ctx-menu)');
-    assert.equal(value(viewer, "--gd-bg"), "var(--gl-bg-bar)");
-    assert.equal(value(viewer, "--gd-bg-panel"), "var(--gl-bg-panel)");
+    assert.equal(value(viewer, "--gd-bg"), "var(--gl-bg)");
     assert.equal(value(viewer, "--v-bg"), "rgb(var(--veil-rgb))", "the viewer follows the palette");
     // 看图器背后的纱：模糊和浓淡也由滑块给出；关掉透明效果时不画
     assert.match(theme, /background-color: rgb\(var\(--veil-rgb\) \/ calc\(var\(--veil-a, [\d.]+\) \* var\(--veil-o\)\)\)/);
     assert.match(theme, /backdrop-filter: blur\(calc\(var\(--veil-blur, \d+px\) \* var\(--veil-o\)\)\)/);
-    assert.match(theme, /@media not \(prefers-reduced-transparency: reduce\) \{\n    html\[data-look="quiet"\] \.viewer \{ background-color: transparent;/);
+    assert.match(theme, /:not\(\[data-glass="solid"\]\) \.viewer \{ background-color: transparent;/);
 });

@@ -179,10 +179,11 @@ html[data-mode="dark"] .hold::before { background: rgb(0 0 0 / .32); }
 /* 位移、缩放、回弹全部取消，只保留不超过 120ms 的淡入淡出，状态变化仍然可见 */
 @media (prefers-reduced-motion: reduce) {
     @view-transition { navigation: none; }
-    *, *::before, *::after {
-        transition-property: opacity, color, background-color, border-color, box-shadow !important;
-        transition-duration: 120ms !important;
-        transition-delay: 0s !important;
-        animation: none !important;
-    }
+}
+/* 系统和应用偏好共用同一出口。跨文档导航的 @view-transition 仅接受媒体查询。 */
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
+    transition-duration: 120ms !important;
+    transition-delay: 0s !important;
+    animation: none !important;
 }

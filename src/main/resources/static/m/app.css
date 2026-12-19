@@ -1,5 +1,5 @@
 /*
- * 手机版：和桌面同一套静展 V2 令牌（theme-quiet.css：三套配色 × 浅 / 深、三档水灵水晶玻璃、两套轻字重排版）
+ * 手机版：和桌面同一套静展令牌（theme-quiet.css：八套配色 × 浅 / 深、最高磨砂、两套轻字重排版）
  * 和动效曲线（motion.css），这里只做手机上的排版。作品墙是两列封面；详情页按原图比例竖排，长按能拿到原图。
  *
  * 安卓微信的性能底线：玻璃只给浮在内容上的少数几层——顶栏、底部操作条、提示条、确认抽屉，同屏最多三四块；
@@ -39,7 +39,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     z-index: 20;
     isolation: isolate;
     padding-top: env(safe-area-inset-top, 0px);
-    text-shadow: var(--gl-text-shadow);
+    text-shadow: none;
 }
 
 .m-top::before {
@@ -55,8 +55,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
     .m-top::before {
         bottom: -28px;
         background: var(--masthead-glass);
-        -webkit-backdrop-filter: var(--gl-blur-l);
-        backdrop-filter: var(--gl-blur-l);
+        -webkit-backdrop-filter: var(--gl-blur-s);
+        backdrop-filter: var(--gl-blur-s);
         -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
         mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
     }
@@ -187,7 +187,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     position: relative;
     display: block;
     overflow: hidden;
-    border-radius: 12px;
+    border-radius: 10px;
     background: var(--paper-2);
     box-shadow: var(--art-edge);
     transition: transform .39s var(--fx-snappy), box-shadow .2s ease;
@@ -241,7 +241,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     padding: 3px 7px;
     border-radius: 999px;
     color: #fff;
-    background: rgba(0, 0, 0, .55);
+    background: rgb(18 18 22 / .62);
     font-size: 11px;
     line-height: 1.4;
     pointer-events: none;
@@ -546,7 +546,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     height: 24px;
     border-radius: 50%;
     border: 1.8px solid #fff;
-    background: rgba(20, 20, 19, .42);
+    background: rgb(18 18 22 / .62);
     box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
     transition: background-color .15s, border-color .15s, transform .39s var(--fx-snappy);
 }
@@ -675,7 +675,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     color: var(--ink);
     background: var(--card);
     box-shadow: var(--gl-edge), var(--gl-line), var(--drop);
-    text-shadow: var(--gl-text-shadow);
+    text-shadow: none;
 }
 
 .mx-bar-count {
@@ -819,11 +819,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
     width: 100%;
     max-width: 380px;
     padding: 18px;
-    border-radius: 18px;
+    border-radius: 22px;
     color: var(--ink);
     background: var(--card);
     box-shadow: var(--sheet-shadow);
-    text-shadow: var(--gl-text-shadow);
+    text-shadow: none;
 }
 
 .mx-sheet h2 {
@@ -859,7 +859,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     .mx-sheet {
         max-width: none;
         padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px));
-        border-radius: 24px 24px 0 0;
+        border-radius: 22px 22px 0 0;
         touch-action: none;
         -webkit-user-select: none;
         user-select: none;
@@ -900,7 +900,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     color: var(--ink);
     font-size: 13px;
     box-shadow: var(--gl-edge), var(--gl-line), var(--drop);
-    text-shadow: var(--gl-text-shadow);
+    text-shadow: none;
     /* 手指按住就能拖走：不让页面滚动抢手势 */
     touch-action: none;
     -webkit-user-select: none;
@@ -937,17 +937,15 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 @keyframes mx-undo-timer { to { transform: scaleX(0); } }
 
-@media (prefers-reduced-motion: reduce) {
-    .mx-toast-timer { display: none; }
-}
+html[data-motion="reduced"] .mx-toast-timer { display: none; }
 
-/* 水灵水晶：操作条、提示条是中档，确认抽屉是厚档（和桌面同一组令牌）。旧内核不认 backdrop-filter 时保留上面的实色卡片 */
+/* 操作条、提示条是工具条档，确认抽屉是厚档（和桌面同一组令牌）。旧内核不认 backdrop-filter 时保留上面的实色卡片 */
 @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     .mx-bar,
     .mx-toast {
-        background: var(--gl-bg-bar);
-        -webkit-backdrop-filter: var(--gl-blur-l);
-        backdrop-filter: var(--gl-blur-l);
+        background: var(--gl-bg);
+        -webkit-backdrop-filter: var(--gl-blur-s);
+        backdrop-filter: var(--gl-blur-s);
     }
 
     .mx-sheet {
@@ -957,18 +955,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     }
 }
 
-@media (prefers-reduced-transparency: reduce) {
-    .m-top::before,
-    .mx-bar,
-    .mx-toast,
-    .mx-sheet {
-        background: var(--card);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-
-    .m-top::before { background: var(--paper); }
-}
+html[data-glass="solid"] .m-top::before { bottom: 0; mask-image: none; animation: none; }
 
 @media (min-width: 720px) {
     /* 居中不用 transform：升起 / 落下的位移要用到它 */

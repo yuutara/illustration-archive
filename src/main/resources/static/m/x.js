@@ -43,7 +43,7 @@
     const EASE_EXIT = 'cubic-bezier(.4, 0, 1, 1)';
     const EASE_POP = 'cubic-bezier(.34, 1.56, .64, 1)';
     const canAnimate = (node) => !!node && typeof node.animate === 'function';
-    const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const reduceMotion = () => window.CMotion.reduced();
     const FADE_IN = [{ opacity: 0 }, { opacity: 1 }];
     const FADE_OUT = [{ opacity: 1 }, { opacity: 0 }];
     const leaving = new Map();

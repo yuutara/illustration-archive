@@ -133,6 +133,7 @@ function createFxEnv({ selecting = false, reducedMotion = false } = {}) {
     const byId = { wall, batchbar, "bb-count": bbCount, toast };
     const docListeners = new Map();
     const winListeners = new Map();
+    html.dataset.motion = reducedMotion ? "reduced" : "normal";
     const document = {
         documentElement: html,
         body,
@@ -314,7 +315,7 @@ function createFxEnv({ selecting = false, reducedMotion = false } = {}) {
     };
 }
 
-test("CSS avoids global fx-dragging invalidation and scopes card glass blur/masks to visible states", () => {
+test("CSS avoids global fx-dragging invalidation and keeps glass off card controls", () => {
     const fxCss = readStatic("fx.css");
     const galleryCss = readStatic("gallery.css");
     assert.doesNotMatch(fxCss, /body\.fx-dragging\s*,/);
@@ -324,8 +325,7 @@ test("CSS avoids global fx-dragging invalidation and scopes card glass blur/mask
     assert.match(fxCss, /\.fx-drag-shield\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
 
     assert.doesNotMatch(fxCss, /\.fx-wall\.fx-mat-glass\s+:is\(\.piece-edit,\s*\.mark,\s*\.piece-check\)::before/);
-    assert.match(fxCss, /\.fx-wall\.fx-mat-glass\s+:where\(\.piece:hover,\s*\.piece:focus-within\)\s+\.piece-edit/);
-    assert.match(fxCss, /\.fx-wall\.fx-mat-glass\s+:where\(\.piece:hover,\s*\.is-selecting\)\s+\.piece-check/);
+    assert.doesNotMatch(fxCss, /backdrop-filter:/);
 
     assert.match(galleryCss, /\.piece\s*\{[^}]*content-visibility:\s*auto;\s*contain-intrinsic-block-size:\s*auto\s+280px;/s);
     assert.match(galleryCss, /\.piece:is\(:hover,\s*:focus-within,\s*\.fx-raised,\s*\.fx-pulled,\s*\.fx-decking,\s*\.is-fresh,\s*\.is-selected\)\s*\{\s*content-visibility:\s*visible;\s*\}/);

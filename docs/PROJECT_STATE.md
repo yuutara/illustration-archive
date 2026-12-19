@@ -1,6 +1,6 @@
 # Illustration Archive - Project State
 
-> 最后更新：2026-12-19（Liquid Glass 视觉设计全部定稿，LG0 规范与项目文档迁移完成，准备由 Codex 启动 LG1）。
+> 最后更新：2026-12-19（Liquid Glass 视觉设计全部定稿，LG0 规范与项目文档迁移完成，LG1 已实现待提交和独立审查）。
 
 ## 阶段与分支
 
@@ -74,7 +74,7 @@ R4.7 P0 启动打点、P1 启动优化和使用说明 Fast Lane（`3ee6829`）�
 
 1.x（第五轮 `R5.x`）规划见 [ROADMAP_1X](ROADMAP_1X.md)，不新增任何授权。Fast Lane 4 项代码快赢（`e726849`）已完成；1.1 核心包 **R5.1 同步头部优先（`ec36704`）与 R5.2 AI 稳定性（`24bfc92`）均已获 Codex C 级签收**，待用户在隔离验收服务做 B 级观感与文案核对（真实 MySQL 与 D 级真实 X / Gemini 另行安排）。
 
-**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行**已完成：目标规范迁入根目录 [DESIGN.md](../DESIGN.md)，`AGENTS.md` 已同步更新。下一步按序推进：**LG1（材质 + 护栏 + 统一退回 + 守护测试，用户指定先由 Codex 开工）** → LG2 / LG3（删除入口重接须 C 级复核）/ LG7 → LG4 / LG5 → LG6；与 R5.3 / R5.4 并行可选。
+**Liquid Glass 视觉升级（LG0–LG7）**已于 2026-12-19 完成全部设计决策与主原型定稿（Q1–Q9、Q2′ 映射默认 50、Q6′ 液态含顶栏浮动胶囊、Q9′ 思源黑体，原型在 [prototypes/liquid-glass](../prototypes/liquid-glass/PROGRESS.md)）。**LG0 规范先行**已完成：目标规范迁入根目录 [DESIGN.md](../DESIGN.md)，`AGENTS.md` 已同步更新。**LG1（材质 + 护栏 + 统一退回 + 守护测试）** 已由 Codex 实现，JS 603/603，隔离 Chromium 冒烟通过。待用户提交后交 Gemini 独立审查，B 级实机观感与性能仍待验。签收后可选 LG2 / LG3（删除入口重接须 C 级复核）/ LG7 → LG4 / LG5 → LG6；与 R5.3 / R5.4 并行可选。
 
 ## 文档导航
 

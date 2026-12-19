@@ -1,7 +1,7 @@
 /*
  * C 图库 · 动效与材质层（来自 prototypes/desktop-ui/b-gallery/fx.js，已验收的交互原样保留）
  * 通过 c-gallery.js 的可选挂钩（window.GalleryFx）介入：循环牌堆、拖动浏览、卡片牵引、整组层级、看图器飞入飞出。
- * 与原型的区别只有一处：设置固定为验收时的组合，没有实验面板，也不读写本机存储；玻璃折射关闭（不让作品颜色被放大）。
+ * 动效固定为验收时的组合。材质与折射由 theme-mode.js 和 shell.js 统一管理。
  */
 (function () {
     'use strict';
@@ -20,7 +20,7 @@
         ['press', '按压反馈', '按下微缩、松开按弹簧回弹；墨色按钮加一道釉面高光'],
         ['select', '选择反馈', '勾选圆点弹出、描边展开；全选时按位置依次点亮'],
         ['bar', '批量操作条', '从底部弹起；计数跳动；悬停高亮在按钮间滑动'],
-        ['popover', '浮层与提示', '从触发按钮的位置展开；亚克力材质；对话框加烟雾遮罩'],
+        ['popover', '浮层与提示', '从触发按钮的位置展开；对话框加烟雾遮罩'],
         ['wall', '作品墙', '筛选、换密度时作品滑到新位置；主色占位后渐显；悬停投影取作品色'],
         ['stack', '多页叠卡与滑动换页', '多图作品是一叠循环的牌，角标显示当前页；按住左右拖动连续翻看，向左是后一页，向右是前一页，松手时落定'],
         ['tether', '卡片牵引', '按住卡片侧向短拉：卡片离开原位、倾斜抬起，越远越费力，松手平稳归位'],
@@ -29,7 +29,6 @@
         ['masthead', '顶栏材质', '滚动时顶栏半透明模糊，作品从下方透出']
     ];
     const EXTRAS = [
-        ['refract', '玻璃折射', '液态玻璃边缘按透镜折射背后的画面（仅 Chromium 内核）'],
         ['sheen', '光泽与微倾', '悬停作品时，一道柔光随鼠标移动，画作朝鼠标方向轻轻倾斜'],
         ['inertia', '松手惯性（实验）', '放大后拖动图片，松手继续滑行一小段']
     ];
@@ -37,12 +36,12 @@
     const DEFAULTS = {
         version: 'on',
         areas: Object.fromEntries(AREAS.map(([k]) => [k, true])),
-        material: 'glass', refract: true, sheen: false, inertia: false, reduce: false
+        sheen: false, inertia: false, reduce: false
     };
 
     // 正式页面：固定为验收组合，不读本机存储
     const LOCKED = true;
-    const LOCKED_CFG = { ...DEFAULTS, refract: false, sheen: true };
+    const LOCKED_CFG = { ...DEFAULTS, sheen: true };
 
     function load() {
         if (LOCKED) return structuredClone(LOCKED_CFG);
@@ -59,15 +58,12 @@
 
     let cfg = load();
     const has = (k) => root.classList.contains('fx-' + k);
-    const systemReduce = matchMedia('(prefers-reduced-motion: reduce)');
-    const reduced = () => systemReduce.matches || root.classList.contains('fx-reduce');
+    const reduced = () => root.dataset.motion === 'reduced' || root.classList.contains('fx-reduce');
 
     function apply() {
         const on = cfg.version === 'on';
         root.classList.toggle('fx-on', on);
         AREAS.forEach(([k]) => root.classList.toggle('fx-' + k, on && !!cfg.areas[k]));
-        ['solid', 'acrylic', 'glass'].forEach((m) => root.classList.toggle('fx-mat-' + m, on && cfg.material === m));
-        root.classList.toggle('fx-refract', on && cfg.refract && cfg.material === 'glass');
         root.classList.toggle('fx-sheen', on && cfg.sheen);
         root.classList.toggle('fx-inertia', on && cfg.inertia);
         root.classList.toggle('fx-reduce', cfg.reduce);
@@ -77,7 +73,6 @@
         syncPanel();
         tagWall();
         placeIndicators(true);
-        lenses.forEach((l) => l.update());
     }
 
     /* ---------------- 作品墙：FLIP 重排、主色占位、渐显 ---------------- */
@@ -303,88 +298,6 @@
     new MutationObserver(() => { if (api.viewer.hidden) hideToolGlider(); }).observe(api.viewer, { attributes: true, attributeFilter: ['hidden'] });
     new MutationObserver(() => { if ($('batchbar').hidden) hideBarGlider(); }).observe($('batchbar'), { attributes: true, attributeFilter: ['hidden'] });
 
-    /* ---------------- 液态玻璃：按控件形状生成透镜位移图，作为 backdrop-filter 使用 ---------------- */
-
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const defsHost = document.createElementNS(svgNS, 'svg');
-    defsHost.setAttribute('width', '0');
-    defsHost.setAttribute('height', '0');
-    defsHost.setAttribute('aria-hidden', 'true');
-    defsHost.style.position = 'absolute';
-    document.body.appendChild(defsHost);
-
-    // 圆角矩形内侧 bezel 宽度内，采样点向内偏移，越靠边偏移越大：边缘把背后的画面“弯”进来，像一块凸透镜
-    function lensMap(w, h, radius, bezel) {
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        const data = ctx.createImageData(w, h);
-        const d = data.data;
-        const cx = w / 2, cy = h / 2, hx = w / 2 - radius, hy = h / 2 - radius;
-        for (let y = 0; y < h; y++) {
-            for (let x = 0; x < w; x++) {
-                const px = x + 0.5 - cx, py = y + 0.5 - cy;
-                const qx = Math.abs(px) - hx, qy = Math.abs(py) - hy;
-                const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-                const sd = Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - radius;
-                const inside = -sd;
-                let nx = 0, ny = 0, mag = 0;
-                if (inside >= 0 && inside < bezel) {
-                    if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy) || 1; nx = Math.sign(px) * qx / l; ny = Math.sign(py) * qy / l; }
-                    else if (qx > qy) nx = Math.sign(px);
-                    else ny = Math.sign(py);
-                    const t = 1 - inside / bezel;
-                    mag = t * t;
-                }
-                const i = (y * w + x) * 4;
-                d[i] = 128 - nx * mag * 127;
-                d[i + 1] = 128 - ny * mag * 127;
-                d[i + 2] = 128;
-                d[i + 3] = 255;
-            }
-        }
-        ctx.putImageData(data, 0, 0);
-        return canvas.toDataURL();
-    }
-
-    function lens(el, id, scale) {
-        const filter = document.createElementNS(svgNS, 'filter');
-        filter.id = id;
-        filter.setAttribute('filterUnits', 'userSpaceOnUse');
-        filter.setAttribute('primitiveUnits', 'userSpaceOnUse');
-        filter.setAttribute('color-interpolation-filters', 'sRGB');
-        filter.setAttribute('x', '0');
-        filter.setAttribute('y', '0');
-        const image = document.createElementNS(svgNS, 'feImage');
-        image.setAttribute('x', '0');
-        image.setAttribute('y', '0');
-        image.setAttribute('preserveAspectRatio', 'none');
-        image.setAttribute('result', 'map');
-        const disp = document.createElementNS(svgNS, 'feDisplacementMap');
-        disp.setAttribute('in', 'SourceGraphic');
-        disp.setAttribute('in2', 'map');
-        disp.setAttribute('scale', String(scale));
-        disp.setAttribute('xChannelSelector', 'R');
-        disp.setAttribute('yChannelSelector', 'G');
-        filter.append(image, disp);
-        defsHost.appendChild(filter);
-        let size = '';
-        const update = () => {
-            if (!has('refract')) return;
-            const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
-            if (!w || !h || size === w + 'x' + h) return;
-            size = w + 'x' + h;
-            const radius = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || h / 2, h / 2);
-            [filter, image].forEach((n) => { n.setAttribute('width', w); n.setAttribute('height', h); });
-            image.setAttribute('href', lensMap(w, h, radius, Math.min(h / 2, 16)));
-            el.classList.add('fx-lens-ready');
-        };
-        new ResizeObserver(update).observe(el);
-        return { update };
-    }
-    const lenses = [lens($('batchbar'), 'fx-lens-bar', 26), lens(document.querySelector('.sv-top-right'), 'fx-lens-tools', 20)];
-
     /* ---------------- 提示更新（已选数量由 CMotion.roll 逐位翻转，这里不再整体跳动） ---------------- */
 
     new MutationObserver((records) => {
@@ -463,8 +376,7 @@
      * 看图器背后是模糊的作品墙（theme-quiet.css 的纱）。看图器本身不能做 opacity 动画，否则纱取不到作品墙；
      * 进出时改为让纱从清晰、透明过渡到模糊、着色（--veil-o）。系统关掉透明效果时看图器是实底，照旧淡入底色。
      */
-    const noTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
-    const veiled = () => !noTransparency.matches;
+    const veiled = () => root.dataset.glass !== 'solid';
     const veilIn = (v, duration) => v.animate([{ '--veil-o': 0 }, { '--veil-o': 1 }], { duration, easing: 'ease-out' });
 
     function viewerOpened(id) {
@@ -1222,10 +1134,6 @@
             <p class="fxlab-hint">Alt + X 随时切换对照；选择只保存在本机浏览器。</p>
             <div class="fxlab-group">分项</div>
             ${AREAS.map(([k, t, d]) => `<label class="fxlab-row"><input type="checkbox" data-area="${k}"><span><b>${t}</b><small>${d}</small></span></label>`).join('')}
-            <div class="fxlab-group">浮动控件材质（批量操作条、看图器工具栏）</div>
-            <div class="fxlab-seg fxlab-mat" role="group" aria-label="材质">
-                <button type="button" data-mat="solid">实底</button><button type="button" data-mat="acrylic">亚克力</button><button type="button" data-mat="glass">液态玻璃</button>
-            </div>
             ${EXTRAS.map(([k, t, d]) => `<label class="fxlab-row"><input type="checkbox" data-extra="${k}"><span><b>${t}</b><small>${d}</small></span></label>`).join('')}
             <div class="fxlab-group">无障碍</div>
             <label class="fxlab-row"><input type="checkbox" data-extra="reduce"><span><b>模拟“减少动效”</b><small data-role="system"></small></span></label>
@@ -1241,10 +1149,9 @@
         lab.querySelector('[data-role="state"]').textContent = on ? '新版' : '原版';
         panel.classList.toggle('is-off', !on);
         lab.querySelectorAll('[data-ver]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ver === cfg.version)));
-        lab.querySelectorAll('[data-mat]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mat === cfg.material)));
         lab.querySelectorAll('[data-area]').forEach((i) => { i.checked = !!cfg.areas[i.dataset.area]; });
         lab.querySelectorAll('[data-extra]').forEach((i) => { i.checked = !!cfg[i.dataset.extra]; });
-        lab.querySelector('[data-role="system"]').textContent = '系统设置当前：' + (systemReduce.matches ? '已开启减少动效' : '未开启') + '。开启后位移和回弹全部取消，只保留短淡入淡出';
+        lab.querySelector('[data-role="system"]').textContent = '系统设置当前：' + (root.dataset.motion === 'reduced' ? '已开启减少动效' : '未开启') + '。开启后位移和回弹全部取消，只保留短淡入淡出';
     }
 
     function setPanel(open) {
@@ -1256,9 +1163,7 @@
     lab.querySelector('.fxlab-x').addEventListener('click', () => setPanel(false));
     lab.addEventListener('click', (e) => {
         const ver = e.target.closest('[data-ver]');
-        const mat = e.target.closest('[data-mat]');
         if (ver) { cfg.version = ver.dataset.ver; apply(); }
-        if (mat) { cfg.material = mat.dataset.mat; apply(); }
     });
     lab.addEventListener('change', (e) => {
         const i = e.target;
@@ -1282,7 +1187,7 @@
             pill.focus();
         }
     }, true);
-    systemReduce.addEventListener('change', syncPanel);
+    window.CTheme.onPreferences(syncPanel);
 
     apply();
 })();
