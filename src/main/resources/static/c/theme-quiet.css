@@ -438,6 +438,7 @@ html[data-look="quiet"] :is(.sv-num, .sv-num small, .sv-count > small) { color: 
 html[data-look="quiet"].fx-popover .sv-menu { color: var(--ink); }
 html[data-look="quiet"].fx-popover :is(.sv-menu a:hover, .sv-menu button:hover) { background: var(--gl-fill-hover); }
 html[data-look="quiet"].fx-popover .sv-menu .danger { color: var(--danger); }
+html[data-look="quiet"].fx-popover .sv-menu .danger:hover { background-color: var(--btn-hover-bg); }
 html[data-look="quiet"].fx-popover .sv-menu a[aria-disabled="true"] { color: var(--ink-2); }
 html[data-look="quiet"].fx-popover .sv-menu kbd { border-color: var(--gl-sep-strong); color: var(--ink-2); }
 

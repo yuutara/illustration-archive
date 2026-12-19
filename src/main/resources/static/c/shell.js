@@ -176,7 +176,8 @@
     const html = doc.documentElement;
     if (!html || /^\/m(?:\/|$)/.test(window.location.pathname)) return;
     const mast = doc.querySelector('.masthead');
-    if (mast && !mast.id) {
+    // 图库由 c-gallery.js 同时管理滚动和收起，其余两列顶栏共用这里的滚动状态。
+    if (mast && mast.classList.contains('masthead-page')) {
         const sync = () => mast.classList.toggle('is-scrolled', window.scrollY > 4);
         window.addEventListener('scroll', sync, { passive: true });
         sync();

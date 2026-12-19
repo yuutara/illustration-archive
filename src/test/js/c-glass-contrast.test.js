@@ -157,6 +157,22 @@ test('the referee agrees with the real render it was checked against, and errs o
     }
 });
 
+test('danger menu hover overrides translucent hover with a readable opaque background in every palette', t => {
+    assert.match(quiet, /\.sv-menu \.danger\s*\{\s*color: var\(--danger\);/);
+    const rule = quiet.match(/html\[data-look="quiet"\]\.fx-popover \.sv-menu \.danger:hover\s*\{([^}]+)\}/);
+    assert.ok(rule, 'danger hover must outrank the generic menu button hover');
+    const [, token] = rule[1].match(/background-color:\s*var\(--([\w-]+)\);/);
+    let minimum = Infinity;
+    for (const id of PALETTES) for (const mode of ['light', 'dark']) {
+        const css = { ...tokens('neutral', mode), ...tokens(id, mode) };
+        assert.match(css[token], /^#[\da-f]{6}$/i, id + ' ' + mode + ' opaque hover');
+        const ratio = physics.contrast(rgb(css.danger), rgb(css[token]));
+        assert.ok(ratio >= TARGET, id + ' ' + mode + ' danger hover ' + ratio);
+        minimum = Math.min(minimum, ratio);
+    }
+    t.diagnostic('minimum danger hover contrast ' + minimum.toFixed(6));
+});
+
 test('chrome maps all secondary roles to ink, menus and panels restore their protected roles', () => {
     assert.doesNotMatch(styles, /--sheet-(?:muted|accent)/);
     const chrome = quiet.match(/:is\(\.masthead, \.batchbar,[^{]+\{([^}]+)\}/)[1];

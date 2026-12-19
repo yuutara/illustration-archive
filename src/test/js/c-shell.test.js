@@ -317,3 +317,35 @@ test("the mobile path cannot register a lens even if Chromium supports SVG backd
         querySelectorAll() { assert.fail("mobile must never look up lens targets"); } };
     vm.runInNewContext(source, { window, document });
 });
+
+test("page mastheads use two columns and track scrolling even with an id; gallery owns its own scroll", () => {
+    const read = file => readFileSync(path.resolve(__dirname, "../../main/resources/static/c", file), "utf8");
+    assert.match(read("app.css"), /\.masthead-page\s*\{[^}]*grid-template-columns:\s*1fr auto;/);
+    assert.match(read("c.css"), /\.masthead:not\(\.masthead-page\)\s*\{[^}]*grid-template-columns:/);
+    for (const page of ["trash", "settings", "x", "index"]) {
+        const html = read(page + ".html");
+        if (page !== "index") assert.match(html, /href="app\.css"/);
+        const header = html.match(/<header\b[^>]*class="masthead\b[^>]*>/)[0];
+        const classes = new Set(header.match(/class="([^"]+)"/)[1].split(/\s+/));
+        const mast = {
+            id: header.match(/id="([^"]+)"/)?.[1],
+            classList: { contains: name => classes.has(name), toggle: (name, on) => on ? classes.add(name) : classes.delete(name) }
+        };
+        const document = { documentElement: {}, querySelector: selector => selector === ".masthead" ? mast : null };
+        let scroll;
+        const window = { location: { pathname: "/c/" + page + ".html" }, scrollY: 30,
+            addEventListener(type, fn) { if (type === "scroll") scroll = fn; } };
+        vm.runInNewContext(source, { window, document });
+        assert.equal(classes.has("masthead-page"), page !== "index", page);
+        if (page === "index") {
+            assert.equal(scroll, undefined);
+            continue;
+        }
+        assert.ok(classes.has("is-scrolled"), page + " restores scroll on load");
+        for (const y of [4, 5, 0]) {
+            window.scrollY = y;
+            scroll();
+            assert.equal(classes.has("is-scrolled"), y > 4, page);
+        }
+    }
+});
