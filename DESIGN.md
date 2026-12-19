@@ -25,17 +25,17 @@ description: Amairo 桌面图库（/c/）与手机浏览（/m/）共用的目标
 >   - 正式对比度测试见 `src/test/js/c-glass-contrast.test.js`，独立裁判见 `src/test/js/helpers/glass-physics.js`。
 > - 格式沿用 [DESIGN.md 规范](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)（alpha）。所有改 UI 的 AI 协作先读本文件。
 
-## 0. 守护测试 【LG1 已落地 · 其余分包落地】
+## 0. 守护测试 【LG1–LG2 已落地 · 其余分包落地】
 
 | 规则 | 守护测试（落地后的名字） | 原型里的对应物 |
 | --- | --- | --- |
 | 玻璃上的正文 / 次要字 / 玻璃链接色在最坏背景上 ≥ 4.6；最透一端最多比下限厚 .01 | `c-glass-contrast.test.js` | `test-draft/glass-contrast.test.js`：7 过 / 0 败；指向现在的 `src` 报红 2 条 |
-| 画布、天幕与色雾节点（LG2）上的字 ≥ 4.6 | 同上 | 同上 |
+| 画布、天幕与色雾节点上的字 ≥ 4.6 | 同上 | LG1 / LG2 已覆盖 8 套画布、天幕色标与经典 3 套 24 个色雾节点 |
 | 玻璃上只用 ink / ink-2 / glass-accent；角标不带 `backdrop-filter`；动画只动 transform 和 opacity；玻璃不嵌套 | 同上（结构断言） | LG1 已覆盖文字、角标与滤镜结构；菜单互斥与飞行动画待 LG3 / LG5 |
 | 每个命令只定义一次，菜单只引用；快捷键不冲突；危险命令必经确认 | `c-commands.test.js` | `proto.js` 的动作表 `A` |
 | 弹簧打断时位置和速度连续 | `c-spring.test.js` | `lab/motion.html` |
 
-## 1. Overview 【LG1 已落地 · 色雾待 LG2】
+## 1. Overview 【已落地】
 
 **静展 · 液态玻璃**：取自美术馆，墙面安静，灯光只照在作品上；浮在作品上的工具像一块块会折光的玻璃，用完就退开。
 
@@ -169,7 +169,7 @@ spacing:
     sheet-radius: 22px             # ⋯ 动作单，下拉关闭
 ```
 
-## 5. 材质与护栏 【§5.1–5.5 已落地】
+## 5. 材质与护栏 【§5.1–5.6 已落地】
 
 ### 5.1 三档
 
@@ -268,7 +268,7 @@ glass:
 - **静止时零开销**：背后不动就不重画，也没有常驻动画。
 - **手机**：只留顶栏和标签栏两层磨砂（外加临时的动作单），模糊比桌面低一档（14px / 20px）。
 
-### 5.6 色雾画布 【已定 · 待 LG2】
+### 5.6 色雾画布 【已落地】
 
 - 经典 3 套用 4 个径向光斑，静止不动（不漂移，也不随滚动视差）。
 - 天色 5 套是视口固定的四段天幕：天顶 0% → 34% → 70% → 地平线 100%，不叠色雾。
@@ -343,18 +343,19 @@ motion:
   - 不做进场依次弹出、滑行透镜和环境光。
 - **减少动效**：全部改成直接到位或 120ms 淡入淡出。
 
-## 8. 退回规则 【LG1 已落地 · 色雾开关待 LG2】
+## 8. 退回规则 【已落地】
 
 | 来源 | 开关 | 效果 |
 | --- | --- | --- |
 | 系统“动画效果”关 / `prefers-reduced-motion` | `data-motion="reduced"` | 第 7 节的减少动效 |
 | 设置 → 外观 → 减少动效（开关） | 同上 | 同上；系统已关时这里也是开，不能反过来打开 |
-| 系统“透明效果”关 / `prefers-reduced-transparency` / `prefers-contrast: more` | `data-glass="solid"` | 三档全部实色，透明度滑块变灰并说明原因 |
-| `forced-colors: active` | `data-glass="solid"` | 系统颜色，不画光边和颗粒 |
+| 系统“透明效果”关 / `prefers-reduced-transparency` | `data-glass="solid"` | 三档全部实色，透明度滑块变灰并说明原因；不影响经典色雾 |
+| `prefers-contrast: more` | `data-glass="solid"` + `data-mesh="flat"` | 三档全部实色，经典色雾锁为纯色（不写回偏好） |
+| `forced-colors: active` | `data-glass="solid"` + `data-mesh="flat"` | 系统颜色，不画光边、颗粒与色雾（不写回偏好） |
 | 设置 → 外观 → 材质 | `data-glass` = `liquid` / `frosted` / `solid` | 第 5.2 节（默认 `liquid`） |
 | 非 Chromium 浏览器 | 不变 | 透镜声明失效，自动成为同一 α 的磨砂 |
 | 手机（/m/） | `data-glass` 最高到 `frosted` | 性能优先 |
-| 设置 → 外观 → 色雾（经典 3 套） | `data-mesh` = `static` / `flat` | 关掉后画布为纯色 |
+| 设置 → 外观 → 色雾（经典 3 套） | `data-mesh` = `static` / `flat` | 默认 `static`；关掉后画布为纯色；天色主题下禁用并保留经典勾选 |
 
 ## 9. Voice & Content 【已定 Q7 = A · 待 LG3】
 
@@ -446,6 +447,7 @@ components:
 - **`ia-c-palette`**：8 个 id 不变，色值按第 2 节更新。
 - **新存档 `ia-c-reduced-motion`**：布尔字符串，默认关闭。系统限制不写回偏好。
 - **新存档 `ia-c-material`**：默认 `liquid`（可选 `liquid` / `frosted` / `solid`），手机端忽略。
+- **新存档 `ia-c-mesh`**：默认 `static`（可选 `static` / `flat`），高对比度与强制颜色下锁为 `flat` 且不写回偏好。
 - **删掉的东西**：
   - V2 的 0 / 50 / 100 插值表和“水灵水晶”光泽四层。
   - `sheet-muted` / `sheet-accent`。
