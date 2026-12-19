@@ -60,3 +60,29 @@ test("on the wall the card's current page counts wherever the card is clicked; e
     assert.equal(mediaAt(new Element()), null);
     assert.equal(mediaAt(null), null);
 });
+
+test("WebView2 uses the same work menu for the displayed card and viewer; normal context, inputs and selections stay native",()=>{
+    const register=(native)=>{
+        const listeners={},calls=[],state={selecting:false,viewer:null}, flags={typing:false,text:false};
+        const anchor=new Element(), viewerAnchor=new Element();
+        const image=new Element(); image.currentSrc=BASE+'../../api/assets/203/thumbnail';
+        const card=new Element({inside:{'.piece-open img':image,'.piece-edit':anchor}});
+        const target=new Element({closest:{'.piece':card}});
+        const window={iaDesktop:native,Archive:{works:[{id:7,pages:[{assetId:203}]}]},
+            CCommands:{typing:()=>flags.typing, selectedText:()=>flags.text},
+            GalleryApi:{state,openWorkMenu:(...args)=>calls.push(args)}};
+        const document={getElementById:()=>viewerAnchor,addEventListener:(name,fn)=>listeners[name]=fn};
+        vm.runInNewContext(source,{window,document,location:{href:BASE},URL,Element});
+        function click(t) {const e={target:t,clientX:87,clientY:112,preventDefault(){this.blocked=true;}};listeners.contextmenu?.(e);return !!e.blocked;}
+        return {click,target,state,flags,calls,anchor,viewerAnchor};
+    };
+    assert.equal(register(false).click(new Element()),false);
+    const a=register(true);assert.ok(a.click(a.target));assert.equal(a.calls[0][0],7);
+    assert.equal(a.calls[0][1],a.anchor);assert.equal(a.calls[0][2].x,87);
+    a.flags.typing=true;assert.equal(a.click(a.target),false);a.flags.typing=false;
+    a.flags.text=true;assert.equal(a.click(a.target),false);a.flags.text=false;
+    a.state.selecting=true;assert.equal(a.click(a.target),false);a.state.selecting=false;
+    const v=new Element();v.id='sv-img';v.currentSrc=BASE+'../../api/assets/203/content';
+    v.found['img, video']=v;a.state.viewer={id:7};assert.ok(a.click(v));assert.equal(a.calls[1][1],a.viewerAnchor);
+    assert.equal(a.click(new Element()),false);
+});

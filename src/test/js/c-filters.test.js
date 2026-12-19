@@ -126,6 +126,7 @@ function setup({ search = "", untaggedCount = () => 7 } = {}) {
     vm.createContext(context);
     vm.runInContext(archiveSource, context);
     window.Archive.setQuery(window.Archive.queryFromSearch(location.search));
+    vm.runInContext(readFileSync(path.join(dir, "commands.js"), "utf8"), context);
     vm.runInContext(filtersSource, context);
     const runTimers = () => { const due = timers.splice(0); due.forEach((t) => t.fn && t.fn()); return due.filter((t) => t.fn).map((t) => t.ms); };
     const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -317,7 +318,7 @@ test("the untagged scope filters on the server, shows in the address and survive
     const restored = setup({ search: "?untagged=true&sort=oldest&q=%E6%B5%B7" });
     await restored.settle();
     assert.equal(restored.ids["scope-untagged"].getAttribute("aria-current"), "true");
-    assert.equal(restored.ids["sort-toggle"].firstChild.textContent, "最早归档 ");
+    assert.match(restored.ids["sort-toggle"].title, /排序：最早归档/);
     const first = restored.requests[0];
     assert.deepEqual([param(first, "untagged"), param(first, "sort"), param(first, "q")], [["true"], ["oldest"], ["海"]]);
 });
@@ -357,15 +358,15 @@ test("clearing the conditions leaves the sort alone; showNewest also returns to 
 test("the sort menu marks the current order, moves with the keyboard and changes the order once", async () => {
     const env = setup();
     await env.settle();
-    const items = openSort(env);
-    assert.equal(items.length, 4);
+    const items = openSort(env).filter(i => i.getAttribute("role") === "menuitemradio");
+    assert.equal(items.length, 6);
     assert.equal(env.ids["sort-toggle"].getAttribute("aria-expanded"), "true");
-    assert.deepEqual(items.map((i) => i.getAttribute("aria-checked")), ["true", "false", "false", "false"]);
+    assert.deepEqual(items.slice(0,4).map((i) => i.getAttribute("aria-checked")), ["true", "false", "false", "false"]);
     assert.ok(items[0].focused > 0, "focus starts on the current order");
 
     const menu = env.document.body.children.at(-1);
     let e = menu.dispatch("keydown", { key: "ArrowUp" });
-    assert.ok(items[3].focused > 0, "the arrows wrap around");
+    assert.ok(items[5].focused > 0, "the arrows wrap around");
     assert.ok(e.stopped, "keys stay inside the menu instead of moving the gallery focus");
     menu.dispatch("keydown", { key: "ArrowDown" });
     menu.dispatch("keydown", { key: "ArrowDown" });
@@ -378,7 +379,7 @@ test("the sort menu marks the current order, moves with the keyboard and changes
     assert.deepEqual(param(env.requests.at(-1), "sort"), ["title"]);
     assert.equal(env.urls.at(-1), "/c/?sort=title");
     assert.equal(menu.removed, true);
-    assert.equal(env.ids["sort-toggle"].firstChild.textContent, "标题 A–Z ");
+    assert.match(env.ids["sort-toggle"].title, /排序：标题 A–Z/);
     assert.ok(env.ids["sort-toggle"].classList.contains("has-value"), "a non-default order is marked");
     assert.ok(env.ids["sort-toggle"].focused > 0, "focus returns to the button");
 

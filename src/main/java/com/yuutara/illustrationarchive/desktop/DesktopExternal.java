@@ -39,6 +39,21 @@ public class DesktopExternal {
 		}
 	}
 
+	/** Select a prevalidated original; no shell, no file execution and no path in diagnostics. */
+	public boolean reveal(Path safe) {
+		if (!enabled) return false;
+		try {
+			String systemRoot = System.getenv("SystemRoot");
+			if (systemRoot == null || !Path.of(systemRoot).isAbsolute()) return false;
+			Path explorer = Path.of(systemRoot).resolve("explorer.exe");
+			new ProcessBuilder(explorer.toString(), "/select," + safe.toAbsolutePath()).start();
+			return true;
+		} catch (IOException | SecurityException unavailable) {
+			log.warn("Could not select the original in Explorer.");
+			return false;
+		}
+	}
+
 	public boolean open(Path folder) {
 		if (!enabled) return false;
 		try {

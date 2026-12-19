@@ -1,5 +1,10 @@
 package com.yuutara.illustrationarchive.desktop;
 
+import com.yuutara.illustrationarchive.repository.AssetRepository;
+import com.yuutara.illustrationarchive.storage.FileStorage;
+import com.yuutara.illustrationarchive.storage.FileStorageService;
+import com.yuutara.illustrationarchive.storage.FileStorageException;
+import com.yuutara.illustrationarchive.storage.FileStorageValidationException;
 import com.yuutara.illustrationarchive.service.GeminiClient;
 import com.yuutara.illustrationarchive.service.GeminiKeyStore;
 import com.yuutara.illustrationarchive.service.GeminiModels;
@@ -11,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -46,10 +52,12 @@ public class DesktopController {
 	private final GeminiClient gemini;
 	private final DataFolderUsage storageUsage;
 	private final Path home;
+	private final AssetRepository assets;
+	private final FileStorage storage;
 
 	public DesktopController(XAuthorizationService authorization, DesktopSettings settings, DesktopExternal external,
 			DesktopActivation activation, DesktopEvidence evidence, GeminiKeyStore geminiKeys, GeminiClient gemini,
-			DataFolderUsage storageUsage, @Value("${" + DesktopServer.HOME_PROPERTY + "}") String home) {
+			DataFolderUsage storageUsage, AssetRepository assets, FileStorage storage, @Value("${" + DesktopServer.HOME_PROPERTY + "}") String home) {
 		this.authorization = authorization;
 		this.settings = settings;
 		this.external = external;
@@ -59,6 +67,8 @@ public class DesktopController {
 		this.gemini = gemini;
 		this.storageUsage = storageUsage;
 		this.home = Path.of(home);
+		this.assets = assets;
+		this.storage = storage;
 	}
 
 	/**
@@ -224,6 +234,21 @@ public class DesktopController {
 	@PostMapping("/api/desktop/storage-usage/scan")
 	public DataFolderUsage.Snapshot scanStorageUsage(@RequestBody(required = false) StorageScanRequest request) {
 		return storageUsage.scan(request != null && request.force());
+	}
+
+	/** The caller supplies only an active asset id, never a filesystem path. */
+	@PostMapping("/api/desktop/assets/{id}/reveal")
+	public ResponseEntity<OpenResult> reveal(@PathVariable long id) {
+		if (id <= 0 || !(storage instanceof FileStorageService local)) return ResponseEntity.notFound().build();
+		var asset = assets.findContentInfoById(id);
+		if (asset.isEmpty()) return ResponseEntity.notFound().build();
+		try {
+			// local.load uses LocalMediaPaths.existing: pinned root, checked parents and regular leaf.
+			Path safe = local.load(asset.get().storageKey()).getFile().toPath();
+			return ResponseEntity.ok(new OpenResult(external.reveal(safe)));
+		} catch (IOException | SecurityException | FileStorageException | FileStorageValidationException unavailable) {
+			return ResponseEntity.notFound().build();
+		}
 	}
 
 	@PostMapping("/api/desktop/open-data-folder")

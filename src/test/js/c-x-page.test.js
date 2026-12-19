@@ -119,6 +119,7 @@ function setup({ start = invalidRecent, answer = () => ({ status: 204 }), capabi
     };
     vm.createContext(context);
     vm.runInContext(modelSource, context);
+    vm.runInContext(read("commands.js"), context);
     vm.runInContext(page, context);
     return Object.assign(app, {
         element,
@@ -705,7 +706,7 @@ test("archive the chosen, skip the rest: asks with both counts, skips first, the
     app.select("1");
     app.select("3");
     assert.equal(app.element("x-archive-rest").hidden, false);
-    assert.equal(app.element("x-archive-rest").textContent, "归档，跳过其余 2 件");
+    assert.equal(app.element("x-archive-rest").textContent, "归档，跳过其余 2 件…");
 
     app.click("x-archive-rest");
     await settle();

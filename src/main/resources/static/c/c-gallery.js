@@ -100,7 +100,7 @@
                     <button class="piece-open" type="button"><img alt="" loading="lazy" decoding="async" draggable="false"></button>
                     <button class="piece-check" type="button" tabindex="-1" aria-pressed="false" aria-label="选择"></button>
                     <div class="piece-marks"></div>
-                    <button class="piece-edit" type="button" title="编辑作品信息（E）">${icon('pen')}编辑</button>
+                    <button class="piece-edit" type="button" aria-label="作品操作" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>
                 </div>
                 <figcaption><span class="piece-title"></span><button class="piece-author" type="button"></button></figcaption>`;
             fig.querySelector('.piece-open').addEventListener('click', (e) => {
@@ -113,10 +113,9 @@
                 if (e.shiftKey && state.anchorId != null) selectRange(work.id);
                 else toggleSelect(work.id);
             });
-            // 卡片上的“编辑”：打开看图器并直接进入编辑，与看图器里的“编辑”、E 键同一流程
-            fig.querySelector('.piece-edit').addEventListener('click', () => {
+            fig.querySelector('.piece-edit').addEventListener('click', e => {
                 state.focusId = work.id;
-                openViewer(work.id, { edit: true });
+                openWorkMenu(work.id, e.currentTarget);
             });
             // 点作者名：只看这位作者（关键词和标签条件保留）
             fig.querySelector('.piece-author').addEventListener('click', () => {
@@ -292,14 +291,6 @@
     }
 
     $('select-toggle').addEventListener('click', () => setSelecting(!state.selecting));
-    $('bb-done').addEventListener('click', () => setSelecting(false));
-    $('bb-all').addEventListener('click', () => {
-        if (state.selected.size === state.results.length) { state.selected.clear(); paintSelection(); }
-        else selectAll();
-    });
-    $('bb-edit').addEventListener('click', openBatch);
-    if ($('bb-trash')) $('bb-trash').addEventListener('click', requestBatchDelete);
-
     // “全部”旁的数字只表示整个图库；筛选时的结果数显示在已选条件旁
     let libraryTotal = null;
 
@@ -355,11 +346,7 @@
     $('wall-more').addEventListener('click', () => A.loadMore());
     $('no-match-clear').addEventListener('click', () => filters('clearAll'));
 
-    document.querySelectorAll('.density button').forEach((b) => b.addEventListener('click', () => {
-        state.density = b.dataset.density;
-        document.querySelectorAll('.density button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-        renderWall();
-    }));
+    function setDensity(value) { state.density = value; renderWall(); }
     // 顶栏：滚动后变玻璃；向下浏览时收起，把屏幕让给作品。累计移动超过 8px 才判断方向，拖动和松手滑行时不闪动
     let lastScrollY = 0;
     window.addEventListener('scroll', () => {
@@ -457,6 +444,7 @@
         else if (!(await leaveEditor())) return false;
         if (!state.viewer) return true;
         const id = state.viewer.id;
+        C.close();
         fx('viewerClosing', id);
         state.viewer = null;
         viewer.hidden = true;
@@ -535,10 +523,6 @@
         if (tags.length) parts.push(tags.map((t) => t.name).join('、'));
         if (work.createdAt) parts.push(A.relativeDay(work.createdAt) + '导入');
         $('sv-by').textContent = parts.join(' · ');
-        const source = $('sv-source');
-        const url = work.detail && work.detail.sourceUrl;
-        source.href = url || '#';
-        source.setAttribute('aria-disabled', String(!url));
     }
 
     function setNotice(text, link) {
@@ -720,7 +704,7 @@
         clearTimeout(chromeTimer);
         chromeTimer = setTimeout(() => {
             const v = state.viewer;
-            if (!v || v.info || editor('isOpen') || !$('sv-menu').hidden) return;
+            if (!v || v.info || editor('isOpen') || window.CCommands.isOpen()) return;
             if (viewer.querySelector('.sv-top:hover, .sv-caption:hover')) return;
             viewer.classList.remove('chrome-on');
         }, 2500);
@@ -933,54 +917,128 @@
     }
 
     function requestDelete(id) {
-        setMenu(false);
+        window.CCommands.close();
         deleter('request', id, { returnFocus: state.viewer ? $('sv-more') : document.activeElement });
     }
 
-    $('sv-back').addEventListener('click', () => closeViewer());
-    $('sv-delete').addEventListener('click', () => { if (state.viewer) requestDelete(state.viewer.id); });
-    $('sv-edit-toggle').addEventListener('click', () => { if (state.viewer) editor('open', state.viewer.id); });
-    $('sv-prev').addEventListener('click', () => step(-1));
-    $('sv-next').addEventListener('click', () => step(1));
-    $('sv-info-toggle').addEventListener('click', () => setInfo(!state.viewer.info));
-    $('sv-more').addEventListener('click', () => setMenu($('sv-menu').hidden));
-    $('sv-fit').addEventListener('click', () => { setMenu(false); fitImage(); });
-    $('sv-actual').addEventListener('click', () => {
-        setMenu(false);
-        const v = state.viewer;
-        const p = A.get(v.id).pages[v.page];
-        zoomTo(p.fullWidth ? 1 : fitScale());
-    });
-    $('sv-original').addEventListener('click', (e) => {
-        const v = state.viewer;
-        const p = A.get(v.id).pages[v.page];
-        if (!p.full) { e.preventDefault(); return; }
-        e.currentTarget.href = p.full;
-        setMenu(false);
-    });
-    $('sv-source').addEventListener('click', (e) => {
-        if (e.currentTarget.getAttribute('aria-disabled') === 'true') e.preventDefault();
-        setMenu(false);
-    });
-    document.addEventListener('mousedown', (e) => { if (!$('sv-menu').hidden && !e.target.closest('.sv-more')) setMenu(false); });
-    // 收起时菜单本身立刻隐藏（其余逻辑照旧按 hidden 判断），由一份去掉 id 的替身在原位 120ms 淡出
-    function setMenu(open) {
-        const menu = $('sv-menu');
-        const closing = !open && !menu.hidden;
-        menu.hidden = !open;
-        $('sv-more').setAttribute('aria-expanded', String(open));
-        const reduce = window.CMotion.reduced();
-        if (!closing || reduce || typeof menu.cloneNode !== 'function' || typeof menu.animate !== 'function') return;
-        const ghost = menu.cloneNode(true);
-        ghost.removeAttribute('id');
-        ghost.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'));
-        ghost.setAttribute('aria-hidden', 'true');
-        ghost.hidden = false;
-        ghost.style.pointerEvents = 'none';
-        menu.after(ghost);
-        ghost.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '.98' }], { duration: 120, easing: 'ease-out', fill: 'forwards' })
-            .onfinish = () => ghost.remove();
+    const C = window.CCommands;
+    const nativeApp = () => !!window.iaDesktop;
+    const desktopMode = () => !!window.UiCapabilities?.desktop;
+    const workScenes = 'gallery viewer';
+    const reg = C.register;
+    function context(id, anchor) {
+        const v = state.viewer, active = anchor || document.activeElement;
+        const card = active?.closest?.('.piece');
+        if (id == null) id = v?.id ?? (card ? Number(card.dataset.id) : state.focusId);
+        const work = id == null ? null : A.get(id);
+        const page = work?.pages[v?.id === id ? v.page : (fx('startPage', id) || 0)];
+        return { scene: v ? 'viewer' : state.selecting ? 'selection' : 'gallery', work, page, card, anchor: active };
     }
+    const hasWork = c => !!c.work;
+    const hasPage = c => !!c.page?.assetId;
+    const mediaKey = c => nativeApp() && !!(c.card || c.scene === 'viewer') && !C.selectedText();
+    const key = (...keys) => ({ keys });
+    const workOpt = (keys = []) => ({ keys, enabled: hasWork });
+    const danger = { danger: true, confirmRequired: true };
+    function safeExternal(value) {
+        try { const u = new URL(value); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch (_) { return ''; }
+    }
+    function openLink(url) {
+        if (!url) return;
+        const a = document.createElement('a'); a.target = '_blank'; a.rel = 'noopener noreferrer'; a.href = url;
+        document.body.appendChild(a); a.click(); a.remove();
+    }
+    async function organize(c, focus) {
+        if (!(await leaveEditor()) || !A.get(c.work.id) || batch('isOpen') || deleter('isOpen')) return;
+        batch('open', [c.work.id], { focus, returnFocus: c.anchor });
+    }
+    let clearing = false;
+    async function clearTags(c) {
+        if (clearing || editor('isSaving')) return;
+        clearing = true;
+        try {
+            if (!(await leaveEditor())) return;
+            const detail = await A.loadDetail(c.work.id, { force: true });
+            if (!detail) { toast('未能核实标签，未作修改'); return; }
+            if (!detail.tags.length) { toast('这件作品没有标签'); return; }
+            if (editor('isOpen') || batch('isOpen') || importer('isOpen') || deleter('isOpen') || !A.get(c.work.id) || (c.scene === 'viewer' && state.viewer?.id !== c.work.id)) return;
+            if (!window.confirm('从「' + A.displayTitle(c.work) + '」移除全部 ' + detail.tags.length + ' 个标签？作品本身不会删除。')) return;
+            const result = await A.saveWork(c.work.id, { tagIds: [] });
+            toast(result.refreshError || result.detailError ? '标签已移除；显示未刷新，请重新打开作品' : '已移除全部标签');
+        } catch (err) { toast(err.message || '未能移除标签'); } finally { clearing = false; }
+    }
+    async function reveal(c) {
+        try {
+            const r = await fetch('/api/desktop/assets/' + c.page.assetId + '/reveal', { method: 'POST', credentials: 'same-origin' });
+            if (!r.ok || !(await r.json()).opened) toast('无法在资源管理器中显示这张原图');
+        } catch (_) { toast('未能连接本机图库'); }
+    }
+    reg('work.open', '打开作品', 'gallery', c => openViewer(c.work.id), { ...workOpt(['Enter']), keyAllowed: c => !c.anchor || c.anchor === document.body || c.anchor.classList.contains('piece-open'), kw: 'dk' });
+    reg('work.edit', '编辑信息…', workScenes, c => c.scene === 'viewer' ? editor('open', c.work.id) : openViewer(c.work.id, { edit: true }), { ...workOpt(['E']), keyAllowed:c => c.scene === 'viewer' || !!c.card, kw: 'bj' });
+    reg('work.organize', '整理', workScenes, null, { ...workOpt(), sub: 'organize', kw: 'zl' });
+    reg('work.author', '改作者…', workScenes, c => organize(c, 'author'), workOpt());
+    reg('work.tags', '加标签…', workScenes, c => organize(c, 'tag'), workOpt());
+    reg('work.clearTags', '移除全部标签…', workScenes, clearTags,
+        { ...danger, enabled: c => hasWork(c) && (!c.work.detail || c.work.detail.tags.length > 0) && !clearing && !editor('isSaving') });
+    reg('media.copy', '复制图片', workScenes, c => window.CImageMenu.copyImage(c.page.assetId),
+        { nativeKey:true, keys: ['Ctrl+C'], enabled: c => hasPage(c) && !c.page.video, keyAllowed: mediaKey });
+    reg('media.save', '另存为…', workScenes, c => window.CImageMenu.saveImage(c.page.assetId),
+        { nativeKey:true, keys: ['Ctrl+S'], enabled: hasPage, keyAllowed: mediaKey });
+    reg('media.openIn', '打开于', workScenes, null, { ...workOpt(), sub: 'openIn' });
+    reg('media.original', '在新窗口打开原图', workScenes, c => openLink('/api/assets/' + c.page.assetId + '/content'),
+        { visible: () => !nativeApp(), enabled: hasPage });
+    reg('work.source', '打开来源链接', workScenes, c => {
+        const detail = c.work.detail;
+        const url = safeExternal(detail?.sourceUrl);
+        if (url) openLink(url); else toast(detail ? '这件作品没有可打开的来源链接' : '未能读取作品来源');
+    }, { enabled: c => hasWork(c) && !!safeExternal(c.work.detail?.sourceUrl) });
+    reg('media.reveal', '在资源管理器中显示', workScenes, reveal, { visible: desktopMode, enabled: hasPage, kw: 'zyglq' });
+    reg('work.trash', '移入回收站…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: desktopMode, keyAllowed: c => c.scene === 'viewer' || !!c.card });
+    reg('work.permanent', '永久删除…', workScenes, c => requestDelete(c.work.id), { ...danger, ...workOpt(['Delete']), visible: () => !desktopMode(), keyAllowed: c => c.scene === 'viewer' || !!c.card });
+    reg('viewer.fit','适应窗口','viewer',fitImage,key('0'));
+    reg('viewer.actual','原始大小','viewer',() => zoomTo(1),key('1'));
+    reg('viewer.prev','上一件','viewer',() => step(-1),key('ArrowLeft'));
+    reg('viewer.next','下一件','viewer',() => step(1),key('ArrowRight'));
+    reg('viewer.pagePrev','上一张','viewer',() => stepPage(-1),key('PageUp','ArrowUp'));
+    reg('viewer.pageNext','下一张','viewer',() => stepPage(1),key('PageDown','ArrowDown'));
+    reg('viewer.zoomIn','放大','viewer',() => zoomTo(state.viewer.scale * 1.25),key('+','='));
+    reg('viewer.zoomOut','缩小','viewer',() => zoomTo(state.viewer.scale / 1.25),key('-'));
+    reg('viewer.info','作品信息','viewer',() => setInfo(!state.viewer.info),key('I'));
+    reg('viewer.back','逐层返回','viewer',() => state.viewer.info ? setInfo(false) : closeViewer(),key('Escape'));
+    reg('gallery.help','快捷键','gallery selection viewer',openShortcuts,key('?'));
+    reg('gallery.search','搜索','gallery selection',() => { $('q').focus(); $('q').select(); },key('/'));
+    reg('gallery.import','导入本地图片…','gallery selection',() => importer('open', { pick: true }),key('Ctrl+O'));
+    reg('gallery.selectAll','全选已载入作品','gallery selection',selectAll,key('Ctrl+A'));
+    reg('selection.all','全选','selection',() => {
+        if (state.selected.size === state.results.length) { state.selected.clear(); paintSelection(); } else selectAll();
+    });
+    reg('selection.end','完成','selection',() => setSelecting(false),key('Escape'));
+    reg('selection.edit','整理…','selection',openBatch,key('E'));
+    reg('selection.trash','移入回收站…','selection',requestBatchDelete,{ ...danger, visible: desktopMode, ...key('Delete') });
+    reg('selection.noDelete','仅支持单件删除','selection',() => toast('批量整理不包含删除；打开作品后可以单件删除'),{ visible:() => !desktopMode(), ...key('Delete') });
+    reg('selection.toggle','选择作品','selection', c => toggleSelect(c.work.id),{ ...workOpt(['Enter']), keyAllowed: c => c.anchor?.classList.contains('piece-open') });
+    for (const [k,z] of [['ArrowLeft','左'],['ArrowRight','右'],['ArrowUp','上'],['ArrowDown','下']]) {
+        reg('focus.' + k,'向' + z + '移动焦点','gallery selection',c => moveFocus(k, c.event.shiftKey),key(k,'Shift+' + k));
+    }
+    C.defineMenu('work',['work.open','work.edit','work.organize',null,'media.copy','media.save','media.openIn','viewer.fit','viewer.actual',null,'work.trash','work.permanent']);
+    C.defineMenu('organize',['work.author','work.tags','work.clearTags']);
+    C.defineMenu('openIn',['media.original','work.source','media.reveal']);
+    function openWorkMenu(id, anchor, point) {
+        if (state.selecting || batch('isOpen') || deleter('isOpen') || editor('isConfirming') || importer('isOpen')) return;
+        const c = context(id, anchor);
+        if (!c.work) return;
+        C.open('work', anchor, c, point);
+        if (C.isOpen() && !c.work.detail) A.loadDetail(id).then(() => C.refresh(c));
+    }
+    for (const [button,id] of [['bb-done','selection.end'],['bb-all','selection.all'],['bb-edit','selection.edit'],['bb-trash','selection.trash']]) {
+        C.bind($(button),id,() => context(),!['bb-all','bb-done'].includes(button));
+    }
+    $('sv-more').addEventListener('click', () => { if (state.viewer) openWorkMenu(state.viewer.id, $('sv-more')); });
+    $('sv-back').addEventListener('click', () => closeViewer());
+    $('sv-edit-toggle').addEventListener('click', () => { if (state.viewer) C.execute('work.edit',context()); });
+    $('sv-prev').addEventListener('click', () => C.execute('viewer.prev',context()));
+    $('sv-next').addEventListener('click', () => C.execute('viewer.next',context()));
+    $('sv-info-toggle').addEventListener('click', () => C.execute('viewer.info',context()));
     new ResizeObserver(() => {
         if (!state.viewer || !state.viewer.w) return;
         state.viewer.fit ? fitImage() : (clampPan(), applyTransform(false));
@@ -990,7 +1048,7 @@
 
     document.addEventListener('keydown', (e) => {
         // 删除确认框开着：按键都归它（焦点意外落到页面上时也不触发快捷键）
-        if (deleter('isOpen')) return;
+        if (deleter('isOpen') || e.isComposing || e.keyCode === 229 || C.isOpen()) return;
         if (!$('shortcuts').hidden) {
             if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeShortcuts(); }
             else if (e.key === 'Tab') e.preventDefault(); // 里面只有“关闭”一个按钮，焦点不跑到背后的页面
@@ -1014,75 +1072,11 @@
             if (e.key === 'Escape') { e.preventDefault(); batch('requestClose'); }
             return;
         }
-        const ctrl = e.ctrlKey || e.metaKey;
-
-        const v = state.viewer;
-        if (v) {
-            if (e.key === 'Escape') {
-                if (!$('sv-menu').hidden) setMenu(false);
-                else if (editor('isOpen')) editor('requestLeave');
-                else if (v.info) setInfo(false);
-                else closeViewer();
-                return;
-            }
-            switch (e.key) {
-                case 'ArrowLeft': step(-1); break;
-                case 'ArrowRight': step(1); break;
-                case 'PageUp': case 'ArrowUp': e.preventDefault(); stepPage(-1); break;
-                case 'PageDown': case 'ArrowDown': e.preventDefault(); stepPage(1); break;
-                case '+': case '=': zoomTo(v.scale * 1.25); break;
-                case '-': zoomTo(v.scale / 1.25); break;
-                case '0': fitImage(); break;
-                case '1': zoomTo(1); break;
-                case 'i': case 'I': setInfo(!v.info); break;
-                case 'e': case 'E': e.preventDefault(); editor('open', v.id); break;
-                case 'Delete': e.preventDefault(); requestDelete(v.id); break;
-                case '?': openShortcuts(); break;
-                default: return;
-            }
-            showChrome();
+        if (editor('isOpen')) {
+            if (e.key === 'Escape') { e.preventDefault(); editor('requestLeave'); }
             return;
         }
-
-        if (e.key === '?') { openShortcuts(); return; }
-        if (e.key === '/' && !ctrl) { e.preventDefault(); $('q').focus(); $('q').select(); return; }
-        if (ctrl && e.key.toLowerCase() === 'o') { e.preventDefault(); importer('open', { pick: true }); return; }
-        if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
-        const active = document.activeElement;
-        const onPiece = !active || active === document.body || active.classList.contains('piece-open');
-        const activePiece = active && active.closest ? active.closest('.piece') : null;
-        if (activePiece) state.focusId = Number(activePiece.dataset.id);
-        const focus = state.focusId != null && A.listed(state.focusId) ? state.focusId : null;
-        if (e.key === 'Enter' && !onPiece) return;
-        switch (e.key) {
-            case 'ArrowLeft': case 'ArrowRight': case 'ArrowUp': case 'ArrowDown':
-                e.preventDefault();
-                moveFocus(e.key, e.shiftKey);
-                break;
-            case 'Enter':
-                if (focus != null) {
-                    e.preventDefault();
-                    if (state.selecting) toggleSelect(focus);
-                    else openViewer(focus);
-                }
-                break;
-            case 'Escape': if (state.selecting) setSelecting(false); break;
-            case 'e': case 'E':
-                if (state.selecting) { e.preventDefault(); openBatch(); }
-                else if (focus != null) { e.preventDefault(); openViewer(focus, { edit: true }); }
-                else toast('先用方向键或鼠标选中一件作品，再按 E 编辑');
-                break;
-            // 桌面版选中模式按 Delete 触发批量移入回收站；原有浏览器模式只支持在看图器内单件删除
-            case 'Delete':
-                if (state.selecting) {
-                    if (window.UiCapabilities && window.UiCapabilities.desktop) { e.preventDefault(); requestBatchDelete(); }
-                    else toast('批量整理不包含删除；打开作品后可以单件删除');
-                }
-                else if (activePiece && focus != null) { e.preventDefault(); requestDelete(focus); }
-                else toast('先用方向键或鼠标选中一件作品，再按 Delete 删除');
-                break;
-            default: return;
-        }
+        if (C.dispatch(e, context()) && state.viewer) showChrome();
     });
 
     let shortcutsReturnFocus = null;
@@ -1092,6 +1086,7 @@
     }
     function openShortcuts() {
         shortcutsReturnFocus = document.activeElement;
+        C.help($('shortcut-list'), [['gallery','图库'], ['selection','多选'], ['viewer','看图器']], context());
         $('shortcuts').hidden = false;
         $('shortcuts-close').focus();
     }
@@ -1108,19 +1103,13 @@
 
     window.GalleryApi = {
         state, pieces, canvas, img, viewer, clampPan, applyTransform, fitImage, renderWall, renderStatus, toast, showChrome,
-        prepareQueryChange, setBackgroundInert, openViewer,
+        prepareQueryChange, setBackgroundInert, openViewer, setDensity, openWorkMenu,
         isViewerOpen: () => !!state.viewer,
         endSelecting: () => setSelecting(false),
         markFresh: (ids) => ids.forEach((id) => freshIds.add(id)),
         // 筛选时列表总数不是整库数量：导入后由导入面板读一次整库数量，更新“全部”旁的数字
         setLibraryTotal: (n) => { libraryTotal = n; renderStatus(); }
     };
-
-    if (window.UiCapabilities && window.UiCapabilities.desktop) {
-        if ($('sv-delete')) $('sv-delete').innerHTML = '移入回收站… <kbd>Del</kbd>';
-        if ($('sc-batch-del')) $('sc-batch-del').textContent = '将选中作品移入回收站（先确认）';
-        if ($('sc-single-del')) $('sc-single-del').textContent = '将这件作品移入回收站（先确认）';
-    }
 
     renderWall();
     // 页面地址里带着条件（刷新、或从别处带条件打开）时直接按条件载入

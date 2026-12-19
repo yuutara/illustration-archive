@@ -233,7 +233,7 @@
         }
         const sort = $('sort-toggle');
         sort.classList.toggle('has-value', q.sort !== 'newest');
-        sort.firstChild.textContent = SORTS.find(([value]) => value === q.sort)[1] + ' ';
+        sort.title = '排序：' + SORTS.find(([value]) => value === q.sort)[1] + '；调整排序与排列密度';
     }
 
     /* ---------------- 范围：全部 / 未打标签 ---------------- */
@@ -261,70 +261,22 @@
 
     /* ---------------- 排序菜单 ---------------- */
 
-    let sortMenu = null;
-
-    function closeSortMenu(restoreFocus = false) {
-        if (!sortMenu) return;
-        const m = sortMenu;
-        sortMenu = null;
-        document.removeEventListener('mousedown', m.onOutside, true);
-        dismiss(m.root);
-        m.anchor.setAttribute('aria-expanded', 'false');
-        if (restoreFocus) m.anchor.focus();
+    const C = window.CCommands;
+    const displayIds = [];
+    for (const [value, title, hint] of SORTS) {
+        const id = 'sort.' + value;
+        C.register(id,title,'display',() => apply({ sort: value }),{ checked: () => A.query().sort === value, kw: hint });
+        displayIds.push(id);
     }
-
-    function openSortMenu() {
-        if (sortMenu) { closeSortMenu(); return; }
-        closePicker();
-        const anchor = $('sort-toggle');
-        const root = el('div', 'pk pk-menu');
-        root.setAttribute('role', 'menu');
-        root.setAttribute('aria-label', '排序方式');
-        const current = A.query().sort;
-        const m = { anchor, root, items: [], active: 0 };
-        const activate = (i) => {
-            m.active = i;
-            m.items.forEach((item, n) => item.classList.toggle('is-active', n === i));
-            m.items[i].focus();
-        };
-        SORTS.forEach(([value, label, hint], i) => {
-            const item = el('button', 'pk-item');
-            item.type = 'button';
-            item.title = hint;
-            item.setAttribute('role', 'menuitemradio');
-            item.setAttribute('aria-checked', String(value === current));
-            item.classList.toggle('is-selected', value === current);
-            item.innerHTML = '<span class="pk-check" aria-hidden="true"></span><span class="pk-label"></span>';
-            item.querySelector('.pk-label').textContent = label;
-            item.addEventListener('mousemove', () => { if (m.active !== i) activate(i); });
-            item.addEventListener('click', () => {
-                closeSortMenu(true);
-                apply({ sort: value });
-            });
-            root.appendChild(item);
-            m.items.push(item);
-        });
-        // 焦点在菜单里时方向键、Esc 只归菜单，不落到作品墙
-        root.addEventListener('keydown', (e) => {
-            e.stopPropagation();
-            const last = m.items.length - 1;
-            if (e.key === 'ArrowDown') { e.preventDefault(); activate(m.active === last ? 0 : m.active + 1); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); activate(m.active === 0 ? last : m.active - 1); }
-            else if (e.key === 'Home') { e.preventDefault(); activate(0); }
-            else if (e.key === 'End') { e.preventDefault(); activate(last); }
-            else if (e.key === 'Escape') { e.preventDefault(); closeSortMenu(true); }
-            else if (e.key === 'Tab') closeSortMenu();
-        });
-        m.onOutside = (e) => { if (!root.contains(e.target) && !anchor.contains(e.target)) closeSortMenu(); };
-        document.addEventListener('mousedown', m.onOutside, true);
-        sortMenu = m;
-        document.body.appendChild(root);
-        anchor.setAttribute('aria-expanded', 'true');
-        position(m);
-        activate(Math.max(0, SORTS.findIndex(([value]) => value === current)));
+    displayIds.push(null);
+    for (const [value,title] of [['roomy','舒展'],['compact','紧凑']]) {
+        const id = 'density.' + value;
+        C.register(id,title,'display',() => gallery('setDensity', value),
+            { checked: () => window.GalleryApi?.state?.density === value });
+        displayIds.push(id);
     }
-
-    $('sort-toggle').addEventListener('click', openSortMenu);
+    C.defineMenu('display', displayIds);
+    $('sort-toggle').addEventListener('click', () => C.open('display', $('sort-toggle'), { scene: 'display' }));
 
     /* ---------------- 作者 / 标签弹层 ---------------- */
 
@@ -339,13 +291,13 @@
         p.root.style.top = top + 'px';
     }
 
-    function closePicker(restoreFocus = false) {
+    function closePicker(restoreFocus = false, immediate = false) {
         if (!picker) return;
         const p = picker;
         picker = null;
         clearTimeout(p.timer);
         document.removeEventListener('mousedown', p.onOutside, true);
-        dismiss(p.root);
+        if (immediate) p.root.remove(); else dismiss(p.root);
         p.anchor.setAttribute('aria-expanded', 'false');
         if (restoreFocus) p.anchor.focus();
     }
@@ -363,7 +315,7 @@
         const anchor = options.anchor || $(cfg.button);
         if (picker && picker.anchor === anchor) { closePicker(); return; }
         closePicker();
-        closeSortMenu();
+        C.close();
         const root = el('div', 'pk');
         root.setAttribute('role', 'dialog');
         root.setAttribute('aria-label', options.title || `按${cfg.label}筛选`);
@@ -576,7 +528,7 @@
     Object.keys(KINDS).forEach((kind) => {
         $(KINDS[kind].button).addEventListener('click', () => openPicker(kind));
     });
-    const reposition = () => { [picker, sortMenu].forEach((open) => { if (open) position(open); }); };
+    const reposition = () => { [picker].forEach((open) => { if (open) position(open); }); };
     window.addEventListener('resize', reposition);
     window.addEventListener('scroll', reposition, { passive: true });
 

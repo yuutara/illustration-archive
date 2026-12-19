@@ -10,7 +10,7 @@ const { motionStub } = require("./helpers/motion");
  * gallery decides where the keyboard focus goes. Both real scripts run on the real data layer over a small fake DOM.
  */
 const dir = path.resolve(__dirname, "../../main/resources/static/c");
-const sources = ["archive-client.js", "c-gallery.js", "c-delete.js"].map((f) => readFileSync(path.join(dir, f), "utf8"));
+const sources = ["commands.js", "archive-client.js", "c-gallery.js", "c-delete.js"].map((f) => readFileSync(path.join(dir, f), "utf8"));
 
 // Simple selectors only: "#id", ".cls", "tag", "tag.cls", and comma lists. Anything else (descendant, :hover) never matches.
 function matchesOne(node, selector) {
@@ -172,12 +172,13 @@ function setup(responses, { search = "" } = {}) {
     };
     vm.createContext(context);
     vm.runInContext(sources[0], context);
+    vm.runInContext(sources[1], context);
     window.CFilters = { renderSummary() {}, cancelPendingSearch() {}, closePicker() {}, isPickerOpen: () => false };
     window.CEditor = { isOpen: () => false, isConfirming: () => false, isSaving: () => false, isDirty: () => false,
         editingId: () => null, requestLeave: async () => true, close() {}, open() {} };
-    vm.runInContext(sources[1], context);
-    window.GalleryApi.toast = (t) => toasts.push(t);
     vm.runInContext(sources[2], context);
+    window.GalleryApi.toast = (t) => toasts.push(t);
+    vm.runInContext(sources[3], context);
     const key = (target, k, modifiers = {}) => (doc.listeners.get("keydown") || []).forEach((fn) => fn({
         key: k, target, ctrlKey: false, metaKey: false, shiftKey: false, preventDefault() {}, stopPropagation() {}, ...modifiers
     }));
@@ -509,4 +510,45 @@ test("artwork brightness no longer changes badge material", async () => {
     env.Gallery.renderWall();
     assert.equal(card(env, 1).classList.contains("is-bright"), false);
     assert.equal(card(env, 2).classList.contains("is-bright"), false, "no tone yet means no mark");
+});
+
+test("LG3 work commands distinguish desktop soft-delete, server single permanent, and native media shortcuts",async()=>{
+    const env=setup(library([1,2]));await settle();
+    const C=env.window.CCommands,work=env.Archive.get(1),card=env.Gallery.pieces.get(1);
+    const ctx={scene:'gallery',anchor:card,card,work,page:work.pages[0]};
+    const allowed=(id)=>C.commands.get(id).visible(ctx);
+    assert.equal(allowed('work.trash'),false);assert.equal(allowed('work.permanent'),true);
+    assert.equal(allowed('media.reveal'),false);assert.equal(allowed('media.original'),true);
+    env.window.UiCapabilities={desktop:true};env.window.iaDesktop=()=>{};
+    assert.equal(allowed('work.trash'),true);assert.equal(allowed('work.permanent'),false);
+    assert.equal(allowed('media.reveal'),true);assert.equal(allowed('media.original'),false);
+    assert.equal(C.execute('work.permanent',ctx),false);assert.ok(!env.requests.some(x=>x.startsWith('DELETE')));
+    let copies=0,saves=0;
+    env.window.CImageMenu={copyImage:id=>{assert.equal(id,10);copies++;},saveImage:()=>saves++};
+    const press=(key,c=ctx)=>C.dispatch({key,ctrlKey:true,preventDefault(){}},c);
+    assert.ok(press('c'));assert.ok(press('s'));assert.deepEqual([copies,saves],[1,1]);
+    assert.equal(press('c',{...ctx,page:{assetId:10,video:true}}),false);
+    assert.equal(press('s',{...ctx,card:null}),false);
+    env.window.getSelection=()=>'原文';assert.equal(press('c'),false);assert.equal(press('s'),false);
+    assert.deepEqual([copies,saves],[1,1]);
+    assert.ok(C.execute('work.trash',ctx));
+    assert.equal(env.ids['delete-confirm'].hidden,false);
+    assert.ok(!env.requests.some(x=>x.startsWith('DELETE')),'command opens confirmation; no write on entry');
+});
+
+test("LG3 removing all tags reloads facts, respects in-progress edits and cancellation, and patches only tagIds",async()=>{
+    const env=setup(library([1]));await settle();
+    const A=env.Archive,C=env.window.CCommands,work=A.get(1),ctx={scene:'gallery',work};
+    const calls=[],writes=[];let allowed=false;
+    A.loadDetail=async()=>{calls.push('detail');return {tags:[{id:9}],title:'Work 1'};};
+    env.window.confirm=text=>{calls.push(text);return allowed;};
+    A.saveWork=async(id,patch)=>{writes.push([id,JSON.stringify(patch)]);return {};};
+    env.window.CEditor.isSaving=()=>true;assert.equal(C.execute('work.clearTags',ctx),false);
+    env.window.CEditor.isSaving=()=>false;env.window.CEditor.requestLeave=async()=>false;
+    C.execute('work.clearTags',ctx);await settle();assert.deepEqual(calls,[]);
+    env.window.CEditor.requestLeave=async()=>true;
+    C.execute('work.clearTags',ctx);await settle();assert.equal(calls[0],'detail');
+    assert.match(calls[1],/Work 1.*1 个标签/);assert.deepEqual(writes,[]);
+    allowed=true;C.execute('work.clearTags',ctx);await settle();assert.deepEqual(writes,[[1,'{"tagIds":[]}']]);
+    A.loadDetail=async()=>({tags:[]});C.execute('work.clearTags',ctx);await settle();assert.equal(writes.length,1);
 });

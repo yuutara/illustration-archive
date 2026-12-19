@@ -1,5 +1,5 @@
 /*
- * C 图库 · 图片右键菜单（只在应用窗口里）：“复制图片”“另存为…”。
+ * C 图库 · 复制/另存原图及 WebView2 的统一作品菜单。
  * 应用窗口收掉了 WebView2 自带的右键菜单（shell.js），这里给作品图片补回最常用的两项。作品墙上的是缩略图，
  * 菜单一律取原图：作品墙按牌堆当前页，看图器按当前显示的这张。浏览器里用浏览器自己的菜单，这里不介入。
  *
@@ -39,8 +39,6 @@
     }
 
     window.CImageMenu = { _internal: { assetIdFrom, fileNameFor, mediaAt } };
-
-    if (!window.iaDesktop) return;
 
     const A = window.Archive;
     const api = () => window.GalleryApi;
@@ -82,7 +80,7 @@
 
     async function saveImage(assetId) {
         const found = pageOf(assetId);
-        if (found && !found.page.originalFilename) await A.loadDetail(found.work.id);
+        // Keep the picker within the original click's transient activation; a stable id is a safe fallback.
         const name = fileNameFor(assetId, found && found.page.originalFilename, found && found.page.mimeType);
         if (typeof window.showSaveFilePicker !== 'function') {
             // 没有保存对话框时按下载处理，存到系统的“下载”文件夹
@@ -110,51 +108,18 @@
         }
     }
 
-    const menu = document.createElement('div');
-    menu.className = 'sv-menu ctx-menu';
-    menu.setAttribute('role', 'menu');
-    menu.hidden = true;
-    menu.innerHTML = '<button type="button" role="menuitem" data-act="copy">复制图片</button>'
-        + '<button type="button" role="menuitem" data-act="save">另存为…</button>';
-    document.body.appendChild(menu);
-    let current = null;
-
-    function close() {
-        if (menu.hidden) return;
-        menu.hidden = true;
-        current = null;
-    }
-
-    function open(assetId, video, x, y) {
-        current = assetId;
-        menu.querySelector('[data-act="copy"]').disabled = video;
-        menu.querySelector('[data-act="copy"]').title = video ? '视频不能复制，可以另存' : '';
-        menu.hidden = false;
-        // 贴着指针展开，靠近窗口边缘时向内翻
-        const { width, height } = menu.getBoundingClientRect();
-        menu.style.left = Math.max(4, Math.min(x, innerWidth - width - 4)) + 'px';
-        menu.style.top = Math.max(4, Math.min(y, innerHeight - height - 4)) + 'px';
-        menu.querySelector('button:not(:disabled)').focus({ preventScroll: true });
-    }
-
-    document.addEventListener('contextmenu', (e) => {
+    Object.assign(window.CImageMenu, { copyImage, saveImage });
+    if (!window.iaDesktop) return;
+    document.addEventListener('contextmenu', e => {
+        if (window.CCommands.typing(e.target) || window.CCommands.selectedText()) return;
         const media = mediaAt(e.target);
-        const assetId = media && assetIdFrom(media.currentSrc || media.getAttribute('src'), location.href);
-        if (!assetId) { close(); return; }
+        const id = media && assetIdFrom(media.currentSrc || media.getAttribute('src'), location.href);
+        const card = e.target.closest('.piece');
+        const viewerMedia = media?.id === 'sv-img' || media?.id === 'sv-video';
+        if (!id || (!card && !viewerMedia)) return;
+        const item = pageOf(id), api = window.GalleryApi;
+        if (!item || !api || api.state.selecting || (!card && api.state.viewer?.id !== item.work.id)) return;
         e.preventDefault();
-        open(assetId, media.tagName === 'VIDEO', e.clientX, e.clientY);
+        api.openWorkMenu(item.work.id, card?.querySelector('.piece-edit') || document.getElementById('sv-more'), { x:e.clientX, y:e.clientY });
     });
-    menu.addEventListener('click', (e) => {
-        const item = e.target.closest('button[data-act]');
-        if (!item || item.disabled || current == null) return;
-        const assetId = current;
-        close();
-        if (item.dataset.act === 'copy') copyImage(assetId);
-        else saveImage(assetId);
-    });
-    document.addEventListener('mousedown', (e) => { if (!menu.contains(e.target)) close(); }, true);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); } }, true);
-    addEventListener('blur', close);
-    addEventListener('resize', close);
-    document.addEventListener('scroll', close, true);
 })();

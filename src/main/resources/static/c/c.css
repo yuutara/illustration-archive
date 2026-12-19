@@ -75,12 +75,6 @@ html[data-look] .sheet-batch .ed-tag.is-removing { color: var(--muted); backgrou
 .bt-status { align-self: center; color: var(--muted); font-size: 13px; }
 .bt-status .link { margin-left: 6px; font-size: 13px; }
 
-/* 排序菜单：沿用弹层的玻璃与展开动效；只有当前项显示勾，其余不画圆点 */
-.pk-menu { width: 168px; padding: 6px; }
-.pk-menu .pk-item { width: 100%; height: 34px; border: 0; color: inherit; background: none; font-size: 13px; text-align: left; }
-.pk-menu .pk-item:focus-visible { outline: none; }
-.pk-menu .pk-item:not(.is-selected) .pk-check { border-color: transparent !important; }
-
 /* 窄窗口：筛选条单独占一行，不挤掉右侧工具 */
 @media (max-width: 860px) {
     .filterbar { flex-wrap: wrap; row-gap: 4px; }
@@ -242,16 +236,12 @@ html[data-motion="reduced"] .ai-line > span { color: var(--muted); background: n
     border-radius: 50%;
     animation: c-spin .8s linear infinite;
 }
-/* 看图器“更多”菜单：危险操作和其他项之间隔一条细线 */
-.sv-menu #sv-delete { position: relative; margin-top: 7px; }
-.sv-menu #sv-delete::before { content: ""; position: absolute; top: -4px; left: 10px; right: 10px; height: 1px; background: var(--line); }
 
 /* 看图器：信息里的作者和标签可以点，回到图库只看它 */
 .info-author { margin: 0; font: 500 16px/1.4 var(--display); text-align: left; }
 .sv-menu a[aria-disabled="true"] { pointer-events: none; }
 .sv-menu button:disabled { color: var(--ink-2); cursor: not-allowed; }
 /* 图片右键菜单（应用窗口，c-image-menu.js）：与看图器“更多”同一种菜单，贴着指针出现，盖过看图器 */
-.sv-menu.ctx-menu { position: fixed; top: 0; right: auto; z-index: 120; width: 168px; --fx-origin: top left; }
 .sv-notice {
     position: absolute;
     left: 50%;
@@ -325,3 +315,18 @@ html[data-motion="reduced"] .ai-line > span { color: var(--muted); background: n
 .ai-tech summary { cursor: pointer; width: fit-content; }
 .ai-tech pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--well); box-shadow: var(--well-edge); font: 11px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .ai-tech .ai-copy { margin-top: 4px; font-size: 12px; }
+
+/* LG3: one fixed-width popover. Contents change in place; never animate height, blur or radius. */
+.sv-menu.command-menu { position: fixed; inset: auto; z-index: 120; width: min(248px, calc(100vw - 8px));
+    max-height: calc(100vh - 8px); overflow-y: auto; box-sizing: border-box; padding: 6px; border-radius: 14px; }
+.command-menu button { width: 100%; min-height: 32px; border-radius: 8px; color: var(--ink); }
+.command-menu button[aria-checked="true"]::before { content: "✓"; color: var(--glass-accent, var(--ink)); margin-inline-end: 5px; }
+.command-menu button:focus-visible { outline: 2px solid var(--glass-accent, var(--ink)); outline-offset: -2px; }
+.command-menu hr { width: calc(100% - 16px); margin: 4px auto; border: 0; border-top: 1px solid var(--gl-sep-strong); }
+.command-menu > button { animation: lg3-row-in .14s var(--fx-snappy) both; }
+@keyframes lg3-row-in { from { opacity: 0; transform: translateX(5px); } to { opacity: 1; transform: none; } }
+[data-motion="reduced"] .command-menu > button { animation: none; }
+html[data-look="quiet"] .piece-edit { color: #fff; background: #28232d; }
+html[data-look="quiet"] .command-menu .danger:is(:hover,:focus-visible) { color: var(--danger); background: var(--btn-hover-bg); }
+@media (prefers-reduced-motion: reduce) { .command-menu > button { animation: none; } }
+dialog.command-help[open] { margin: auto; max-height: 78vh; overflow: auto; color: var(--ink); background: var(--card); }

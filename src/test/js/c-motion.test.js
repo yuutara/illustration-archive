@@ -112,5 +112,5 @@ test("every desktop toast can be swiped away, and the saved check is a drawn SVG
 test("hold-to-confirm fills from left to right under the label, driven by --hold, and is only on the final trash button", () => {
     assert.match(motion, /\.hold::before \{[^}]*clip-path: inset\(0 calc\(\(1 - var\(--hold, 0\)\) \* 100%\) 0 0\);/);
     assert.match(cDir("c-trash.js"), /window\.CMotion\.hold\(\$\('trash-confirm-ok'\), executePurgeConfirm\)/);
-    assert.match(cDir("c-trash.js"), /addEventListener\('click', \(e\) => \{ if \(!e\.detail\) executePurgeConfirm\(\); \}\)/);
+    assert.doesNotMatch(cDir("c-trash.js"), /addEventListener\('click', \(e\) => \{ if \(!e\.detail\) executePurgeConfirm\(\); \}\)/);
 });

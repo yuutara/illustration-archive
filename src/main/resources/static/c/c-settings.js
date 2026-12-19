@@ -831,6 +831,10 @@
     window.CTheme.onPreferences(syncAppearance);
     syncAppearance(window.CTheme.preferences());
 
+    document.addEventListener('keydown',e => {
+        if (Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')).some(el => el.getClientRects().length)) return;
+        window.CCommands.dispatch(e,{ scene:'settings' });
+    });
     loadConnection();
     loadSettings();
     loadModels();

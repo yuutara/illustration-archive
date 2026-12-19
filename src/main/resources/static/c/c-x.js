@@ -309,7 +309,7 @@
         $('x-archive').hidden = skipped;
         // 用户习惯先全选本页、再去掉不要的：这时一步做完；全选了就只是归档
         $('x-archive-rest').hidden = skipped || rest === 0;
-        $('x-archive-rest').textContent = `归档，跳过其余 ${rest} 件`;
+        $('x-archive-rest').textContent = window.CCommands.commands.get('x.rest').label();
         $('x-archive').classList.toggle('bb-primary', !skipped && rest === 0);
         $('x-restore').hidden = !skipped;
         $('x-dismiss').hidden = !skipped;
@@ -936,37 +936,41 @@
 
     /* ---------------- 事件 ---------------- */
 
-    document.addEventListener('keydown', (e) => {
+    const C = window.CCommands;
+    const context = () => ({ scene: state.preview ? 'preview' : 'x' });
+    function add(id, title, scenes, run, options = {}) {
+        C.register(id,title,scenes,run,options);
+    }
+    const both = 'x preview';
+    const keys = (...keys) => ({ keys });
+    const count = () => state.selected.size;
+    const mayDecide = () => !state.busy && !isSkippedView() && (!!state.preview || count() > 0);
+    add('x.sync','同步最新收藏','x',() => sync('LATEST_FIRST'),{ confirmRequired:true });
+    add('x.backfill','继续拉取更早收藏','x',() => sync('CONTINUE_BACKFILL'),{ confirmRequired:true });
+    add('x.archive','归档',both,c => c.scene === 'preview' ? decide(archive) : archive([...state.selected]),{ keys:['A'], enabled:mayDecide });
+    add('x.skip','跳过',both,c => c.scene === 'preview' ? decide(skip) : skip([...state.selected]),{ keys:['S'], enabled:mayDecide });
+    add('x.rest',() => '归档，跳过其余 ' + (state.items.length - count()) + ' 件…','x',archiveRest,{ confirmRequired:true });
+    add('x.restore','放回待整理',both,c => c.scene === 'preview' ? decide(restore) : restore([...state.selected]));
+    add('x.dismiss','从最近跳过移除…',both,c => c.scene === 'preview' ? decide(dismiss) : dismiss([...state.selected]),{ danger:true, confirmRequired:true });
+    add('x.clear','取消选择','x',() => { state.selected.clear(); syncSelection(); },{ keys:['Escape'], enabled:() => !state.busy && !!count() });
+    add('x.select',() => state.items.length && state.items.every(item => state.selected.has(item.id)) ? '取消全选' : '全选本页','x',() => {
+        const all = state.items.every(item => state.selected.has(item.id));
+        state.items.forEach(item => all ? state.selected.delete(item.id) : state.selected.add(item.id));
+        syncSelection();
+    });
+    add('x.undo','撤销跳过',both,undoSkip,{ keys:['Ctrl+Z'], enabled:() => !!state.undo && !state.busy });
+    add('x.close','关闭预览','preview',closePreview,keys('Escape'));
+    for (const [id,title,k,run] of [
+        ['prevMedia','上一张','ArrowLeft',() => moveMedia(-1)], ['nextMedia','下一张','ArrowRight',() => moveMedia(1)],
+        ['prev','上一件','ArrowUp',() => movePreview(-1)], ['next','下一件','ArrowDown',() => movePreview(1)]
+    ]) add('x.' + id,title,'preview',run,keys(k));
+    document.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (!$('x-confirm').hidden) {
             if (e.key === 'Escape') $('x-confirm-cancel').click();
             return;
         }
-        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && state.undo
-            && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
-            e.preventDefault();
-            undoSkip();
-            return;
-        }
-        if (state.preview) {
-            if (e.key === 'Escape') closePreview();
-            else if (e.key === 'ArrowRight') moveMedia(1);
-            else if (e.key === 'ArrowLeft') moveMedia(-1);
-            else if (e.key === 'ArrowDown') movePreview(1);
-            else if (e.key === 'ArrowUp') movePreview(-1);
-            else if (e.key.toLowerCase() === 'a' && !isSkippedView()) decide(archive);
-            else if (e.key.toLowerCase() === 's' && !isSkippedView()) decide(skip);
-            else return;
-            e.preventDefault();
-            return;
-        }
-        if (e.target instanceof Element && e.target.closest('input, textarea')) return;
-        if (isSkippedView()) {
-            if (e.key === 'Escape' && state.selected.size) { state.selected.clear(); syncSelection(); }
-            return;
-        }
-        if (state.selected.size && e.key.toLowerCase() === 'a' && !e.ctrlKey) archive([...state.selected]);
-        else if (state.selected.size && e.key.toLowerCase() === 's' && !e.ctrlKey) skip([...state.selected]);
-        else if (e.key === 'Escape' && state.selected.size) { state.selected.clear(); syncSelection(); }
+        if (!state.busy || (state.preview && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape'].includes(e.key))) C.dispatch(e, context());
     });
 
     // 费用确认和图库的确认框一样：点背景算取消，Tab 只在两个按钮之间切换
@@ -977,28 +981,15 @@
         (document.activeElement === $('x-confirm-ok') ? $('x-confirm-cancel') : $('x-confirm-ok')).focus();
     });
 
-    $('x-sync').addEventListener('click', () => sync('LATEST_FIRST'));
-    $('x-backfill').addEventListener('click', () => sync('CONTINUE_BACKFILL'));
-    $('x-archive').addEventListener('click', () => archive([...state.selected]));
-    $('x-skip').addEventListener('click', () => skip([...state.selected]));
-    $('x-archive-rest').addEventListener('click', archiveRest);
-    $('x-restore').addEventListener('click', () => restore([...state.selected]));
-    $('x-dismiss').addEventListener('click', () => dismiss([...state.selected]));
+    for (const [button,id] of [['x-sync','sync'],['x-backfill','backfill'],['x-archive','archive'],['x-skip','skip'],
+        ['x-archive-rest','rest'],['x-restore','restore'],['x-dismiss','dismiss'],['x-clear','clear'],['x-select-page','select'],
+        ['x-side-archive','archive'],['x-side-skip','skip'],['x-side-restore','restore'],['x-side-dismiss','dismiss'],['x-side-close','close']]) {
+        C.bind($(button),'x.' + id,context, !button.startsWith('x-side-'));
+    }
     $('x-view-pending').addEventListener('click', () => setView('pending'));
     $('x-view-skipped').addEventListener('click', () => setView('skipped'));
-    $('x-clear').addEventListener('click', () => { state.selected.clear(); syncSelection(); });
-    $('x-select-page').addEventListener('click', () => {
-        const all = state.items.every((item) => state.selected.has(item.id));
-        state.items.forEach((item) => (all ? state.selected.delete(item.id) : state.selected.add(item.id)));
-        syncSelection();
-    });
     $('x-prev').addEventListener('click', () => load(state.page - 1).then(() => window.scrollTo(0, 0)));
     $('x-next').addEventListener('click', () => load(state.page + 1).then(() => window.scrollTo(0, 0)));
-    $('x-side-archive').addEventListener('click', () => decide(archive));
-    $('x-side-skip').addEventListener('click', () => decide(skip));
-    $('x-side-restore').addEventListener('click', () => decide(restore));
-    $('x-side-dismiss').addEventListener('click', () => decide(dismiss));
-    $('x-side-close').addEventListener('click', closePreview);
     $('x-stage').addEventListener('click', (e) => { if (e.target === $('x-stage')) closePreview(); });
 
     function syncTheme() {

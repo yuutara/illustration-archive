@@ -72,8 +72,9 @@
     // 刷新、查找、打印、开发者工具这类浏览器快捷键。Ctrl+A / C / V / X / Z 留给页面和输入框
     function isBrowserShortcut(e) {
         if (e.key === 'F5' || e.key === 'F7' || e.key === 'F12') return true;
-        if (!e.ctrlKey || e.altKey) return false;
-        return (e.shiftKey ? 'cijnprt' : 'fghjlnoprstu').includes(e.key.toLowerCase());
+        if (!e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return false;
+        if (window.CCommands?.typing(e.target) || String(window.getSelection?.() || '')) return false;
+        return (e.shiftKey ? 'cijnprt' : 'fghjlnoprtu').includes(e.key.toLowerCase());
     }
 
     function isExternal(link) {
@@ -104,12 +105,9 @@
         }, true);
         // 输入框和选中的文字保留系统菜单，复制粘贴要用
         document.addEventListener('contextmenu', (e) => {
-            const editing = e.target instanceof Element && e.target.closest('input, textarea');
+            const editing = window.CCommands?.typing(e.target) || e.target instanceof Element && e.target.closest('input, textarea');
             if (!editing && !String(window.getSelection())) e.preventDefault();
         });
-        // 窗口没有标签页；看图器本身就能看原图
-        const originalLink = document.getElementById('sv-original');
-        if (originalLink) originalLink.style.display = 'none';
         if (window.CTheme) window.iaDesktop('theme', window.CTheme.get());
     }
 

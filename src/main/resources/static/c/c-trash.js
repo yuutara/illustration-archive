@@ -241,18 +241,13 @@
         body.appendChild(times);
 
         const actions = el('div', 'trash-actions');
-        const restoreBtn = el('button', 'btn', '恢复');
-        restoreBtn.type = 'button';
-        restoreBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            restoreIds([item.id]);
-        });
-        const purgeBtn = el('button', 'btn btn-danger-quiet', '永久删除');
-        purgeBtn.type = 'button';
-        purgeBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            openPurgeConfirm({ type: 'selected', ids: [item.id] });
-        });
+        const commandButton = (id, cls) => {
+            const b = el('button', cls); b.type = 'button'; b.addEventListener('click',e => e.stopPropagation());
+            window.CCommands.bind(b,id,() => ({scene:'trash', ids:[item.id]}));
+            return b;
+        };
+        const restoreBtn = commandButton('trash.restore','btn');
+        const purgeBtn = commandButton('trash.purge','btn btn-danger-quiet');
         actions.append(restoreBtn, purgeBtn);
         body.appendChild(actions);
 
@@ -442,30 +437,25 @@
     }
 
     function bindEvents() {
-        $('trash-select-page').addEventListener('click', () => {
-            if (state.busy || !state.items.length) return;
-            const allOnPage = state.items.every((item) => state.selected.has(item.id));
-            state.items.forEach((item) => {
-                if (allOnPage) state.selected.delete(item.id);
-                else state.selected.add(item.id);
-            });
+        const C = window.CCommands, ctx = () => ({ scene:'trash' });
+        const add = (button,id,title,run,detail = {}) => {
+            C.register('trash.' + id,title,'trash',run,{ enabled:() => !state.busy, ...detail });
+            C.bind($(button),'trash.' + id,ctx);
+        };
+        add('trash-select-page','select','全选本页',() => {
+            const all = state.items.every(item => state.selected.has(item.id));
+            state.items.forEach(item => all ? state.selected.delete(item.id) : state.selected.add(item.id));
             syncSelection();
         });
-        $('trash-clear-btn').addEventListener('click', () => {
-            state.selected.clear();
-            syncSelection();
-        });
-        $('trash-restore-btn').addEventListener('click', () => {
-            restoreIds([...state.selected]);
-        });
-        $('trash-purge-btn').addEventListener('click', () => {
-            if (!state.selected.size) return;
-            openPurgeConfirm({ type: 'selected', ids: [...state.selected] });
-        });
-        $('trash-empty-btn').addEventListener('click', () => {
-            if (!state.totalItems) return;
-            openPurgeConfirm({ type: 'all' });
-        });
+        add('trash-clear-btn','clear','取消选择',() => { state.selected.clear(); syncSelection(); });
+        add('trash-restore-btn','restore','恢复',c => restoreIds(c.ids || [...state.selected]));
+        add('trash-purge-btn','purge','永久删除…',c => {
+            const ids = c.ids || [...state.selected];
+            if (ids.length) openPurgeConfirm({ type:'selected', ids });
+        },{ danger:true, confirmRequired:true });
+        add('trash-empty-btn','purgeAll','清空回收站…',() => {
+            if (state.totalItems) openPurgeConfirm({ type:'all' });
+        },{ danger:true, confirmRequired:true });
         $('trash-retry').addEventListener('click', load);
         $('trash-prev').addEventListener('click', () => {
             if (state.page > 0 && !state.busy) {
@@ -480,12 +470,13 @@
             }
         });
         $('trash-confirm-cancel').addEventListener('click', closePurgeConfirm);
-        $('trash-confirm-ok').addEventListener('click', (e) => { if (!e.detail) executePurgeConfirm(); });
         purgeHold = window.CMotion.hold($('trash-confirm-ok'), executePurgeConfirm);
         $('trash-confirm').addEventListener('mousedown', (e) => {
             if (e.target === $('trash-confirm')) closePurgeConfirm();
         });
         document.addEventListener('keydown', (e) => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if ($('trash-confirm').hidden && !state.busy) { C.dispatch(e, ctx()); return; }
             if (e.key === 'Escape' && !$('trash-confirm').hidden) {
                 e.preventDefault();
                 closePurgeConfirm();
@@ -513,8 +504,7 @@
         formatPurgeSummary,
         load,
         restoreIds,
-        openPurgeConfirm,
-        executePurgeConfirm
+        openPurgeConfirm
     };
 
     bindEvents();

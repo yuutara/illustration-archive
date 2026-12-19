@@ -108,6 +108,12 @@ class DesktopServerIntegrationTest {
 		String storageKey = jdbc(first).queryForObject("SELECT storage_key FROM asset WHERE id = ?", String.class, assetId);
 		assertFalse(Path.of(storageKey).isAbsolute(), "storage_key must stay relative");
 
+		String revealPath = "/api/desktop/assets/" + assetId + "/reveal";
+		assertEquals(403, send(first, null, json(first, "POST", revealPath, "{}")).statusCode());
+		var reveal = send(first, cookie, json(first, "POST", revealPath, "{}"));
+		assertEquals(200, reveal.statusCode());
+		assertEquals("{\"opened\":false}", reveal.body(), "isolated tests never launch Explorer");
+		assertEquals(404, send(first, cookie, json(first, "POST", "/api/desktop/assets/0/reveal", "{}")).statusCode());
 		long tagId = createdId(send(first, cookie, json(first, "POST", "/api/tags", "{\"name\":\"Blue Sky\"}")));
 		long authorId = createdId(send(first, cookie, json(first, "POST", "/api/authors",
 				"{\"displayName\":\"Alice Painter\",\"xUsername\":\"alice_art\"}")));
@@ -153,6 +159,7 @@ class DesktopServerIntegrationTest {
 
 		assertEquals(204, send(second, secondCookie, request(second, secondCookie, "/api/illustrations/" + illustrationId)
 				.DELETE().build()).statusCode());
+		assertEquals(404, send(second, secondCookie, json(second, "POST", revealPath, "{}")).statusCode());
 		assertNotNull(jdbc(second).queryForObject("SELECT trashed_at FROM illustration WHERE id = ?", Object.class, illustrationId));
 		assertEquals(404, send(second, secondCookie, get(second, "/api/illustrations/" + illustrationId)).statusCode());
 		assertEquals(200, send(second, secondCookie, json(second, "POST", "/api/trash/purge",

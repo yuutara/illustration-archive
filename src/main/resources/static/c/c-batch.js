@@ -171,18 +171,19 @@
         });
     }
 
-    function open(ids) {
+    function open(ids, options = {}) {
         if (s || !ids.length) return;
         if (ids.length > A.BATCH_MAX) {
             host('toast', `一次最多整理 ${A.BATCH_MAX} 件，请减少选择`);
             return;
         }
-        s = { ids: [...ids], counts: null, countsError: null, author: undefined, add: new Set(), remove: new Set(), saving: false, error: null };
+        s = { single: !!options.focus, returnFocus: options.returnFocus, ids: [...ids], counts: null, countsError: null, author: undefined, add: new Set(), remove: new Set(), saving: false, error: null };
         sheet.hidden = false;
         host('setBackgroundInert', true);
         renderCovers();
         loadCounts();
-        authorButton.focus();
+        if (options.focus && host('isViewerOpen')) $('viewer').inert = true;
+        (options.focus === 'tag' ? addTag : authorButton).focus();
     }
 
     // Esc、点背景可能是误触：有草稿时先提示一次，再来一次才放弃。“取消”和关闭按钮是明确的选择，直接关闭
@@ -199,10 +200,13 @@
     function close({ restoreFocus = true } = {}) {
         if (!s || s.saving) return false;
         F.closePicker();
+        const mine = s;
         s = null;
         sheet.hidden = true;
-        host('setBackgroundInert', false);
-        if (restoreFocus) $('bb-edit').focus();
+        const viewing = !!host('isViewerOpen');
+        host('setBackgroundInert', viewing);
+        if (mine.single && viewing) $('viewer').inert = false;
+        if (restoreFocus) (mine.returnFocus?.isConnected ? mine.returnFocus : viewing ? $('sv-more') : $('bb-edit')).focus();
         return true;
     }
 
@@ -218,8 +222,9 @@
         try {
             const result = await A.saveBatch(mine.ids, change);
             mine.saving = false;
-            close({ restoreFocus: false });
-            host('endSelecting');
+            close({ restoreFocus: mine.single });
+            if (!mine.single) host('endSelecting');
+            else if (host('isViewerOpen') && A.get(mine.ids[0])) await A.loadDetail(mine.ids[0], { force:true });
             host('toast', result.refreshError
                 ? `已保存，但图库列表没能刷新：${result.refreshError.message}。刷新页面即可更新。`
                 : `已更新 ${mine.ids.length} 件作品`);

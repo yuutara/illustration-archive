@@ -16,6 +16,7 @@
     <script src="theme-mode.js"></script>
     <script src="/ui-capabilities.js"></script>
     <script>if (window.UiCapabilities && UiCapabilities.desktop) document.documentElement.classList.add('is-desktop');</script>
+    <script src="commands.js" defer></script>
     <script src="shell.js" defer></script>
     <script src="c-close.js" defer></script>
     <script src="archive-client.js" defer></script>
@@ -71,15 +72,7 @@
         <button class="text-btn" id="tag-filter" type="button" aria-haspopup="dialog" aria-expanded="false" title="按标签筛选，可多选">标签 <span class="caret" aria-hidden="true"></span></button>
         <span class="sep" aria-hidden="true"></span>
         <button class="text-btn" id="select-toggle" type="button" aria-pressed="false" title="选择多件作品，统一改作者或标签">选择</button>
-        <button class="text-btn" id="sort-toggle" type="button" aria-haspopup="menu" aria-expanded="false" title="排序方式">最新归档 <span class="caret" aria-hidden="true"></span></button>
-        <div class="density" role="group" aria-label="排列密度">
-            <button type="button" data-density="roomy" aria-pressed="true" title="舒展">
-                <svg class="icon" aria-hidden="true"><use href="#i-roomy"/></svg>
-            </button>
-            <button type="button" data-density="compact" aria-pressed="false" title="紧凑">
-                <svg class="icon" aria-hidden="true"><use href="#i-compact"/></svg>
-            </button>
-        </div>
+        <button class="text-btn" id="sort-toggle" type="button" aria-haspopup="menu" aria-expanded="false" title="排序与排列密度">显示 <span class="caret" aria-hidden="true"></span></button>
     </div>
 </div>
 
@@ -131,14 +124,7 @@
                 <svg class="icon"><use href="#i-pen"/></svg>编辑
             </button>
             <div class="sv-more">
-                <button class="sv-btn sv-icon" id="sv-more" type="button" aria-label="更多操作" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
-                <div class="sv-menu" id="sv-menu" hidden>
-                    <a id="sv-original" href="#" target="_blank" rel="noopener">在新标签页打开原图</a>
-                    <a id="sv-source" href="#" target="_blank" rel="noreferrer" aria-disabled="true">打开来源链接</a>
-                    <button type="button" id="sv-fit">适应窗口 <kbd>0</kbd></button>
-                    <button type="button" id="sv-actual">原始大小 <kbd>1</kbd></button>
-                    <button type="button" id="sv-delete" class="danger">删除作品… <kbd>Del</kbd></button>
-                </div>
+                <button class="sv-btn sv-icon" id="sv-more" aria-haspopup="menu" type="button" aria-label="更多操作" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
             </div>
         </div>
     </header>
@@ -295,34 +281,7 @@
             <h2 id="shortcuts-title">快捷键</h2>
             <button class="icon-btn" id="shortcuts-close" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
         </header>
-        <div class="shortcut-columns">
-            <dl>
-                <dt class="sc-group">图库</dt>
-                <dt><kbd>/</kbd></dt><dd>搜索</dd>
-                <dt><kbd>Ctrl</kbd><kbd>O</kbd></dt><dd>导入本地图片（也可直接拖入）</dd>
-                <dt><kbd>Esc</kbd>（搜索框内）</dt><dd>清空搜索</dd>
-                <dt><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>移动焦点</dd>
-                <dt><kbd>Enter</kbd></dt><dd>打开看图器</dd>
-                <dt><kbd>Delete</kbd></dt><dd id="sc-batch-del">删除选中的作品（先确认）</dd>
-                <dt><kbd>Ctrl</kbd> / <kbd>Shift</kbd> + 点击</dt><dd>多选 / 连续选择</dd>
-                <dt><kbd>Ctrl</kbd><kbd>A</kbd></dt><dd>全选已载入的作品</dd>
-                <dt><kbd>E</kbd>（选择时）</dt><dd>整理所选作品</dd>
-                <dt>按住左右拖动多图作品</dt><dd>循环换页</dd>
-                <dt>按住上下拖动</dt><dd>浏览图库</dd>
-            </dl>
-            <dl>
-                <dt class="sc-group">看图器</dt>
-                <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>上一件 / 下一件</dd>
-                <dt><kbd>PgUp</kbd><kbd>PgDn</kbd></dt><dd>多页作品翻页</dd>
-                <dt><kbd>+</kbd><kbd>-</kbd> / 滚轮</dt><dd>缩放</dd>
-                <dt><kbd>0</kbd> / <kbd>1</kbd></dt><dd>适应窗口 / 原始大小</dd>
-                <dt><kbd>I</kbd></dt><dd>作品信息</dd>
-                <dt><kbd>E</kbd></dt><dd>编辑作品（图库中先选中一件）</dd>
-                <dt><kbd>Ctrl</kbd><kbd>Enter</kbd></dt><dd>保存编辑</dd>
-                <dt><kbd>Delete</kbd></dt><dd id="sc-single-del">删除这件作品（先确认）</dd>
-                <dt><kbd>Esc</kbd></dt><dd>逐层返回</dd>
-            </dl>
-        </div>
+        <div class="shortcut-columns" id="shortcut-list"></div>
         <p class="sheet-note">编辑或整理时，在作者、标签的搜索框里输入新名字就能新建。</p>
     </section>
 </div>

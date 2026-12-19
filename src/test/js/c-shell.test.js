@@ -94,7 +94,7 @@ test("the right-click menu stays where copying and pasting need it", () => {
 test("the window learns the theme, and the tab-only link is gone", () => {
     const { calls, original } = shell();
     assert.deepEqual(calls[0], ["theme", "dark"]);
-    assert.equal(original.style.display, "none");
+    assert.doesNotMatch(readFileSync(path.resolve(__dirname, "../../main/resources/static/c/index.html"), "utf8"), /id="sv-original"/);
 });
 
 test("the window hears once that the first screen is ready", () => {

@@ -1092,6 +1092,7 @@
         untaggedCount,
         BATCH_MAX,
         batchTagCounts,
+        saveWork,
         saveBatch,
         IMPORT_MAX_BYTES,
         hasMore,

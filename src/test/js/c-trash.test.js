@@ -114,6 +114,7 @@ function setup({ desktop = true, handler, mode = "light" } = {}) {
         }
     };
     vm.createContext(context);
+    vm.runInContext(readFileSync(path.join(dir, "commands.js"), "utf8"), context);
     vm.runInContext(trashSource, context);
     return { ids, calls, window, document, motion: window.CMotion, refreshedTrash: () => refreshedTrash, themeSets };
 }
@@ -205,7 +206,7 @@ test("desktop trash renders dates, restores selected works, and confirms permane
     assert.match(env.ids["toast"].textContent, /已恢复 1 件作品/);
 
     // Selected permanent purge opens separate danger confirmation
-    cardsNow(env)[0].querySelectorAll("BUTTON").find((b) => b.textContent === "永久删除").click();
+    cardsNow(env)[0].querySelectorAll("BUTTON").find((b) => b.textContent === "永久删除…").click();
     assert.equal(env.ids["trash-confirm"].hidden, false);
     assert.match(env.ids["trash-confirm-title"].textContent, /永久删除这 1 件作品/);
     assert.equal(env.ids["trash-confirm-ok"].textContent, "永久删除");
@@ -217,7 +218,7 @@ test("desktop trash renders dates, restores selected works, and confirms permane
     assert.equal(env.ids["trash-confirm"].hidden, false);
     assert.match(env.ids["trash-confirm-title"].textContent, /清空回收站里的全部 1 件作品/);
     assert.equal(env.ids["trash-confirm-ok"].textContent, "清空回收站");
-    env.ids["trash-confirm-ok"].click();
+    env.motion.holds[0].onDone();
     await settle();
 
     assert.ok(env.calls.some((c) => c.url === "/api/trash/purge-all" && c.method === "POST"));
@@ -312,7 +313,9 @@ test("the final purge button must be held: a quick mouse click does nothing, a c
     assert.ok(opened >= 1, "opening starts from an empty bar");
     env.ids["trash-confirm-ok"].dispatch("click", { detail: 1 });
     await settle();
-    assert.equal(purges(), 0, "a plain mouse click is not enough");
+    env.ids["trash-confirm-ok"].click();
+    await settle();
+    assert.equal(purges(), 0, "neither a quick pointer click nor a keyboard click completes a hold");
 
     hold.onDone();
     await settle();
